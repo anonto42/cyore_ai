@@ -93,10 +93,11 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
 
 1. **Confirmation.** Only `y` or `yes` runs a command. Anything else, an empty line, or end of
    input skips it. There is no "yes to all". (`agent.rs`, `confirm`)
-2. **Allowlist.** 38 programs (`ls`, `df`, `git`, …, `lightpanda`). A test checks that every
-   command in the dataset catalog, filled with real slot values, passes the check.
-   `lightpanda` has an extra **argument rule**: it may only run as `lightpanda <WEB_FLAGS> <one
-   http(s) URL>`, so it cannot serve a browser, write cookie files or run scripts.
+2. **Allowlist.** 40 programs (`ls`, `df`, `git`, …, `lightpanda`, `nmap`, `whois`). A test
+   checks that every command in the dataset catalog, filled with real slot values, passes the
+   check. Three programs have an extra **argument rule**, because they can do far more than
+   Cyore needs: `lightpanda <WEB_FLAGS> <one http(s) URL>` (no browser server, cookie files or
+   scripts), `nmap <SCAN_FLAGS or -sn> <one private target>`, and `whois <one plain domain>`.
 3. **Blocklist.** `rm`, `mkfs`/`mkfs.*`, `dd`, `shutdown`, `reboot`, `halt`, `poweroff`, `sudo`,
    `su`, `/dev/sd…`, fork bombs, `chmod -R 777 /`, `rm -rf /`. Refused whatever the model's
    confidence, and before you are ever asked.
@@ -112,7 +113,8 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
    timeout or missing program is reported, never a crash, and it stops the remaining steps of
    that request. A *declined* step does not stop them, because you chose to skip it. Web
    commands (`lightpanda`) get at least 30 s, because a page takes a few seconds to load. A
-   command that succeeds but prints nothing says `[done: no output]`.
+   command that succeeds but prints nothing says `[done: no output]`. Scans (`nmap`) get at
+   least 120 s.
 
 ## Tools
 
@@ -126,8 +128,10 @@ pub trait Tool {
 ```
 
 Built in: `help`, `history` (last 20 commands and what happened), `again` (re-propose the last
-command; you confirm again), `quit`/`exit`, `web` (see below). Then `ModelTool`, which claims
-everything else.
+command; you confirm again), `quit`/`exit`, the recon tools `scan`, `whois`, `map`, `dork`
+and `web` (see below). Then `ModelTool`, which claims everything else. A test runs every
+sentence the dataset can produce through the prefix tools to prove none of them steals a
+request from the model.
 
 **To add a tool**, implement `Tool` and add it to the list in `Agent::new` before `ModelTool`. A
 tool can only *propose* a command: the agent still runs it through the safety check and asks
@@ -164,6 +168,42 @@ Run this? (y/n) y
   never become shell syntax or an option.
 - **Privacy.** This is the only feature that uses the internet: your words or URL go to
   Wikipedia or that site, and only after you answer `y`.
+
+## Recon tools
+
+Tools that look at other machines, domains and places. Each is narrower than the program
+behind it, and the safety check enforces the same limits.
+
+```text
+cyore> scan ports localhost
+  $ nmap -sT --top-ports 100 -T3 --host-timeout 60s localhost        (port scan: only scan networks you own or may test)
+Run this? (y/n)
+cyore> scan ports 8.8.8.8
+I won't scan that: 8.8.8.8 is a public address: Cyore only scans loopback and private addresses (127.x, 10.x, 172.16–31.x, 192.168.x), because it cannot check who owns a public one.
+cyore> map Dhaka
+https://www.openstreetmap.org/search?query=Dhaka
+(Not opened: copy it into your browser.)
+```
+
+| You type | What it does | Limits |
+|---|---|---|
+| `scan ports <address>` | `nmap -sT --top-ports 100 -T3 --host-timeout 60s <address>` | `localhost` or a loopback/private IPv4 address (or range /24–/32) |
+| `scan network <range>` | `nmap -sn <range>`: which devices answer | private ranges, at most 256 addresses |
+| `whois <domain>` | `whois <domain>`: the public registration record | one plain domain name |
+| `map <place>` | prints an OpenStreetMap search link | fetches nothing |
+| `dork <query>` | prints a Google search link (`site:`, `filetype:`, …) | fetches nothing |
+| `dns <host>` | already handled by the model: `getent hosts <host>` | |
+
+- **Why only private networks?** Scanning machines you do not own can be illegal, and Cyore
+  cannot check ownership. Host names are refused because the address behind a name can change
+  between the check and the scan. A private range is not always *yours* either (office or café
+  Wi-Fi), hence the reminder on every scan.
+- **Why links for maps and dorks?** OpenStreetMap's search services (Nominatim, Photon) and
+  Google refuse bots, so Cyore builds the link and you open it.
+- **Why `scan ports`, not `scan`?** "scan src for TODO" is a local text search for the model.
+- `nmap` and `whois` are optional: install them (`sudo apt install nmap whois`) to use these
+  tools. Shodan and Hunter.io are not included: they need API keys, and Hunter.io returns
+  people's e-mail addresses.
 
 ## One file (Stage 4)
 

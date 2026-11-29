@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::Ipv4Addr;
 
 /// Programs the agent may run. Owned here, not read from a data file, so a tampered dataset or
 /// model cannot widen it. A test checks it covers every command in the dataset catalog.
@@ -50,7 +51,21 @@ pub const ALLOWLIST: &[&str] = &[
     "git",
     // Only with the exact arguments in `WEB_FLAGS` + one http(s) URL; see `check_lightpanda`.
     "lightpanda",
+    // Only `SCAN_FLAGS` or `DISCOVER_FLAGS` + one private target; see `check_nmap`.
+    "nmap",
+    // Only one plain domain name; see `check_whois`.
+    "whois",
 ];
+
+/// `scan ports <target>`: a TCP connect scan of the 100 most common ports.
+/// - `-sT`: connect scan, works without root (no raw packets).
+/// - `--top-ports 100`: fast, and short output.
+/// - `-T3`: nmap's normal timing, nothing aggressive.
+/// - `--host-timeout 60s`: one slow host cannot hold the scan.
+pub const SCAN_FLAGS: &[&str] = &["-sT", "--top-ports", "100", "-T3", "--host-timeout", "60s"];
+
+/// `scan network <cidr>`: host discovery only (which addresses answer), no port scan.
+pub const DISCOVER_FLAGS: &[&str] = &["-sn"];
 
 /// The only flags `lightpanda` may run with, in this order, followed by exactly one URL.
 /// The web tool builds its commands from this list, so the tool and the rule cannot drift apart.
@@ -174,6 +189,89 @@ fn check_lightpanda(args: &[&str]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Why `target` may not be scanned, or `None` if it may. Allowed: `localhost`, or a loopback or
+/// private IPv4 address (127/8, 10/8, 172.16/12, 192.168/16), optionally as a CIDR range with a
+/// prefix from 24 to 32 (at most 256 addresses). Cyore cannot check who owns a public address,
+/// so it never scans one. Host names are refused too: the address behind a name can change
+/// between this check and the scan.
+pub fn private_target_problem(target: &str) -> Option<String> {
+    if target == "localhost" {
+        return None;
+    }
+    let (address, prefix) = match target.split_once('/') {
+        Some((address, prefix)) => (address, Some(prefix)),
+        None => (target, None),
+    };
+    let Ok(ip) = address.parse::<Ipv4Addr>() else {
+        return Some(format!(
+            "\"{target}\" is not an IPv4 address: use `localhost` or a private address such as 192.168.1.10 (host names are not scanned)"
+        ));
+    };
+    if !(ip.is_loopback() || ip.is_private()) {
+        return Some(format!(
+            "{ip} is a public address: Cyore only scans loopback and private addresses (127.x, 10.x, 172.16–31.x, 192.168.x), because it cannot check who owns a public one"
+        ));
+    }
+    if let Some(prefix) = prefix {
+        // Every private block is at least a /16 and aligned, so a /24 or smaller range that
+        // contains a private address lies wholly inside it.
+        match prefix.parse::<u8>() {
+            Ok(24..=32) => {}
+            _ => {
+                return Some(format!(
+                    "the range /{prefix} is not allowed: the prefix must be 24 to 32 (at most 256 addresses)"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// A plain DNS name such as `example.com`: dot-separated labels of letters, digits and `-`
+/// (1–63 characters, not starting or ending with `-`), at least two labels, 253 characters at
+/// most. So it can never be read as an option.
+pub fn is_domain(name: &str) -> bool {
+    let labels: Vec<&str> = name.split('.').collect();
+    name.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// `nmap` can scan anyone, run scripts and write files, so it may only run as
+/// `nmap <SCAN_FLAGS…> <target>` or `nmap <DISCOVER_FLAGS…> <target>`, with a private target.
+fn check_nmap(args: &[&str]) -> Result<(), Refusal> {
+    let Some((target, flags)) = args.split_last() else {
+        return Err(Refusal("nmap needs a target".to_string()));
+    };
+    if flags != SCAN_FLAGS && flags != DISCOVER_FLAGS {
+        return Err(Refusal(
+            "nmap may only run with Cyore's fixed scan flags and one target".to_string(),
+        ));
+    }
+    match private_target_problem(target) {
+        Some(problem) => Err(Refusal(problem)),
+        None => Ok(()),
+    }
+}
+
+/// `whois` takes options such as `-h <server>`, so it may only run with one plain domain name.
+fn check_whois(args: &[&str]) -> Result<(), Refusal> {
+    match args {
+        [domain] if is_domain(domain) => Ok(()),
+        _ => Err(Refusal(
+            "whois may only look up one plain domain name, such as example.com".to_string(),
+        )),
+    }
+}
+
 /// Check a proposed command. `slots` are the values taken from the user's request; `home` is
 /// the home directory used for `~` expansion.
 pub fn check(
@@ -205,9 +303,13 @@ pub fn check(
             "`{program}` is not on the allowlist of programs Cyore may run"
         )));
     }
-    // 3b. Programs with an argument rule.
-    if program == "lightpanda" {
-        check_lightpanda(args)?;
+    // 3b. Programs with an argument rule: they can do far more than Cyore needs, so only the
+    // exact argument shapes its tools write are accepted.
+    match program {
+        "lightpanda" => check_lightpanda(args)?,
+        "nmap" => check_nmap(args)?,
+        "whois" => check_whois(args)?,
+        _ => {}
     }
     // 4. No shell syntax.
     if let Some(m) = SHELL_METACHARACTERS.iter().find(|m| joined.contains(*m)) {
@@ -354,6 +456,104 @@ mod tests {
     fn test_lightpanda_url_with_shell_syntax_refused() {
         let err = refused(&web_command("https://example.com/?a=1&b=2"), &no_slots());
         assert!(err.contains("shell syntax `&`"), "{err}");
+    }
+
+    #[test]
+    fn test_private_targets() {
+        for ok in [
+            "localhost",
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.10",
+            "192.168.1.0/24",
+            "10.1.2.3/32",
+        ] {
+            assert_eq!(private_target_problem(ok), None, "{ok}");
+        }
+        for (bad, why) in [
+            ("8.8.8.8", "public address"),
+            ("172.15.0.1", "public address"),
+            ("172.32.0.1", "public address"),
+            ("1.1.1.0/24", "public address"),
+            ("example.com", "not an IPv4 address"),
+            ("::1", "not an IPv4 address"),
+            ("-sV", "not an IPv4 address"),
+            ("192.168.1.0/23", "prefix must be 24 to 32"),
+            ("10.0.0.0/8", "prefix must be 24 to 32"),
+            ("192.168.1.0/x", "prefix must be 24 to 32"),
+            ("300.1.1.1", "not an IPv4 address"),
+        ] {
+            let problem = private_target_problem(bad).unwrap_or_default();
+            assert!(problem.contains(why), "{bad}: {problem}");
+        }
+    }
+
+    #[test]
+    fn test_is_domain() {
+        for ok in [
+            "example.com",
+            "sub.example.co.uk",
+            "my-site.org",
+            "xn--bcher-kva.de",
+        ] {
+            assert!(is_domain(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "localhost",
+            "-h",
+            "-example.com",
+            "example-.com",
+            "exa mple.com",
+            "not_a_domain",
+            "example..com",
+            "a.b/c",
+        ] {
+            assert!(!is_domain(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn test_nmap_rule() {
+        let scan = format!("nmap {} 192.168.1.10", SCAN_FLAGS.join(" "));
+        assert!(check(&scan, &no_slots(), None).is_ok());
+        assert!(check("nmap -sn 192.168.1.0/24", &no_slots(), None).is_ok());
+        let flags = SCAN_FLAGS.join(" ");
+        for (command, why) in [
+            (format!("nmap {flags} -O 192.168.1.10"), "fixed scan flags"),
+            (
+                format!("nmap {flags} --script vuln 192.168.1.10"),
+                "fixed scan flags",
+            ),
+            (
+                format!("nmap {flags} 192.168.1.1 192.168.1.2"),
+                "fixed scan flags",
+            ),
+            (format!("nmap {flags} 8.8.8.8"), "public address"),
+            (format!("nmap {flags} example.com"), "not an IPv4 address"),
+            ("nmap -sn 10.0.0.0/8".to_string(), "prefix must be 24 to 32"),
+            ("nmap 192.168.1.1".to_string(), "fixed scan flags"),
+            ("nmap".to_string(), "needs a target"),
+        ] {
+            let err = refused(&command, &no_slots());
+            assert!(err.contains(why), "{command}: {err}");
+        }
+    }
+
+    #[test]
+    fn test_whois_rule() {
+        assert!(check("whois example.com", &no_slots(), None).is_ok());
+        for command in [
+            "whois",
+            "whois -h evil.example example.com",
+            "whois not_a_domain",
+            "whois a.com b.com",
+        ] {
+            let err = refused(command, &no_slots());
+            assert!(err.contains("one plain domain"), "{command}: {err}");
+        }
     }
 
     #[test]

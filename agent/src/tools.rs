@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use intent::predict::{Prediction, Predictor};
 
 use crate::memory::Memory;
-use crate::safety::WEB_FLAGS;
+use crate::safety::{DISCOVER_FLAGS, SCAN_FLAGS, WEB_FLAGS, is_domain, private_target_problem};
 
 /// A command a tool wants to run, with the slot values it came from (for the safety check).
 #[derive(Debug, Clone, PartialEq)]
@@ -221,6 +221,150 @@ impl Tool for WebTool {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Recon tools (add-recon-tools). They look at other machines, domains and places, so each is
+// narrower than it could be: scans stay on loopback and private networks, whois takes one plain
+// domain, and the map and dork tools only print a link for the user's own browser (the services
+// behind them forbid bots), so they contact nothing at all.
+
+const SCAN_REMINDER: &str = "only scan networks you own or may test";
+const SCAN_USAGE: &str = "Usage: \"scan ports <address>\" (e.g. scan ports 192.168.1.10 or scan ports localhost) or \"scan network <range>\" (e.g. scan network 192.168.1.0/24). Only loopback and private addresses; needs nmap.";
+
+/// Port scans and host discovery with nmap. Claims only `scan ports …` and `scan network …`:
+/// a bare "scan …" is a local text search for the model ("scan src for TODO").
+pub struct ScanTool;
+
+impl ScanTool {
+    /// (is it host discovery?, the target words) if this step is a scan.
+    fn parse(step: &str) -> Option<(bool, &str)> {
+        let step = step.trim();
+        after_prefix(step, "scan ports")
+            .map(|rest| (false, rest))
+            .or_else(|| after_prefix(step, "scan network").map(|rest| (true, rest)))
+    }
+}
+
+impl Tool for ScanTool {
+    fn name(&self) -> &str {
+        "scan"
+    }
+    fn help(&self) -> &str {
+        "scan ports <address> / scan network <range>: nmap on your own machine or home network only (needs nmap)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        Self::parse(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let Some((discover, target)) = Self::parse(step) else {
+            return Decision::Say(SCAN_USAGE.to_string());
+        };
+        if target.is_empty() || target.contains(char::is_whitespace) {
+            return Decision::Say(SCAN_USAGE.to_string());
+        }
+        // Say why here, kindly; `safety::check` enforces the same rule regardless.
+        if let Some(problem) = private_target_problem(target) {
+            return Decision::Say(format!("I won't scan that: {problem}."));
+        }
+        let (flags, what) = if discover {
+            (DISCOVER_FLAGS, "find devices")
+        } else {
+            (SCAN_FLAGS, "port scan")
+        };
+        Decision::Propose(Proposal {
+            command: format!("nmap {} {target}", flags.join(" ")),
+            slots: BTreeMap::from([("target".to_string(), target.to_string())]),
+            why: format!("{what}: {SCAN_REMINDER}"),
+        })
+    }
+}
+
+/// The public registration record of a domain.
+pub struct WhoisTool;
+
+impl Tool for WhoisTool {
+    fn name(&self) -> &str {
+        "whois"
+    }
+    fn help(&self) -> &str {
+        "whois <domain>: who registered a domain (needs whois)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), "whois").is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let domain = after_prefix(step.trim(), "whois").unwrap_or_default();
+        if domain.is_empty() {
+            return Decision::Say("Usage: \"whois <domain>\", e.g. whois example.com.".to_string());
+        }
+        if !is_domain(domain) {
+            return Decision::Say(format!(
+                "\"{domain}\" is not a domain name; try something like example.com."
+            ));
+        }
+        Decision::Propose(Proposal {
+            command: format!("whois {domain}"),
+            slots: BTreeMap::from([("domain".to_string(), domain.to_string())]),
+            why: "public registration record".to_string(),
+        })
+    }
+}
+
+/// A tool that only prints a link built from the words after its prefix. Nothing is fetched.
+pub struct LinkTool {
+    prefix: &'static str,
+    /// The link up to the encoded words.
+    base: &'static str,
+    help: &'static str,
+    usage: &'static str,
+}
+
+impl LinkTool {
+    /// `map <place>`: OpenStreetMap search. (Its search services, Nominatim and Photon, refuse
+    /// bots, so Cyore hands the link to the user instead of fetching it.)
+    pub fn map() -> Self {
+        LinkTool {
+            prefix: "map",
+            base: "https://www.openstreetmap.org/search?query=",
+            help: "map <place>: print an OpenStreetMap link (opens nothing)",
+            usage: "Usage: \"map <place>\", e.g. map Dhaka.",
+        }
+    }
+
+    /// `dork <query>`: a Google search with operators such as `site:` or `filetype:`, like
+    /// DorkSearch builds. Google forbids bots, so this is a link, not a fetch.
+    pub fn dork() -> Self {
+        LinkTool {
+            prefix: "dork",
+            base: "https://www.google.com/search?q=",
+            help: "dork <query>: print a Google search link, e.g. dork site:example.com filetype:pdf (opens nothing)",
+            usage: "Usage: \"dork <query>\", e.g. dork site:example.com filetype:pdf.",
+        }
+    }
+}
+
+impl Tool for LinkTool {
+    fn name(&self) -> &str {
+        self.prefix
+    }
+    fn help(&self) -> &str {
+        self.help
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), self.prefix).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let words = after_prefix(step.trim(), self.prefix).unwrap_or_default();
+        if words.is_empty() {
+            return Decision::Say(self.usage.to_string());
+        }
+        Decision::Say(format!(
+            "{}{}\n(Not opened: copy it into your browser.)",
+            self.base,
+            encode_query(words)
+        ))
+    }
+}
+
 /// Anything that turns a request into a prediction. The real one wraps the trained model;
 /// tests use a lookup table.
 pub trait Interpreter {
@@ -414,6 +558,137 @@ mod tests {
         assert!(check(&p.command, &p.slots, None).is_ok());
         assert!(said("web open file:///etc/passwd").contains("only open http"));
         assert!(said("web open example.com").contains("only open http"));
+    }
+
+    fn decide(tool: &dyn Tool, step: &str) -> Decision {
+        assert!(tool.claims(step), "{step} not claimed");
+        tool.decide(step, &Memory::default())
+    }
+
+    fn proposal_of(tool: &dyn Tool, step: &str) -> Proposal {
+        match decide(tool, step) {
+            Decision::Propose(p) => p,
+            other => panic!("{step}: {other:?}"),
+        }
+    }
+
+    fn text_of(tool: &dyn Tool, step: &str) -> String {
+        match decide(tool, step) {
+            Decision::Say(text) => text,
+            other => panic!("{step}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_scan_commands() {
+        let p = proposal_of(&ScanTool, "scan ports localhost");
+        assert_eq!(
+            p.command,
+            "nmap -sT --top-ports 100 -T3 --host-timeout 60s localhost"
+        );
+        assert!(p.why.contains("only scan networks you own"), "{}", p.why);
+        assert!(check(&p.command, &p.slots, None).is_ok());
+        let p = proposal_of(&ScanTool, "Scan network 192.168.1.0/24");
+        assert_eq!(p.command, "nmap -sn 192.168.1.0/24");
+        assert!(check(&p.command, &p.slots, None).is_ok());
+    }
+
+    #[test]
+    fn test_scan_refusals_and_usage() {
+        assert!(text_of(&ScanTool, "scan ports 8.8.8.8").contains("public address"));
+        assert!(text_of(&ScanTool, "scan ports example.com").contains("private address"));
+        assert!(text_of(&ScanTool, "scan network 10.0.0.0/8").contains("24 to 32"));
+        for step in ["scan ports", "scan network", "scan ports 10.0.0.1 10.0.0.2"] {
+            assert!(text_of(&ScanTool, step).starts_with("Usage:"), "{step}");
+        }
+        // A bare "scan …" is a local text search for the model.
+        for step in [
+            "scan src for TODO",
+            "scan",
+            "scanner settings",
+            "scan portsmouth",
+        ] {
+            assert!(!ScanTool.claims(step), "{step}");
+        }
+    }
+
+    #[test]
+    fn test_whois() {
+        let p = proposal_of(&WhoisTool, "whois example.com");
+        assert_eq!(p.command, "whois example.com");
+        assert!(check(&p.command, &p.slots, None).is_ok());
+        assert!(text_of(&WhoisTool, "whois -h evil.example").contains("not a domain"));
+        assert!(text_of(&WhoisTool, "whois not_a_domain").contains("not a domain"));
+        assert!(text_of(&WhoisTool, "whois").starts_with("Usage:"));
+        assert!(!WhoisTool.claims("whoami"));
+    }
+
+    #[test]
+    fn test_link_tools_print_links_only() {
+        let text = text_of(&LinkTool::map(), "map Dhaka");
+        assert!(
+            text.starts_with("https://www.openstreetmap.org/search?query=Dhaka\n"),
+            "{text}"
+        );
+        assert!(text.contains("Not opened"));
+        let text = text_of(&LinkTool::dork(), "dork site:example.com filetype:pdf");
+        assert!(
+            text.starts_with(
+                "https://www.google.com/search?q=site%3Aexample%2Ecom+filetype%3Apdf\n"
+            ),
+            "{text}"
+        );
+        assert!(text_of(&LinkTool::map(), "map").starts_with("Usage:"));
+        assert!(!LinkTool::map().claims("mapping my drive"));
+    }
+
+    /// Every sentence the dataset can produce (phrasings, test and dev sentences) must stay with
+    /// the model: no built-in tool with a prefix may claim it.
+    #[test]
+    fn test_prefix_tools_leave_catalog_sentences_alone() {
+        use dataset::catalog::{INTENTS, POOLS};
+        use dataset::grammar::expand;
+
+        let tools: Vec<Box<dyn Tool>> = vec![
+            Box::new(ScanTool),
+            Box::new(WhoisTool),
+            Box::new(LinkTool::map()),
+            Box::new(LinkTool::dork()),
+            Box::new(WebTool),
+        ];
+        // Fill every {slot} with a value from its pool.
+        let fill = |sentence: &str| {
+            let mut out = sentence.to_string();
+            for pool in POOLS {
+                out = out.replace(&format!("{{{}}}", pool.name), pool.train[0]);
+            }
+            out
+        };
+        let mut checked = 0;
+        for intent in INTENTS {
+            let mut sentences: Vec<String> = Vec::new();
+            for line in intent.phrasings {
+                let body = line
+                    .strip_prefix("do: ")
+                    .or_else(|| line.strip_prefix("ask: "))
+                    .unwrap_or(line);
+                sentences.extend(expand(body).unwrap());
+            }
+            sentences.extend(intent.tests.iter().chain(intent.dev).map(|s| s.to_string()));
+            for sentence in sentences {
+                let sentence = fill(&sentence);
+                for tool in &tools {
+                    assert!(
+                        !tool.claims(&sentence),
+                        "{} claims the {} sentence \"{sentence}\"",
+                        tool.name(),
+                        intent.name
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 3000, "only {checked} sentences checked");
     }
 
     #[test]

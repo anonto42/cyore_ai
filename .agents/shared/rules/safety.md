@@ -30,6 +30,16 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - Tools that reach other people's machines or data (port scanners, OSINT lookups) need their
      own OpenSpec proposal and safety rules first.
 
-6. **No Secrets in the Repo:**
+6. **Recon Tools Stay in Bounds:**
+   - Every recon program has an argument rule in `agent/src/safety.rs`: `nmap` only with
+     `SCAN_FLAGS` or `-sn` and one `localhost`/loopback/private IPv4 target (CIDR /24–/32);
+     `whois` only with one plain domain. No public scan targets, host names, scripts, OS or
+     version detection, or root.
+   - Services whose policy forbids bots (OpenStreetMap search, Google) get a printed link, never
+     a fetch.
+   - API-key services (Shodan, Hunter.io) and anything returning personal data need a separate
+     proposal with key handling and a privacy review.
+
+7. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

@@ -2,7 +2,6 @@
 // development and test examples, and write them to JSON Lines files. See dataset/README.md.
 
 mod generate;
-mod grammar;
 mod random;
 mod validate;
 

@@ -17,21 +17,39 @@ use crate::runner::{Captured, RunOutcome, Runner};
 use crate::safety::check;
 use crate::steps::split_steps;
 use crate::tools::{
-    AgainTool, Decision, HelpTool, HistoryTool, Interpreter, ModelTool, Proposal, QuitTool, Tool,
-    WebTool,
+    AgainTool, Decision, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal,
+    QuitTool, ScanTool, Tool, WebTool, WhoisTool,
 };
 
 /// A web page takes 5–10 s to load, so web commands get at least this long.
 const WEB_TIMEOUT: Duration = Duration::from_secs(30);
+/// An nmap scan of 256 addresses can take a minute or two (each host may take up to 60 s).
+const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The timeout for a checked program: `lightpanda` (web requests) gets at least `WEB_TIMEOUT`,
-/// or more if `--timeout` is larger. Decided by program, not by tool, so a web command repeated
-/// with `again` gets the same time.
+/// The timeout for a checked program: slow programs get at least their minimum, or more if
+/// `--timeout` is larger. Decided by program, not by tool, so a command repeated with `again`
+/// gets the same time.
 fn timeout_for(program: &str, configured: Duration) -> Duration {
-    if program == "lightpanda" {
-        configured.max(WEB_TIMEOUT)
-    } else {
-        configured
+    match program {
+        "lightpanda" => configured.max(WEB_TIMEOUT),
+        "nmap" => configured.max(SCAN_TIMEOUT),
+        _ => configured,
+    }
+}
+
+/// Where to get an optional program that a built-in tool needs.
+fn install_hint(program: &str) -> Option<&'static str> {
+    match program {
+        "lightpanda" => Some(
+            "Web requests need Lightpanda: install it from https://lightpanda.io/ and make sure `lightpanda` is on your PATH.",
+        ),
+        "nmap" => Some(
+            "Scans need nmap: install it with your package manager (e.g. `sudo apt install nmap`).",
+        ),
+        "whois" => Some(
+            "Whois lookups need whois: install it with your package manager (e.g. `sudo apt install whois`).",
+        ),
+        _ => None,
     }
 }
 
@@ -70,7 +88,12 @@ impl<'r> Agent<'r> {
             Box::new(HistoryTool),
             Box::new(AgainTool),
             Box::new(QuitTool),
-            // Explicit "web …" prefix, so it goes before the model, which claims everything.
+            // Explicit prefixes ("scan ports …", "web …"), so they go before the model, which
+            // claims everything. None of them claims a sentence from the dataset (tested).
+            Box::new(ScanTool),
+            Box::new(WhoisTool),
+            Box::new(LinkTool::map()),
+            Box::new(LinkTool::dork()),
             Box::new(WebTool),
             Box::new(ModelTool { interpreter }),
         ];
@@ -284,11 +307,13 @@ fn observe(
                 timeout.as_secs()
             )
         }
-        RunOutcome::FailedToStart(message) if program == "lightpanda" => writeln!(
-            out,
-            "[failed: {message}]\nWeb requests need Lightpanda: install it from https://lightpanda.io/ and make sure `lightpanda` is on your PATH."
-        ),
-        RunOutcome::FailedToStart(message) => writeln!(out, "[failed: {message}]"),
+        RunOutcome::FailedToStart(message) => {
+            writeln!(out, "[failed: {message}]")?;
+            match install_hint(program) {
+                Some(hint) => writeln!(out, "{hint}"),
+                None => Ok(()),
+            }
+        }
     }
 }
 
@@ -550,7 +575,9 @@ mod tests {
     fn test_help_lists_tools() {
         let runner = RecordingRunner::default();
         let (text, _) = session(&runner, false, "help\n");
-        for word in ["help", "history", "again", "quit", "web"] {
+        for word in [
+            "help", "history", "again", "quit", "web", "scan", "whois", "map", "dork",
+        ] {
             assert!(text.contains(&format!("- {word}")), "{text}");
         }
     }
@@ -662,5 +689,92 @@ mod tests {
         let (text, _) = session(&runner, false, "web rust\ny\nshow files\ny\n");
         assert_eq!(text.matches("could not start").count(), 2, "{text}");
         assert_eq!(text.matches("https://lightpanda.io/").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn test_scan_shows_reminder_and_gets_long_timeout() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, false, "scan ports localhost\ny\n");
+        assert_eq!(
+            ran,
+            ["nmap -sT --top-ports 100 -T3 --host-timeout 60s localhost"]
+        );
+        let reminder = text.find("only scan networks you own").unwrap();
+        let asked = text.find("Run this?").unwrap();
+        assert!(reminder < asked, "{text}");
+        assert_eq!(
+            runner.timeouts.borrow().as_slice(),
+            [Duration::from_secs(120)]
+        );
+        assert_eq!(
+            timeout_for("nmap", Duration::from_secs(300)),
+            Duration::from_secs(300)
+        );
+    }
+
+    #[test]
+    fn test_public_scan_and_bad_whois_run_nothing() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(
+            &runner,
+            false,
+            "scan ports 8.8.8.8\ny\nwhois -h evil.example\ny\n",
+        );
+        assert!(ran.is_empty(), "{ran:?}");
+        assert!(
+            text.contains("public address") && text.contains("not a domain"),
+            "{text}"
+        );
+        assert!(!text.contains("Run this?"), "{text}");
+    }
+
+    #[test]
+    fn test_scan_word_still_reaches_the_model() {
+        let mut m = model().0;
+        m.insert(
+            "scan src for TODO".into(),
+            prediction(
+                "search_text",
+                0.99,
+                Some("grep -rn TODO src"),
+                &[("dir", "src"), ("text", "TODO")],
+                None,
+            ),
+        );
+        let runner = RecordingRunner::default();
+        let mut agent = Agent::new(Box::new(FakeModel(m)), &runner, settings(true));
+        let mut out = Vec::new();
+        agent
+            .handle("scan src for TODO", &mut "".as_bytes(), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("$ grep -rn TODO src"), "{text}");
+    }
+
+    #[test]
+    fn test_map_link_runs_nothing() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, false, "map Dhaka\n");
+        assert!(ran.is_empty());
+        assert!(
+            text.contains("https://www.openstreetmap.org/search?query=Dhaka"),
+            "{text}"
+        );
+        assert!(!text.contains("Run this?"));
+    }
+
+    #[test]
+    fn test_missing_nmap_and_whois_get_install_hints() {
+        let runner = RecordingRunner {
+            missing: vec!["nmap", "whois"],
+            ..Default::default()
+        };
+        let (text, _) = session(
+            &runner,
+            false,
+            "scan ports localhost\ny\nwhois example.com\ny\n",
+        );
+        assert!(text.contains("sudo apt install nmap"), "{text}");
+        assert!(text.contains("sudo apt install whois"), "{text}");
     }
 }

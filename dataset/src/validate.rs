@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::catalog::{Catalog, SlotPool, UNKNOWN};
 use crate::generate::Example;
-use crate::grammar;
 use crate::template::{SlotKind, Template};
 use crate::tokenize::tokenize;
+use dataset::grammar;
 
 pub const MIN_PHRASINGS: usize = 20;
 pub const MIN_TESTS: usize = 3;

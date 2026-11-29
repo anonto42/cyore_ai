@@ -33,10 +33,13 @@ Cyore treats every model output as untrusted input. The rules below are enforced
 5. **Network Access Only Through the Web Tool**:
    The only program that may use the internet is `lightpanda` (the `web` tool), and the safety check accepts it only with a fixed flag set plus one `http(s)` URL. Those flags always include `--obey-robots` and `--block-private-networks`, so pages respect each site's robots.txt and cannot reach your LAN or localhost; flags that write files or run scripts are refused. Your search words or URL leave your machine only after you confirm with `y`.
 
-6. **Memory-Safe Core**:
+6. **Recon Tools Stay on Your Own Network**:
+   `scan` runs `nmap` only against `localhost` or loopback and private IPv4 addresses (at most 256 at a time), with fixed, non-intrusive flags (TCP connect scan of the top 100 ports, or host discovery); public addresses and host names are refused by the safety check. `whois` accepts one plain domain name. The `map` and `dork` tools only print links. Only scan networks you own or are allowed to test.
+
+7. **Memory-Safe Core**:
    No `unsafe` code. Stage 1 crates have no third-party dependencies at all, which keeps the supply-chain surface minimal.
 
-7. **No Secrets in Data**:
+8. **No Secrets in Data**:
    Training datasets must not contain real secrets, hostnames, or personal paths.
 
 > [!NOTE]

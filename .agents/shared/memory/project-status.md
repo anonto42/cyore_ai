@@ -13,6 +13,7 @@ Last updated: 2026-11-29
 | 2 | Burn intent + slot model (`intent/`) | Built; test intent 63.6% / command 61.1% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
 | 2 | Tiny seq2seq transformer | Not started |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
+| 3 | Recon tools (`add-recon-tools`) | Done — `scan ports|network` (nmap, loopback/private IPv4, CIDR /24–/32), `whois`, link-only `map`/`dork`; nmap and whois not installed here (install hints verified) |
 | 3 | Web tool (`add-web-tool`) | Done — `web <words>` (Wikipedia) and `web open <url>` via Lightpanda 1.0.3; +7 KB to `dist` cyore (2,583,576 → 2,590,920 bytes); Wikipedia search ~1.3 s |
 | 4 | int8 quantisation, `include_bytes!` weights, cross-compile | Done — int8 97 KB (28% of f32, identical dev/test metrics); one-file `cyore` 2.46 MiB (`dist`, opt-level z), 10.2 MiB peak RSS, ~6 ms per request; static musl x86_64 4.31 MiB (release) and ARM64 1.98 MiB (dist) |
 
@@ -165,6 +166,22 @@ sentence has that form).
 - `--wait-until domcontentloaded` gave empty pages for JS-rendered results; default `load` kept.
 - Owner wants OSINT/recon tools (maps, dorks, Shodan, Hunter.io, nmap) later: separate proposal
   with new safety rules (they reach other people's machines/data).
+
+## Recon tools (add-recon-tools, 2026-11-29)
+
+- Owner asked for tools like OpenStreetMap, DorkSearch, OSINT Framework, Hunter.io, Shodan,
+  nmap. Survey: Nominatim answers Lightpanda "Access denied", Photon robots.txt `Disallow: /`,
+  Google forbids bots → `map`/`dork` print links only. Shodan/Hunter.io need API keys (Hunter
+  returns personal e-mails) → later change. OSINT Framework is a link directory → not a tool.
+- `dns <host>` already maps to `getent hosts` (catalog intent), so no DNS tool. A bare `scan …`
+  is a catalog phrasing ("scan {dir} for {text}"), so only `scan ports` / `scan network`.
+- `safety.rs`: `private_target_problem` (std `Ipv4Addr::is_loopback/is_private`, prefix 24–32,
+  host names refused against DNS rebinding), `is_domain`, per-program `match` for `lightpanda`,
+  `nmap`, `whois`. `SCAN_FLAGS` = `-sT --top-ports 100 -T3 --host-timeout 60s` (no root).
+- `dataset::grammar` is now public so an agent test expands every catalog phrasing (plus test
+  and dev sentences) and proves no prefix tool claims one (>3,000 sentences).
+- `timeout_for`: nmap ≥ 120 s. `install_hint` table for lightpanda, nmap, whois.
+- Link encoding reuses `encode_query` (strict: `.` → `%2E`); links stay valid.
 
 ## Stage 4 packaging
 

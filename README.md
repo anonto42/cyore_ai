@@ -59,6 +59,7 @@ The project grows in four stages. It starts with a neural network written by han
 - **Safety Layer**: An allowlist of permitted commands, a blocklist (`rm -rf /`, `mkfs`, `dd`, `shutdown`), timeouts, and a confidence threshold. If the model is unsure, it asks you instead of guessing.
 - **Multi-Step Tasks**: A loop for multi-step tasks, simple memory of recent commands, and a `Tool` trait so new tools are easy to add.
 - **Web Tool**: `web <words>` searches Wikipedia and `web open <url>` reads a page, through the optional [Lightpanda](https://lightpanda.io/) headless browser. It obeys robots.txt, blocks private networks, and is confirmed like every other command.
+- **Recon Tools**: `scan ports <address>` / `scan network <range>` (nmap, own machine and private networks only), `whois <domain>`, and link-only `map <place>` (OpenStreetMap) and `dork <query>` (Google operators).
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
 
 ### Stage 4: Package for Minimal Resource Use
@@ -83,6 +84,7 @@ The project grows in four stages. It starts with a neural network written by han
 | 2 | Tiny seq2seq transformer | — | ⏳ Not started |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, 4.1 MiB binary, 10.7 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
+| 3 | Recon tools: nmap scans, whois, map and dork links | `agent/` | ✅ Done: scans limited to loopback/private networks; map/dork print links only |
 | 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.46 MiB (ARM64 1.98 MiB), int8 model 99 KB, 10.7 MiB peak RAM, 6 ms per request |
 
 ---
