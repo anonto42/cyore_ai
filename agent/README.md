@@ -93,8 +93,10 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
 
 1. **Confirmation.** Only `y` or `yes` runs a command. Anything else, an empty line, or end of
    input skips it. There is no "yes to all". (`agent.rs`, `confirm`)
-2. **Allowlist.** 37 programs (`ls`, `df`, `git`, …). A test checks that every command in the
-   dataset catalog, filled with real slot values, passes the check.
+2. **Allowlist.** 38 programs (`ls`, `df`, `git`, …, `lightpanda`). A test checks that every
+   command in the dataset catalog, filled with real slot values, passes the check.
+   `lightpanda` has an extra **argument rule**: it may only run as `lightpanda <WEB_FLAGS> <one
+   http(s) URL>`, so it cannot serve a browser, write cookie files or run scripts.
 3. **Blocklist.** `rm`, `mkfs`/`mkfs.*`, `dd`, `shutdown`, `reboot`, `halt`, `poweroff`, `sudo`,
    `su`, `/dev/sd…`, fork bombs, `chmod -R 777 /`, `rm -rf /`. Refused whatever the model's
    confidence, and before you are ever asked.
@@ -108,7 +110,9 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
 7. **Timeouts and failures.** Every command is killed after the timeout. Commands get no
    input (stdin is closed). Output is capped at 200 lines and 64 KB per stream. A failure,
    timeout or missing program is reported, never a crash, and it stops the remaining steps of
-   that request. A *declined* step does not stop them, because you chose to skip it.
+   that request. A *declined* step does not stop them, because you chose to skip it. Web
+   commands (`lightpanda`) get at least 30 s, because a page takes a few seconds to load. A
+   command that succeeds but prints nothing says `[done: no output]`.
 
 ## Tools
 
@@ -122,11 +126,44 @@ pub trait Tool {
 ```
 
 Built in: `help`, `history` (last 20 commands and what happened), `again` (re-propose the last
-command; you confirm again), `quit`/`exit`. Then `ModelTool`, which claims everything else.
+command; you confirm again), `quit`/`exit`, `web` (see below). Then `ModelTool`, which claims
+everything else.
 
 **To add a tool**, implement `Tool` and add it to the list in `Agent::new` before `ModelTool`. A
 tool can only *propose* a command: the agent still runs it through the safety check and asks
 you, so a new tool cannot weaken the rules.
+
+## Web tool (Lightpanda)
+
+`WebTool` looks things up on the web through [Lightpanda](https://lightpanda.io/), a small
+headless browser that prints pages as Markdown. It is optional: install it only if you want web
+requests; everything else works without it.
+
+```text
+cyore> web rust programming language
+  $ lightpanda fetch --obey-robots --block-private-networks --fail-on-http-error --wait-ms 20000 --dump markdown --strip-mode clutter --strip-mode ui --strip-mode shell --dump-max-bytes 20000 https://en.wikipedia.org/wiki/Special:Search?search=rust+programming+language        (search Wikipedia for "rust programming language")
+Run this? (y/n) y
+| Rust |
+…
+```
+
+| You type | What it does |
+|---|---|
+| `web <words>` or `search the web for <words>` | searches English Wikipedia (about 1–2 s) |
+| `web open <url>` | reads one `http(s)` page |
+
+- **Why Wikipedia, not a search engine?** DuckDuckGo and Mojeek answer bots with a captcha,
+  and Brave and Bing forbid `/search` in their `robots.txt`. Wikipedia allows `Special:Search`
+  and jumps straight to the best-matching article.
+- **Why a `web` prefix?** A bare "search …" already means a *local* search ("search src for
+  TODO"), which the model handles.
+- **Safe flags.** `--obey-robots` respects each site's rules for bots (a refused page prints
+  `RobotsBlocked`), and `--block-private-networks` keeps pages away from your LAN and localhost.
+  The flag list lives in `safety.rs` (`WEB_FLAGS`) and the tool builds its commands from it.
+- **Encoding.** Your words are percent-encoded (`cats & dogs` → `cats+%26+dogs`), so they can
+  never become shell syntax or an option.
+- **Privacy.** This is the only feature that uses the internet: your words or URL go to
+  Wikipedia or that site, and only after you answer `y`.
 
 ## One file (Stage 4)
 
@@ -163,5 +200,10 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
   rephrase instead of guessing, which is the threshold doing its job. The fix belongs in the
   dataset's grammar, not here.
 - Slot values are single words, so paths with spaces cannot be expressed yet.
+- Web search covers English Wikipedia only, and `web open` refuses URLs containing `&` (it is
+  shell syntax to the safety check). Page text is shown as Lightpanda prints it, not summarised.
+- If a site does not answer within 20 s, Lightpanda exits 0 with no output; Cyore then says the
+  page was empty and suggests `again`. (`--wait-ms 20000` is there because on a network with
+  broken IPv6 the default 5 s often ran out before Lightpanda fell back to IPv4.)
 - A timed-out command is killed, but programs it started are not (no process groups without
   platform-specific code).

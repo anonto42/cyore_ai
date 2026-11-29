@@ -19,6 +19,17 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - Every executed command has a timeout. Failures return an informative message; the agent never
      panics on bad model output or a failed command.
 
-5. **No Secrets in the Repo:**
+5. **Network Access Only Through the Web Tool:**
+   - The only program that may reach the internet is `lightpanda`, and only as
+     `lightpanda <WEB_FLAGS> <one http(s) URL>` (`agent/src/safety.rs`). `WEB_FLAGS` must keep
+     `--obey-robots` (respect each site's robots.txt) and `--block-private-networks` (no LAN,
+     localhost or cloud-metadata addresses), and must never allow flags that write files
+     (`--cookie-jar`) or run code (`--inject-script`).
+   - Web commands are shown and confirmed like every other command.
+   - Do not scrape sites whose robots.txt forbids it (general search engines' `/search` pages).
+   - Tools that reach other people's machines or data (port scanners, OSINT lookups) need their
+     own OpenSpec proposal and safety rules first.
+
+6. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

@@ -48,6 +48,40 @@ pub const ALLOWLIST: &[&str] = &[
     "ss",
     "getent",
     "git",
+    // Only with the exact arguments in `WEB_FLAGS` + one http(s) URL; see `check_lightpanda`.
+    "lightpanda",
+];
+
+/// The only flags `lightpanda` may run with, in this order, followed by exactly one URL.
+/// The web tool builds its commands from this list, so the tool and the rule cannot drift apart.
+/// - `--obey-robots`: respect each site's robots.txt.
+/// - `--block-private-networks`: no LAN, localhost or cloud-metadata addresses.
+/// - `--fail-on-http-error`: a 404 becomes a non-zero exit status the agent reports.
+/// - `--wait-ms 20000`: wait up to 20 s for the page (default 5 s). Lightpanda's connect timeout
+///   is 8 s, so with the default a stuck IPv6 connection made it give up before falling back to
+///   IPv4, and it printed an empty page. Stays below the agent's 30 s web timeout.
+/// - `--dump markdown` + `--strip-mode …`: print readable text without menus and images.
+/// - `--dump-max-bytes`: keep the output short enough to read.
+///
+/// Everything else (`serve`, `mcp`, `--cookie-jar` which writes a file, `--inject-script` which
+/// runs code, other dump formats) is refused.
+pub const WEB_FLAGS: &[&str] = &[
+    "fetch",
+    "--obey-robots",
+    "--block-private-networks",
+    "--fail-on-http-error",
+    "--wait-ms",
+    "20000",
+    "--dump",
+    "markdown",
+    "--strip-mode",
+    "clutter",
+    "--strip-mode",
+    "ui",
+    "--strip-mode",
+    "shell",
+    "--dump-max-bytes",
+    "20000",
 ];
 
 /// Always refused as a program, whatever the allowlist says (defence in depth).
@@ -122,6 +156,24 @@ fn expand_home(arg: &str, home: Option<&str>) -> Result<String, Refusal> {
     }
 }
 
+/// `lightpanda` can serve a browser, write cookie files and run scripts, so it may only run as
+/// `lightpanda <WEB_FLAGS…> <one http(s) URL>`.
+fn check_lightpanda(args: &[&str]) -> Result<(), Refusal> {
+    let refuse = || {
+        Refusal(
+            "lightpanda may only fetch one http(s) page with Cyore's fixed safe flags".to_string(),
+        )
+    };
+    let Some((url, flags)) = args.split_last() else {
+        return Err(refuse());
+    };
+    let is_web_url = url.starts_with("https://") || url.starts_with("http://");
+    if flags != WEB_FLAGS || !is_web_url {
+        return Err(refuse());
+    }
+    Ok(())
+}
+
 /// Check a proposed command. `slots` are the values taken from the user's request; `home` is
 /// the home directory used for `~` expansion.
 pub fn check(
@@ -152,6 +204,10 @@ pub fn check(
         return Err(Refusal(format!(
             "`{program}` is not on the allowlist of programs Cyore may run"
         )));
+    }
+    // 3b. Programs with an argument rule.
+    if program == "lightpanda" {
+        check_lightpanda(args)?;
     }
     // 4. No shell syntax.
     if let Some(m) = SHELL_METACHARACTERS.iter().find(|m| joined.contains(*m)) {
@@ -250,6 +306,54 @@ mod tests {
     fn test_globs_pass_literally() {
         let c = check("find . -name *.txt", &slots(&[("pattern", "*.txt")]), None).unwrap();
         assert_eq!(c.args(), [".", "-name", "*.txt"]);
+    }
+
+    fn web_command(url: &str) -> String {
+        format!("lightpanda {} {url}", WEB_FLAGS.join(" "))
+    }
+
+    #[test]
+    fn test_lightpanda_with_fixed_flags_passes() {
+        let command = web_command("https://en.wikipedia.org/wiki/Special:Search?search=rust");
+        let c = check(&command, &no_slots(), None).unwrap();
+        assert_eq!(c.program(), "lightpanda");
+        assert_eq!(c.args().len(), WEB_FLAGS.len() + 1);
+        assert!(check(&web_command("http://example.com/"), &no_slots(), None).is_ok());
+    }
+
+    #[test]
+    fn test_lightpanda_anything_else_refused() {
+        let url = "https://example.com/";
+        let flags = WEB_FLAGS.join(" ");
+        let cases = [
+            // An extra flag that writes a file.
+            format!("lightpanda {flags} --cookie-jar out.json {url}"),
+            // A safe flag missing.
+            web_command(url).replace(" --obey-robots", ""),
+            web_command(url).replace(" --block-private-networks", ""),
+            // Other subcommands.
+            "lightpanda serve".to_string(),
+            "lightpanda mcp".to_string(),
+            "lightpanda".to_string(),
+            // Two URLs, no URL, another scheme.
+            format!("lightpanda {flags} {url} {url}"),
+            format!("lightpanda {flags}"),
+            web_command("file:///etc/passwd"),
+            web_command("ftp://example.com/"),
+        ];
+        for command in cases {
+            let err = refused(&command, &no_slots());
+            assert!(
+                err.contains("lightpanda may only fetch"),
+                "{command}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_lightpanda_url_with_shell_syntax_refused() {
+        let err = refused(&web_command("https://example.com/?a=1&b=2"), &no_slots());
+        assert!(err.contains("shell syntax `&`"), "{err}");
     }
 
     #[test]

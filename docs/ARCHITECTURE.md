@@ -84,7 +84,7 @@ request ──► model ──► (command, confidence) ──► safety layer �
    or a tiny seq2seq transformer   (unsure → ask instead of guessing)   explicit args, timeout
 ```
 
-- **Tool trait**: Each capability (run a command, read a file, ...) is one implementation, so new tools are easy to add.
+- **Tool trait**: Each capability (run a command, read a file, ...) is one implementation, so new tools are easy to add. Built-ins claim exact words or prefixes before the model: `help`, `history`, `again`, `quit`, and `web` (Wikipedia search and page reading through the optional [Lightpanda](https://lightpanda.io/) headless browser, with a fixed flag set that the safety layer enforces).
 - **Memory**: A short history of recent commands for multi-step tasks.
 - **Packaging**: int8 weights (`intent quantize`, one scale per row, 99 KB) embedded with `include_bytes!` by `agent/build.rs` and loaded zero-copy with `BurnpackStore::from_static`, Burn's pure-Rust CPU (`flex`) backend, loaded once at start-up. Built with the `dist` profile (`opt-level = "z"`): 2.46 MiB, 10.2 MiB peak RAM. Static musl builds for x86_64 and ARM64.
 

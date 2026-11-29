@@ -30,10 +30,13 @@ Cyore treats every model output as untrusted input. The rules below are enforced
 4. **Confidence Threshold & Timeouts**:
    Below the confidence threshold, the agent asks you to clarify instead of guessing. Every executed command has a timeout, and failures return a message instead of crashing the agent.
 
-5. **Memory-Safe Core**:
+5. **Network Access Only Through the Web Tool**:
+   The only program that may use the internet is `lightpanda` (the `web` tool), and the safety check accepts it only with a fixed flag set plus one `http(s)` URL. Those flags always include `--obey-robots` and `--block-private-networks`, so pages respect each site's robots.txt and cannot reach your LAN or localhost; flags that write files or run scripts are refused. Your search words or URL leave your machine only after you confirm with `y`.
+
+6. **Memory-Safe Core**:
    No `unsafe` code. Stage 1 crates have no third-party dependencies at all, which keeps the supply-chain surface minimal.
 
-6. **No Secrets in Data**:
+7. **No Secrets in Data**:
    Training datasets must not contain real secrets, hostnames, or personal paths.
 
 > [!NOTE]

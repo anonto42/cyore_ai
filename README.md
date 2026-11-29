@@ -58,6 +58,7 @@ The project grows in four stages. It starts with a neural network written by han
 - **Agent Loop in Rust**: Read the input, run the model, get the command, show it, ask `Run this? (y/n)`, then execute it with `std::process::Command` and show the output.
 - **Safety Layer**: An allowlist of permitted commands, a blocklist (`rm -rf /`, `mkfs`, `dd`, `shutdown`), timeouts, and a confidence threshold. If the model is unsure, it asks you instead of guessing.
 - **Multi-Step Tasks**: A loop for multi-step tasks, simple memory of recent commands, and a `Tool` trait so new tools are easy to add.
+- **Web Tool**: `web <words>` searches Wikipedia and `web open <url>` reads a page, through the optional [Lightpanda](https://lightpanda.io/) headless browser. It obeys robots.txt, blocks private networks, and is confirmed like every other command.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
 
 ### Stage 4: Package for Minimal Resource Use
@@ -81,6 +82,7 @@ The project grows in four stages. It starts with a neural network written by han
 | 2 | Burn intent classifier + slot model | `intent/` | 🚧 Built: test intent 62.3%, command 59.9%; the 70% intent target is not met yet |
 | 2 | Tiny seq2seq transformer | — | ⏳ Not started |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, 4.1 MiB binary, 10.7 MiB peak RAM |
+| 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
 | 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.46 MiB (ARM64 1.98 MiB), int8 model 99 KB, 10.7 MiB peak RAM, 6 ms per request |
 
 ---

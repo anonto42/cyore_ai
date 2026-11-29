@@ -18,7 +18,22 @@ use crate::safety::check;
 use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, Decision, HelpTool, HistoryTool, Interpreter, ModelTool, Proposal, QuitTool, Tool,
+    WebTool,
 };
+
+/// A web page takes 5–10 s to load, so web commands get at least this long.
+const WEB_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The timeout for a checked program: `lightpanda` (web requests) gets at least `WEB_TIMEOUT`,
+/// or more if `--timeout` is larger. Decided by program, not by tool, so a web command repeated
+/// with `again` gets the same time.
+fn timeout_for(program: &str, configured: Duration) -> Duration {
+    if program == "lightpanda" {
+        configured.max(WEB_TIMEOUT)
+    } else {
+        configured
+    }
+}
 
 pub struct Settings {
     pub timeout: Duration,
@@ -55,6 +70,8 @@ impl<'r> Agent<'r> {
             Box::new(HistoryTool),
             Box::new(AgainTool),
             Box::new(QuitTool),
+            // Explicit "web …" prefix, so it goes before the model, which claims everything.
+            Box::new(WebTool),
             Box::new(ModelTool { interpreter }),
         ];
         let mut lines = vec!["help: show this list".to_string()];
@@ -186,8 +203,9 @@ impl<'r> Agent<'r> {
             // Declining is the user's choice, not a failure: later steps still run.
             (Outcome::Declined, true)
         } else {
-            let result = self.runner.run(&checked, self.settings.timeout);
-            observe(&result, self.settings.timeout, out)?;
+            let timeout = timeout_for(checked.program(), self.settings.timeout);
+            let result = self.runner.run(&checked, timeout);
+            observe(&result, checked.program(), timeout, out)?;
             let outcome = match &result {
                 RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
                 RunOutcome::TimedOut { .. } => Outcome::TimedOut,
@@ -228,7 +246,12 @@ fn show(captured: &Captured, out: &mut dyn Write) -> io::Result<()> {
 }
 
 /// Observe: show what the command printed and how it ended.
-fn observe(result: &RunOutcome, timeout: Duration, out: &mut dyn Write) -> io::Result<()> {
+fn observe(
+    result: &RunOutcome,
+    program: &str,
+    timeout: Duration,
+    out: &mut dyn Write,
+) -> io::Result<()> {
     match result {
         RunOutcome::Finished {
             code,
@@ -237,7 +260,16 @@ fn observe(result: &RunOutcome, timeout: Duration, out: &mut dyn Write) -> io::R
         } => {
             show(stdout, out)?;
             show(stderr, out)?;
+            // A silent success is worth saying out loud: e.g. Lightpanda prints nothing when a
+            // site's robots.txt refuses the page.
+            let silent = stdout.text.is_empty() && stderr.text.is_empty();
             match code {
+                // Lightpanda also exits 0 with no output when the site never answered.
+                Some(0) if silent && program == "lightpanda" => writeln!(
+                    out,
+                    "[done: no output]\nThe page was empty: the site may not have answered in time. Try again with \"again\"."
+                ),
+                Some(0) if silent => writeln!(out, "[done: no output]"),
                 Some(0) => writeln!(out, "[done]"),
                 Some(code) => writeln!(out, "[failed: exit status {code}]"),
                 None => writeln!(out, "[failed: ended by a signal]"),
@@ -252,6 +284,10 @@ fn observe(result: &RunOutcome, timeout: Duration, out: &mut dyn Write) -> io::R
                 timeout.as_secs()
             )
         }
+        RunOutcome::FailedToStart(message) if program == "lightpanda" => writeln!(
+            out,
+            "[failed: {message}]\nWeb requests need Lightpanda: install it from https://lightpanda.io/ and make sure `lightpanda` is on your PATH."
+        ),
         RunOutcome::FailedToStart(message) => writeln!(out, "[failed: {message}]"),
     }
 }
@@ -342,16 +378,27 @@ mod tests {
         FakeModel(m)
     }
 
-    /// Records every command it is asked to run; programs in `failing` exit with status 1.
+    /// Records every command it is asked to run and the timeout it got; programs in `failing`
+    /// exit with status 1, programs in `missing` fail to start, and `silent` prints nothing.
     #[derive(Default)]
     struct RecordingRunner {
         ran: RefCell<Vec<String>>,
+        timeouts: RefCell<Vec<Duration>>,
         failing: Vec<&'static str>,
+        missing: Vec<&'static str>,
+        silent: bool,
     }
 
     impl Runner for RecordingRunner {
-        fn run(&self, command: &CheckedCommand, _: Duration) -> RunOutcome {
+        fn run(&self, command: &CheckedCommand, timeout: Duration) -> RunOutcome {
             self.ran.borrow_mut().push(command.to_string());
+            self.timeouts.borrow_mut().push(timeout);
+            if self.missing.contains(&command.program()) {
+                return RunOutcome::FailedToStart(format!(
+                    "could not start `{}`: No such file or directory",
+                    command.program()
+                ));
+            }
             let code = if self.failing.contains(&command.program()) {
                 1
             } else {
@@ -360,7 +407,11 @@ mod tests {
             RunOutcome::Finished {
                 code: Some(code),
                 stdout: Captured {
-                    text: format!("output of {command}\n"),
+                    text: if self.silent {
+                        String::new()
+                    } else {
+                        format!("output of {command}\n")
+                    },
                     ..Captured::default()
                 },
                 stderr: Captured::default(),
@@ -499,7 +550,7 @@ mod tests {
     fn test_help_lists_tools() {
         let runner = RecordingRunner::default();
         let (text, _) = session(&runner, false, "help\n");
-        for word in ["help", "history", "again", "quit"] {
+        for word in ["help", "history", "again", "quit", "web"] {
             assert!(text.contains(&format!("- {word}")), "{text}");
         }
     }
@@ -525,5 +576,91 @@ mod tests {
             .unwrap();
         assert_eq!(runner.ran.borrow().as_slice(), ["ls -la /home/u/notes"]);
         assert_eq!(agent.memory().last().unwrap().command, "ls -la ~/notes");
+    }
+
+    #[test]
+    fn test_web_dry_run_shows_command_and_runs_nothing() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, true, "web rust programming language\n");
+        assert!(ran.is_empty());
+        assert!(
+            text.contains("$ lightpanda fetch --obey-robots")
+                && text.contains("Special:Search?search=rust+programming+language"),
+            "{text}"
+        );
+        assert!(!text.contains("Run this?"));
+    }
+
+    #[test]
+    fn test_web_runs_after_yes_with_longer_timeout() {
+        let runner = RecordingRunner::default();
+        let (_, ran) = session(
+            &runner,
+            false,
+            "web open https://lightpanda.io/\ny\nshow files\ny\n",
+        );
+        assert_eq!(ran.len(), 2);
+        assert!(
+            ran[0].starts_with("lightpanda fetch ") && ran[0].ends_with(" https://lightpanda.io/")
+        );
+        // 30 s for the web command, the configured 10 s for `ls`.
+        assert_eq!(
+            runner.timeouts.borrow().as_slice(),
+            [Duration::from_secs(30), Duration::from_secs(10)]
+        );
+    }
+
+    #[test]
+    fn test_web_timeout_respects_a_larger_setting_and_again() {
+        assert_eq!(
+            timeout_for("lightpanda", Duration::from_secs(60)),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            timeout_for("ls", Duration::from_secs(10)),
+            Duration::from_secs(10)
+        );
+        // `again` replays the stored command and still gets the web timeout.
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, false, "web rust\ny\nagain\ny\n");
+        assert_eq!(ran.len(), 2);
+        assert_eq!(ran[0], ran[1]);
+        assert_eq!(text.matches("Run this?").count(), 2);
+        assert_eq!(
+            runner.timeouts.borrow().as_slice(),
+            [Duration::from_secs(30), Duration::from_secs(30)]
+        );
+    }
+
+    #[test]
+    fn test_web_open_other_scheme_runs_nothing() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, false, "web open file:///etc/passwd\ny\n");
+        assert!(ran.is_empty());
+        assert!(text.contains("only open http"), "{text}");
+        assert!(!text.contains("Run this?"));
+    }
+
+    #[test]
+    fn test_silent_success_is_reported() {
+        let runner = RecordingRunner {
+            silent: true,
+            ..Default::default()
+        };
+        let (text, _) = session(&runner, false, "web rust\ny\nshow files\ny\n");
+        assert_eq!(text.matches("[done: no output]").count(), 2, "{text}");
+        // The retry hint is only for web commands.
+        assert_eq!(text.matches("Try again").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn test_missing_lightpanda_gets_install_hint() {
+        let runner = RecordingRunner {
+            missing: vec!["lightpanda", "ls"],
+            ..Default::default()
+        };
+        let (text, _) = session(&runner, false, "web rust\ny\nshow files\ny\n");
+        assert_eq!(text.matches("could not start").count(), 2, "{text}");
+        assert_eq!(text.matches("https://lightpanda.io/").count(), 1, "{text}");
     }
 }

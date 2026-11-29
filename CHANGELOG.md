@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- `web` tool in `cyore`: `web <words>` searches Wikipedia and `web open <url>` reads a page,
+  through the optional Lightpanda headless browser. It obeys robots.txt and blocks private
+  networks, and the safety check only accepts `lightpanda` with a fixed flag set.
+
+### Fixed
+- A command that succeeds but prints nothing now says `[done: no output]`.
+
 ## [0.5.1] - 2026-11-28
 
 The first published release. It contains everything listed under 0.5.0.

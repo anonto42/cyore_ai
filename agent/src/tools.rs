@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use intent::predict::{Prediction, Predictor};
 
 use crate::memory::Memory;
+use crate::safety::WEB_FLAGS;
 
 /// A command a tool wants to run, with the slot values it came from (for the safety check).
 #[derive(Debug, Clone, PartialEq)]
@@ -132,6 +133,94 @@ impl Tool for QuitTool {
     }
 }
 
+/// Where `web <words>` searches. Wikipedia's robots.txt allows `Special:Search` (general search
+/// engines such as Brave, Bing and DuckDuckGo forbid bots), and it jumps straight to the
+/// best-matching article.
+const WEB_SEARCH_URL: &str = "https://en.wikipedia.org/wiki/Special:Search?search=";
+
+const WEB_USAGE: &str = "Usage: \"web <words>\" (or \"search the web for <words>\") searches Wikipedia; \"web open <url>\" reads a page. Both need Lightpanda (https://lightpanda.io/).";
+
+/// Percent-encode search words for a URL: ASCII letters and digits stay, a space becomes `+`,
+/// and every other byte becomes `%XX`. So the URL has no whitespace (it stays one argument), no
+/// shell syntax such as `&` or `;`, and never starts with `-`.
+pub fn encode_query(words: &str) -> String {
+    let mut out = String::new();
+    for byte in words.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => out.push(byte as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// If `step` starts with `prefix` (any case) followed by a space or the end, the rest, trimmed.
+fn after_prefix<'s>(step: &'s str, prefix: &str) -> Option<&'s str> {
+    let head = step.get(..prefix.len())?;
+    let rest = &step[prefix.len()..];
+    let at_word_end = rest.is_empty() || rest.starts_with(char::is_whitespace);
+    (head.eq_ignore_ascii_case(prefix) && at_word_end).then(|| rest.trim())
+}
+
+/// Web search and page reading through Lightpanda (a small headless browser). Claimed by an
+/// explicit prefix, so it never takes local requests like "search src for TODO" from the model.
+pub struct WebTool;
+
+impl WebTool {
+    /// The words after the prefix, if this step is for the web tool.
+    fn rest(step: &str) -> Option<&str> {
+        let step = step.trim();
+        after_prefix(step, "search the web for").or_else(|| after_prefix(step, "web"))
+    }
+
+    fn fetch(url: &str, slots: BTreeMap<String, String>, why: String) -> Decision {
+        Decision::Propose(Proposal {
+            command: format!("lightpanda {} {url}", WEB_FLAGS.join(" ")),
+            slots,
+            why,
+        })
+    }
+}
+
+impl Tool for WebTool {
+    fn name(&self) -> &str {
+        "web"
+    }
+    fn help(&self) -> &str {
+        "web <words>: search Wikipedia; web open <url>: read a page (needs Lightpanda)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        Self::rest(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let Some(rest) = Self::rest(step) else {
+            return Decision::Say(WEB_USAGE.to_string());
+        };
+        // "web open <url>": read one page. Only "web open", not "search the web for open …".
+        if let Some(url) = after_prefix(step.trim(), "web open") {
+            if url.is_empty() || url.contains(char::is_whitespace) {
+                return Decision::Say(WEB_USAGE.to_string());
+            }
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Decision::Say(format!(
+                    "I can only open http:// or https:// pages, not \"{url}\"."
+                ));
+            }
+            let slots = BTreeMap::from([("url".to_string(), url.to_string())]);
+            return Self::fetch(url, slots, "web page".to_string());
+        }
+        if rest.is_empty() {
+            return Decision::Say(WEB_USAGE.to_string());
+        }
+        // The encoded words, not the raw ones, are what reach the command line.
+        let query = encode_query(rest);
+        let url = format!("{WEB_SEARCH_URL}{query}");
+        let slots = BTreeMap::from([("query".to_string(), query)]);
+        Self::fetch(&url, slots, format!("search Wikipedia for \"{rest}\""))
+    }
+}
+
 /// Anything that turns a request into a prediction. The real one wraps the trained model;
 /// tests use a lookup table.
 pub trait Interpreter {
@@ -240,6 +329,97 @@ mod tests {
                 assert_eq!(p.slots["dir"], "src");
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    use crate::safety::check;
+
+    fn proposed(step: &str) -> Proposal {
+        match WebTool.decide(step, &Memory::default()) {
+            Decision::Propose(p) => p,
+            other => panic!("{step}: {other:?}"),
+        }
+    }
+
+    fn said(step: &str) -> String {
+        match WebTool.decide(step, &Memory::default()) {
+            Decision::Say(text) => text,
+            other => panic!("{step}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_encode_query() {
+        assert_eq!(encode_query("rust programming"), "rust+programming");
+        assert_eq!(encode_query("cats & dogs; -rm"), "cats+%26+dogs%3B+%2Drm");
+        assert_eq!(encode_query("a|b>c$(d)`e"), "a%7Cb%3Ec%24%28d%29%60e");
+        // Non-ASCII text is encoded byte by byte (UTF-8).
+        assert_eq!(encode_query("café"), "caf%C3%A9");
+        assert_eq!(encode_query("-x"), "%2Dx");
+    }
+
+    #[test]
+    fn test_web_claims() {
+        for step in [
+            "web rust",
+            "Web rust",
+            "WEB open https://a.b/",
+            "search the web for black holes",
+            "web",
+        ] {
+            assert!(WebTool.claims(step), "{step}");
+        }
+        // Local searches belong to the model; "website" is not "web".
+        for step in [
+            "search src for TODO",
+            "search this folder for *.txt files",
+            "website status",
+            "show my files",
+        ] {
+            assert!(!WebTool.claims(step), "{step}");
+        }
+    }
+
+    #[test]
+    fn test_web_search_command() {
+        let p = proposed("web rust programming language");
+        assert_eq!(
+            p.command,
+            format!(
+                "lightpanda {} https://en.wikipedia.org/wiki/Special:Search?search=rust+programming+language",
+                WEB_FLAGS.join(" ")
+            )
+        );
+        assert!(check(&p.command, &p.slots, None).is_ok());
+        let p = proposed("search the web for black holes");
+        assert!(p.command.ends_with("search=black+holes"), "{}", p.command);
+    }
+
+    #[test]
+    fn test_web_special_characters_pass_safety() {
+        let p = proposed("web cats & dogs -rm");
+        assert!(p.command.ends_with("cats+%26+dogs+%2Drm"), "{}", p.command);
+        assert!(check(&p.command, &p.slots, None).is_ok());
+    }
+
+    #[test]
+    fn test_web_open() {
+        let p = proposed("web open https://lightpanda.io/");
+        assert!(
+            p.command.ends_with(" https://lightpanda.io/"),
+            "{}",
+            p.command
+        );
+        assert_eq!(p.slots["url"], "https://lightpanda.io/");
+        assert!(check(&p.command, &p.slots, None).is_ok());
+        assert!(said("web open file:///etc/passwd").contains("only open http"));
+        assert!(said("web open example.com").contains("only open http"));
+    }
+
+    #[test]
+    fn test_web_usage() {
+        for step in ["web", "web open", "search the web for", "web open a b"] {
+            assert!(said(step).starts_with("Usage:"), "{step}");
         }
     }
 

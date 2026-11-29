@@ -1,6 +1,6 @@
 # Project Status & Design Decisions
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 ## Milestones (see README.md for the full plan)
 
@@ -13,6 +13,7 @@ Last updated: 2026-11-28
 | 2 | Burn intent + slot model (`intent/`) | Built; test intent 62.3% / command 60.5% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
 | 2 | Tiny seq2seq transformer | Not started |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
+| 3 | Web tool (`add-web-tool`) | Done — `web <words>` (Wikipedia) and `web open <url>` via Lightpanda 1.0.3; +7 KB to `dist` cyore (2,583,576 → 2,590,920 bytes); Wikipedia search ~1.3 s |
 | 4 | int8 quantisation, `include_bytes!` weights, cross-compile | Done — int8 97 KB (28% of f32, identical dev/test metrics); one-file `cyore` 2.46 MiB (`dist`, opt-level z), 10.2 MiB peak RSS, ~6 ms per request; static musl x86_64 4.31 MiB (release) and ARM64 1.98 MiB (dist) |
 
 ## `xor` design
@@ -117,6 +118,27 @@ that batch, "old" = the original 162.
   declined step does not.
 - Tests inject a fake `Interpreter` and a recording `Runner`; "nothing runs without y" is tested
   with seven non-yes answers plus end of input.
+
+## Web tool (add-web-tool, 2026-11-29)
+
+- Search source survey: DuckDuckGo (html + lite) and Mojeek answer Lightpanda with captchas;
+  Brave and Bing work but `robots.txt` has `Disallow: /search` (Lightpanda `--obey-robots`
+  refuses them with `RobotsBlocked`). Wikipedia `Special:Search` is allowed and redirects to the
+  best article. Owner chose Wikipedia + page reader, robots.txt obeyed.
+- `WebTool` claims `web …` / `search the web for …` only; bare "search …" stays with the model
+  (`search_text`, `find_by_name`). Query: hand-written percent-encoding (letters/digits kept,
+  space → `+`).
+- `safety.rs`: `lightpanda` allowlisted with an argument rule: args must equal `WEB_FLAGS`
+  + one `http(s)://` URL. The tool imports `WEB_FLAGS`, so they cannot drift.
+- Timeout chosen by program (`timeout_for`): `lightpanda` gets max(--timeout, 30 s), which also
+  covers `again`.
+- Empty pages (4/10 runs on lightpanda.io, `http_status: 0`, exit 0): this machine's IPv6 is
+  broken (`curl -6` fails) and Lightpanda's default `--wait-ms` 5 s < its 8 s connect timeout,
+  so it stopped before falling back to IPv4. Fixed with `--wait-ms 20000` in `WEB_FLAGS`
+  (12/12 ok). A still-empty page prints `[done: no output]` + a retry hint.
+- `--wait-until domcontentloaded` gave empty pages for JS-rendered results; default `load` kept.
+- Owner wants OSINT/recon tools (maps, dorks, Shodan, Hunter.io, nmap) later: separate proposal
+  with new safety rules (they reach other people's machines/data).
 
 ## Stage 4 packaging
 
