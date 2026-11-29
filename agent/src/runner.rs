@@ -6,6 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::builtin;
 use crate::safety::CheckedCommand;
 
 /// Output of one stream, possibly shortened.
@@ -108,8 +109,26 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Option<Option<i32>> {
     }
 }
 
+impl ProcessRunner {
+    /// Cap a built-in's text exactly like process output.
+    fn cap_text(&self, text: String) -> Captured {
+        let bytes = text.into_bytes();
+        let kept = bytes.len().min(self.max_bytes);
+        cap(&bytes[..kept], bytes.len() > kept, self.max_lines)
+    }
+}
+
 impl Runner for ProcessRunner {
     fn run(&self, command: &CheckedCommand, timeout: Duration) -> RunOutcome {
+        // Built-in programs run here, in-process; they stop by themselves at the deadline.
+        if let Some(out) = builtin::run(command.program(), command.args(), Instant::now() + timeout)
+        {
+            return RunOutcome::Finished {
+                code: Some(out.code),
+                stdout: self.cap_text(out.stdout),
+                stderr: self.cap_text(out.stderr),
+            };
+        }
         let spawned = Command::new(command.program())
             .args(command.args())
             .stdin(Stdio::null()) // commands may not wait for input
@@ -239,5 +258,36 @@ mod tests {
         let capped = cap(&[b'a', 0xff, b'\n', b'b'], true, 10);
         assert_eq!(capped.text, "a\u{fffd}\nb\n");
         assert!(capped.truncated_bytes);
+    }
+
+    #[test]
+    fn test_builtin_runs_in_process() {
+        // `portscan` is not a program on PATH; it only works because it is built in.
+        let outcome = ProcessRunner::default().run(&checked("portscan localhost"), 30 * SECOND);
+        match outcome {
+            RunOutcome::Finished {
+                code: Some(0),
+                stdout,
+                ..
+            } => assert!(
+                stdout.text.starts_with("Scanning localhost"),
+                "{}",
+                stdout.text
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_builtin_output_is_capped() {
+        let runner = ProcessRunner {
+            max_lines: 2,
+            max_bytes: 1024,
+        };
+        let captured = runner.cap_text("a\nb\nc\nd\n".to_string());
+        assert_eq!(captured.text, "a\nb\n");
+        assert_eq!(captured.omitted_lines, 2);
+        let captured = runner.cap_text("x".repeat(2000));
+        assert!(captured.truncated_bytes);
     }
 }

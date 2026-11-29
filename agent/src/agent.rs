@@ -23,8 +23,10 @@ use crate::tools::{
 
 /// A web page takes 5–10 s to load, so web commands get at least this long.
 const WEB_TIMEOUT: Duration = Duration::from_secs(30);
-/// An nmap scan of 256 addresses can take a minute or two (each host may take up to 60 s).
+/// A scan of 256 addresses can take a while; the built-ins stop by themselves at the limit.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
+/// Two whois servers, up to 10 s each.
+const WHOIS_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The timeout for a checked program: slow programs get at least their minimum, or more if
 /// `--timeout` is larger. Decided by program, not by tool, so a command repeated with `again`
@@ -32,22 +34,17 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 fn timeout_for(program: &str, configured: Duration) -> Duration {
     match program {
         "lightpanda" => configured.max(WEB_TIMEOUT),
-        "nmap" => configured.max(SCAN_TIMEOUT),
+        "portscan" | "netscan" => configured.max(SCAN_TIMEOUT),
+        "whois" => configured.max(WHOIS_TIMEOUT),
         _ => configured,
     }
 }
 
-/// Where to get an optional program that a built-in tool needs.
+/// Where to get an optional program that a tool needs. (Scans and whois are built in.)
 fn install_hint(program: &str) -> Option<&'static str> {
     match program {
         "lightpanda" => Some(
             "Web requests need Lightpanda: install it from https://lightpanda.io/ and make sure `lightpanda` is on your PATH.",
-        ),
-        "nmap" => Some(
-            "Scans need nmap: install it with your package manager (e.g. `sudo apt install nmap`).",
-        ),
-        "whois" => Some(
-            "Whois lookups need whois: install it with your package manager (e.g. `sudo apt install whois`).",
         ),
         _ => None,
     }
@@ -695,10 +692,8 @@ mod tests {
     fn test_scan_shows_reminder_and_gets_long_timeout() {
         let runner = RecordingRunner::default();
         let (text, ran) = session(&runner, false, "scan ports localhost\ny\n");
-        assert_eq!(
-            ran,
-            ["nmap -sT --top-ports 100 -T3 --host-timeout 60s localhost"]
-        );
+        assert_eq!(ran, ["portscan localhost"]);
+        assert!(text.contains("(built in: port scan"), "{text}");
         let reminder = text.find("only scan networks you own").unwrap();
         let asked = text.find("Run this?").unwrap();
         assert!(reminder < asked, "{text}");
@@ -707,8 +702,17 @@ mod tests {
             [Duration::from_secs(120)]
         );
         assert_eq!(
-            timeout_for("nmap", Duration::from_secs(300)),
+            timeout_for("netscan", Duration::from_secs(300)),
             Duration::from_secs(300)
+        );
+        assert_eq!(
+            timeout_for("whois", Duration::from_secs(10)),
+            Duration::from_secs(30)
+        );
+        // nmap is no longer special (it is not even allowed).
+        assert_eq!(
+            timeout_for("nmap", Duration::from_secs(10)),
+            Duration::from_secs(10)
         );
     }
 
@@ -764,17 +768,10 @@ mod tests {
     }
 
     #[test]
-    fn test_missing_nmap_and_whois_get_install_hints() {
-        let runner = RecordingRunner {
-            missing: vec!["nmap", "whois"],
-            ..Default::default()
-        };
-        let (text, _) = session(
-            &runner,
-            false,
-            "scan ports localhost\ny\nwhois example.com\ny\n",
-        );
-        assert!(text.contains("sudo apt install nmap"), "{text}");
-        assert!(text.contains("sudo apt install whois"), "{text}");
+    fn test_builtins_need_no_install_hint() {
+        for program in ["portscan", "netscan", "whois", "nmap"] {
+            assert_eq!(install_hint(program), None, "{program}");
+        }
+        assert!(install_hint("lightpanda").is_some());
     }
 }

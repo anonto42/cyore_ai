@@ -37,7 +37,8 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   injection, no shell); every command is shown and needs `y`. Tool trait, 20-entry memory,
   multi-step requests, dry run. `web` tool: Wikipedia search and page reading through the
   optional Lightpanda browser (`lightpanda` allowed only with `WEB_FLAGS` + one http(s) URL).
-  Recon tools: `scan ports|network` (nmap, private targets only), `whois`, link-only `map`/`dork`.
+  Recon tools: `scan ports|network` and `whois` are built-in programs (`agent/src/builtin/`,
+  std only, private scan targets only), link-only `map`/`dork`.
 - **Stage 4** (done, in `intent/` + `agent/`): `intent quantize` → int8 `model-q8.bpk`;
   `agent/build.rs` embeds it in `cyore` (empty placeholder if absent, so fresh clones build);
   `make release` → one-file `target/dist/cyore` (2.46 MiB, `dist` profile = `opt-level "z"`);

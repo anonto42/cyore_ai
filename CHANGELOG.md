@@ -6,10 +6,11 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
-- Recon tools in `cyore`: `scan ports <address>` and `scan network <range>` (nmap, limited to
+- Recon tools in `cyore`: `scan ports <address>` and `scan network <range>` (limited to
   localhost and private IPv4 networks, at most 256 addresses), `whois <domain>`, and link-only
-  `map <place>` (OpenStreetMap) and `dork <query>` (Google search operators). `nmap` and `whois`
-  are optional programs with argument rules in the safety check.
+  `map <place>` (OpenStreetMap) and `dork <query>` (Google search operators).
+- Port scanning, device discovery and whois are built into `cyore` (standard library only,
+  about 29 KB), so no `nmap` or `whois` program is needed; `nmap` is no longer allowed.
 - `web` tool in `cyore`: `web <words>` searches Wikipedia and `web open <url>` reads a page,
   through the optional Lightpanda headless browser. It obeys robots.txt and blocks private
   networks, and the safety check only accepts `lightpanda` with a fixed flag set.

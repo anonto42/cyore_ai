@@ -1,0 +1,134 @@
+// `whois <domain>`: the whois protocol (RFC 3912), which is about as simple as a protocol gets:
+// connect to TCP port 43, send the query and "\r\n", and read until the server closes.
+//
+// Each top-level domain (.com, .org, .bd, …) has its own whois server, so the lookup takes two
+// steps: ask IANA's server which server handles the top-level domain (its answer has a line
+// "refer: whois.verisign-grs.com"), then ask that server about the domain.
+
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
+
+use super::{Output, time_left};
+use crate::safety::is_domain;
+
+pub const IANA: &str = "whois.iana.org";
+const PORT: u16 = 43;
+/// Per step: connecting, sending and reading.
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Whois answers are a few KB; never keep more than this.
+const MAX_ANSWER: usize = 64 * 1024;
+
+/// Send one whois query to `server` and return its answer (lossy UTF-8, at most `MAX_ANSWER`
+/// bytes). `server` is anything with socket addresses: `("whois.iana.org", 43)` or, in tests,
+/// a local listener's address.
+pub fn query(
+    server: impl ToSocketAddrs,
+    domain: &str,
+    timeout: Duration,
+) -> std::io::Result<String> {
+    let mut last_error = None;
+    for address in server.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(mut stream) => {
+                stream.set_read_timeout(Some(timeout))?;
+                stream.set_write_timeout(Some(timeout))?;
+                stream.write_all(format!("{domain}\r\n").as_bytes())?;
+                // Read until the server closes, keeping at most MAX_ANSWER bytes.
+                let mut answer = Vec::new();
+                stream.take(MAX_ANSWER as u64).read_to_end(&mut answer)?;
+                return Ok(String::from_utf8_lossy(&answer).into_owned());
+            }
+            Err(e) => last_error = Some(e), // e.g. IPv6 unreachable: try the next address
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, "no address for the server")
+    }))
+}
+
+/// The server named on IANA's `refer:` line, if it is a plain domain name. Anything else is
+/// ignored, so a strange answer cannot make Cyore connect somewhere odd.
+pub fn parse_refer(answer: &str) -> Option<String> {
+    answer.lines().find_map(|line| {
+        let server = line.strip_prefix("refer:")?.trim();
+        is_domain(server).then(|| server.to_string())
+    })
+}
+
+/// The built-in program: the two-step lookup.
+pub fn run(domain: &str, deadline: Instant) -> Output {
+    let step = |server: &str| -> Result<String, String> {
+        let left = time_left(deadline).ok_or("the time limit was reached")?;
+        query((server, PORT), domain, STEP_TIMEOUT.min(left))
+            .map_err(|e| format!("whois: could not get an answer from {server}: {e}"))
+    };
+    let iana_answer = match step(IANA) {
+        Ok(answer) => answer,
+        Err(e) => return Output::failed(e),
+    };
+    match parse_refer(&iana_answer) {
+        Some(server) => match step(&server) {
+            Ok(answer) => Output::ok(format!(
+                "% {IANA} says {server} handles this domain; its answer:\n\n{answer}"
+            )),
+            Err(e) => Output::failed(e),
+        },
+        // No referral (e.g. the query was a top-level domain): IANA's answer is the record.
+        None => Output::ok(iana_answer),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::thread;
+
+    /// A one-shot whois server on 127.0.0.1: returns its address and a handle that yields the
+    /// query line it received.
+    fn fake_server(answer: &'static str) -> (std::net::SocketAddr, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            stream.write_all(answer.as_bytes()).unwrap();
+            line // dropping the stream closes the connection, ending the answer
+        });
+        (address, handle)
+    }
+
+    #[test]
+    fn test_query() {
+        let (address, server) = fake_server("Domain Name: EXAMPLE.COM\r\nRegistrar: Test\r\n");
+        let answer = query(address, "example.com", Duration::from_secs(5)).unwrap();
+        assert_eq!(server.join().unwrap(), "example.com\r\n");
+        assert!(answer.contains("Registrar: Test"), "{answer}");
+    }
+
+    #[test]
+    fn test_unreachable_server() {
+        // Bind and drop a listener: nothing listens on that port any more.
+        let address = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        assert!(query(address, "example.com", Duration::from_secs(2)).is_err());
+    }
+
+    #[test]
+    fn test_parse_refer() {
+        let iana =
+            "% IANA WHOIS server\n\ndomain:       COM\n\nrefer:        whois.verisign-grs.com\n";
+        assert_eq!(parse_refer(iana).as_deref(), Some("whois.verisign-grs.com"));
+        assert_eq!(parse_refer("domain: COM\n"), None);
+        // Not a plain domain name: ignored.
+        assert_eq!(parse_refer("refer: 10.0.0.1:4444\n"), None);
+        assert_eq!(parse_refer("refer: -x.example\n"), None);
+    }
+}

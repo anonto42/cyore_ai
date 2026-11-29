@@ -51,21 +51,14 @@ pub const ALLOWLIST: &[&str] = &[
     "git",
     // Only with the exact arguments in `WEB_FLAGS` + one http(s) URL; see `check_lightpanda`.
     "lightpanda",
-    // Only `SCAN_FLAGS` or `DISCOVER_FLAGS` + one private target; see `check_nmap`.
-    "nmap",
-    // Only one plain domain name; see `check_whois`.
-    "whois",
 ];
 
-/// `scan ports <target>`: a TCP connect scan of the 100 most common ports.
-/// - `-sT`: connect scan, works without root (no raw packets).
-/// - `--top-ports 100`: fast, and short output.
-/// - `-T3`: nmap's normal timing, nothing aggressive.
-/// - `--host-timeout 60s`: one slow host cannot hold the scan.
-pub const SCAN_FLAGS: &[&str] = &["-sT", "--top-ports", "100", "-T3", "--host-timeout", "60s"];
-
-/// `scan network <cidr>`: host discovery only (which addresses answer), no port scan.
-pub const DISCOVER_FLAGS: &[&str] = &["-sn"];
+/// Programs Cyore implements itself (`agent/src/builtin/`). They are checked like any program,
+/// with an argument rule each, and the runner runs them in-process instead of starting one.
+/// - `portscan <address>`: TCP connect scan of 100 common ports (one private address).
+/// - `netscan <range>`: which devices answer (one private address or CIDR /24–/32).
+/// - `whois <domain>`: the public registration record (one plain domain name).
+pub const BUILTINS: &[&str] = &["portscan", "netscan", "whois"];
 
 /// The only flags `lightpanda` may run with, in this order, followed by exactly one URL.
 /// The web tool builds its commands from this list, so the tool and the rule cannot drift apart.
@@ -229,11 +222,16 @@ pub fn private_target_problem(target: &str) -> Option<String> {
 
 /// A plain DNS name such as `example.com`: dot-separated labels of letters, digits and `-`
 /// (1–63 characters, not starting or ending with `-`), at least two labels, 253 characters at
-/// most. So it can never be read as an option.
+/// most, and a top-level domain with a letter in it (so `10.0.0.1` is not a domain). It can
+/// never be read as an option.
 pub fn is_domain(name: &str) -> bool {
     let labels: Vec<&str> = name.split('.').collect();
+    let tld_has_letter = labels
+        .last()
+        .is_some_and(|tld| tld.bytes().any(|b| b.is_ascii_alphabetic()));
     name.len() <= 253
         && labels.len() >= 2
+        && tld_has_letter
         && labels.iter().all(|label| {
             !label.is_empty()
                 && label.len() <= 63
@@ -245,15 +243,15 @@ pub fn is_domain(name: &str) -> bool {
         })
 }
 
-/// `nmap` can scan anyone, run scripts and write files, so it may only run as
-/// `nmap <SCAN_FLAGS…> <target>` or `nmap <DISCOVER_FLAGS…> <target>`, with a private target.
-fn check_nmap(args: &[&str]) -> Result<(), Refusal> {
-    let Some((target, flags)) = args.split_last() else {
-        return Err(Refusal("nmap needs a target".to_string()));
+/// The built-in scanners take exactly one private target; `portscan` a single address
+/// (`netscan` is the tool for ranges).
+fn check_scan(program: &str, args: &[&str]) -> Result<(), Refusal> {
+    let [target] = args else {
+        return Err(Refusal(format!("{program} takes exactly one target")));
     };
-    if flags != SCAN_FLAGS && flags != DISCOVER_FLAGS {
+    if program == "portscan" && target.contains('/') {
         return Err(Refusal(
-            "nmap may only run with Cyore's fixed scan flags and one target".to_string(),
+            "portscan takes one address; use \"scan network\" for a range".to_string(),
         ));
     }
     match private_target_problem(target) {
@@ -262,7 +260,7 @@ fn check_nmap(args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
-/// `whois` takes options such as `-h <server>`, so it may only run with one plain domain name.
+/// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
         [domain] if is_domain(domain) => Ok(()),
@@ -297,8 +295,8 @@ pub fn check(
             "the command contains the blocked pattern `{pattern}`"
         )));
     }
-    // 3. Allowlist (by exact name; a path like /usr/bin/ls is not on the list).
-    if !ALLOWLIST.contains(&program) {
+    // 3. Allowlist or built-in (by exact name; a path like /usr/bin/ls is not on the list).
+    if !ALLOWLIST.contains(&program) && !BUILTINS.contains(&program) {
         return Err(Refusal(format!(
             "`{program}` is not on the allowlist of programs Cyore may run"
         )));
@@ -307,7 +305,7 @@ pub fn check(
     // exact argument shapes its tools write are accepted.
     match program {
         "lightpanda" => check_lightpanda(args)?,
-        "nmap" => check_nmap(args)?,
+        "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
         _ => {}
     }
@@ -510,34 +508,29 @@ mod tests {
             "not_a_domain",
             "example..com",
             "a.b/c",
+            "10.0.0.1",
         ] {
             assert!(!is_domain(bad), "{bad}");
         }
     }
 
     #[test]
-    fn test_nmap_rule() {
-        let scan = format!("nmap {} 192.168.1.10", SCAN_FLAGS.join(" "));
-        assert!(check(&scan, &no_slots(), None).is_ok());
-        assert!(check("nmap -sn 192.168.1.0/24", &no_slots(), None).is_ok());
-        let flags = SCAN_FLAGS.join(" ");
+    fn test_builtin_scan_rules() {
+        assert!(check("portscan 192.168.1.10", &no_slots(), None).is_ok());
+        assert!(check("portscan localhost", &no_slots(), None).is_ok());
+        assert!(check("netscan 192.168.1.0/24", &no_slots(), None).is_ok());
         for (command, why) in [
-            (format!("nmap {flags} -O 192.168.1.10"), "fixed scan flags"),
-            (
-                format!("nmap {flags} --script vuln 192.168.1.10"),
-                "fixed scan flags",
-            ),
-            (
-                format!("nmap {flags} 192.168.1.1 192.168.1.2"),
-                "fixed scan flags",
-            ),
-            (format!("nmap {flags} 8.8.8.8"), "public address"),
-            (format!("nmap {flags} example.com"), "not an IPv4 address"),
-            ("nmap -sn 10.0.0.0/8".to_string(), "prefix must be 24 to 32"),
-            ("nmap 192.168.1.1".to_string(), "fixed scan flags"),
-            ("nmap".to_string(), "needs a target"),
+            ("portscan 192.168.1.10 192.168.1.11", "exactly one target"),
+            ("portscan", "exactly one target"),
+            ("portscan 192.168.1.0/24", "use \"scan network\""),
+            ("portscan 8.8.8.8", "public address"),
+            ("portscan example.com", "not an IPv4 address"),
+            ("netscan 10.0.0.0/8", "prefix must be 24 to 32"),
+            ("netscan -sV", "not an IPv4 address"),
+            // nmap itself is no longer allowed at all (e.g. `again` with an old entry).
+            ("nmap -sT -O 192.168.1.10", "not on the allowlist"),
         ] {
-            let err = refused(&command, &no_slots());
+            let err = refused(command, &no_slots());
             assert!(err.contains(why), "{command}: {err}");
         }
     }

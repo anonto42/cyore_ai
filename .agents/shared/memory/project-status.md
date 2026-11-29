@@ -13,7 +13,7 @@ Last updated: 2026-11-29
 | 2 | Burn intent + slot model (`intent/`) | Built; test intent 63.6% / command 61.1% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
 | 2 | Tiny seq2seq transformer | Not started |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
-| 3 | Recon tools (`add-recon-tools`) | Done — `scan ports|network` (nmap, loopback/private IPv4, CIDR /24–/32), `whois`, link-only `map`/`dork`; nmap and whois not installed here (install hints verified) |
+| 3 | Recon tools (`add-recon-tools`, `native-recon-tools`) | Done — `scan ports|network` and `whois` built in (std only, +30,008 bytes `dist`: 2,600,512 → 2,630,520), loopback/private IPv4 only; link-only `map`/`dork` |
 | 3 | Web tool (`add-web-tool`) | Done — `web <words>` (Wikipedia) and `web open <url>` via Lightpanda 1.0.3; +7 KB to `dist` cyore (2,583,576 → 2,590,920 bytes); Wikipedia search ~1.3 s |
 | 4 | int8 quantisation, `include_bytes!` weights, cross-compile | Done — int8 97 KB (28% of f32, identical dev/test metrics); one-file `cyore` 2.46 MiB (`dist`, opt-level z), 10.2 MiB peak RSS, ~6 ms per request; static musl x86_64 4.31 MiB (release) and ARM64 1.98 MiB (dist) |
 
@@ -182,6 +182,21 @@ sentence has that form).
   and dev sentences) and proves no prefix tool claims one (>3,000 sentences).
 - `timeout_for`: nmap ≥ 120 s. `install_hint` table for lightpanda, nmap, whois.
 - Link encoding reuses `encode_query` (strict: `.` → `%2E`); links stay valid.
+
+## Native recon tools (native-recon-tools, 2026-11-29)
+
+- Owner asked to merge nmap/whois into the agent. Bundling rejected: nmap 7.95 is 4.5 MB + 9
+  shared libs and NPSL-licensed (Cyore is Apache-2.0). Reimplemented the part Cyore uses.
+- `agent/src/builtin/`: `portscan` (connect scan, 100 ports in `ports::COMMON`, 32 threads,
+  1 s/try), `netscan` (8 probe ports, 0.5 s, 64 threads; up = connected or refused), `whois`
+  (RFC 3912 via `whois.iana.org` → `refer:`, referral must pass `is_domain`). Runner calls
+  `builtin::run` before spawning; output capped like process output.
+- `is_domain` now requires a letter in the TLD (so `10.0.0.1` is not a domain: a `refer:` line
+  cannot point at a raw IP).
+- Measured here (nmap/whois not installed): `scan ports localhost` 4 ms, found 631/ipp
+  (matches `ss -tln` against the list); `scan network 192.168.0.0/24` 16.0 s, 7 devices;
+  `whois github.com` 0.9 s via Verisign, `wikipedia.org` 1.2 s via PIR; `example.com` is
+  answered by IANA directly (no referral).
 
 ## Stage 4 packaging
 

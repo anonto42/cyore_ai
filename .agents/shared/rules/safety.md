@@ -31,10 +31,12 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      own OpenSpec proposal and safety rules first.
 
 6. **Recon Tools Stay in Bounds:**
-   - Every recon program has an argument rule in `agent/src/safety.rs`: `nmap` only with
-     `SCAN_FLAGS` or `-sn` and one `localhost`/loopback/private IPv4 target (CIDR /24–/32);
-     `whois` only with one plain domain. No public scan targets, host names, scripts, OS or
-     version detection, or root.
+   - Scans and whois are built-in programs (`agent/src/builtin/`, `BUILTINS` in
+     `agent/src/safety.rs`), each with an argument rule: `portscan` one `localhost`/loopback/
+     private IPv4 address, `netscan` one such address or CIDR /24–/32, `whois` one plain
+     domain. `nmap` is not on the allowlist. No public scan targets, host names, raw packets,
+     OS or version detection, or root.
+   - Built-ins run only through the runner after `safety::check` and `y`, like processes.
    - Services whose policy forbids bots (OpenStreetMap search, Google) get a printed link, never
      a fetch.
    - API-key services (Shodan, Hunter.io) and anything returning personal data need a separate

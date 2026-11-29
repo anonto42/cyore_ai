@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use intent::predict::{Prediction, Predictor};
 
 use crate::memory::Memory;
-use crate::safety::{DISCOVER_FLAGS, SCAN_FLAGS, WEB_FLAGS, is_domain, private_target_problem};
+use crate::safety::{WEB_FLAGS, is_domain, private_target_problem};
 
 /// A command a tool wants to run, with the slot values it came from (for the safety check).
 #[derive(Debug, Clone, PartialEq)]
@@ -228,9 +228,9 @@ impl Tool for WebTool {
 // behind them forbid bots), so they contact nothing at all.
 
 const SCAN_REMINDER: &str = "only scan networks you own or may test";
-const SCAN_USAGE: &str = "Usage: \"scan ports <address>\" (e.g. scan ports 192.168.1.10 or scan ports localhost) or \"scan network <range>\" (e.g. scan network 192.168.1.0/24). Only loopback and private addresses; needs nmap.";
+const SCAN_USAGE: &str = "Usage: \"scan ports <address>\" (e.g. scan ports 192.168.1.10 or scan ports localhost) or \"scan network <range>\" (e.g. scan network 192.168.1.0/24). Only loopback and private addresses.";
 
-/// Port scans and host discovery with nmap. Claims only `scan ports …` and `scan network …`:
+/// Port scans and host discovery with the built-in `portscan` and `netscan`. Claims only `scan ports …` and `scan network …`:
 /// a bare "scan …" is a local text search for the model ("scan src for TODO").
 pub struct ScanTool;
 
@@ -249,7 +249,7 @@ impl Tool for ScanTool {
         "scan"
     }
     fn help(&self) -> &str {
-        "scan ports <address> / scan network <range>: nmap on your own machine or home network only (needs nmap)"
+        "scan ports <address> / scan network <range>: built-in scans of your own machine or home network only"
     }
     fn claims(&self, step: &str) -> bool {
         Self::parse(step).is_some()
@@ -265,15 +265,20 @@ impl Tool for ScanTool {
         if let Some(problem) = private_target_problem(target) {
             return Decision::Say(format!("I won't scan that: {problem}."));
         }
-        let (flags, what) = if discover {
-            (DISCOVER_FLAGS, "find devices")
+        if !discover && target.contains('/') {
+            return Decision::Say(
+                "\"scan ports\" takes one address; use \"scan network\" for a range.".to_string(),
+            );
+        }
+        let (program, what) = if discover {
+            ("netscan", "find devices")
         } else {
-            (SCAN_FLAGS, "port scan")
+            ("portscan", "port scan")
         };
         Decision::Propose(Proposal {
-            command: format!("nmap {} {target}", flags.join(" ")),
+            command: format!("{program} {target}"),
             slots: BTreeMap::from([("target".to_string(), target.to_string())]),
-            why: format!("{what}: {SCAN_REMINDER}"),
+            why: format!("built in: {what}: {SCAN_REMINDER}"),
         })
     }
 }
@@ -286,7 +291,7 @@ impl Tool for WhoisTool {
         "whois"
     }
     fn help(&self) -> &str {
-        "whois <domain>: who registered a domain (needs whois)"
+        "whois <domain>: who registered a domain (built in)"
     }
     fn claims(&self, step: &str) -> bool {
         after_prefix(step.trim(), "whois").is_some()
@@ -304,7 +309,7 @@ impl Tool for WhoisTool {
         Decision::Propose(Proposal {
             command: format!("whois {domain}"),
             slots: BTreeMap::from([("domain".to_string(), domain.to_string())]),
-            why: "public registration record".to_string(),
+            why: "built in: public registration record".to_string(),
         })
     }
 }
@@ -582,14 +587,12 @@ mod tests {
     #[test]
     fn test_scan_commands() {
         let p = proposal_of(&ScanTool, "scan ports localhost");
-        assert_eq!(
-            p.command,
-            "nmap -sT --top-ports 100 -T3 --host-timeout 60s localhost"
-        );
+        assert_eq!(p.command, "portscan localhost");
+        assert!(p.why.starts_with("built in:"), "{}", p.why);
         assert!(p.why.contains("only scan networks you own"), "{}", p.why);
         assert!(check(&p.command, &p.slots, None).is_ok());
         let p = proposal_of(&ScanTool, "Scan network 192.168.1.0/24");
-        assert_eq!(p.command, "nmap -sn 192.168.1.0/24");
+        assert_eq!(p.command, "netscan 192.168.1.0/24");
         assert!(check(&p.command, &p.slots, None).is_ok());
     }
 
@@ -598,6 +601,7 @@ mod tests {
         assert!(text_of(&ScanTool, "scan ports 8.8.8.8").contains("public address"));
         assert!(text_of(&ScanTool, "scan ports example.com").contains("private address"));
         assert!(text_of(&ScanTool, "scan network 10.0.0.0/8").contains("24 to 32"));
+        assert!(text_of(&ScanTool, "scan ports 192.168.1.0/24").contains("scan network"));
         for step in ["scan ports", "scan network", "scan ports 10.0.0.1 10.0.0.2"] {
             assert!(text_of(&ScanTool, step).starts_with("Usage:"), "{step}");
         }

@@ -93,11 +93,12 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
 
 1. **Confirmation.** Only `y` or `yes` runs a command. Anything else, an empty line, or end of
    input skips it. There is no "yes to all". (`agent.rs`, `confirm`)
-2. **Allowlist.** 40 programs (`ls`, `df`, `git`, …, `lightpanda`, `nmap`, `whois`). A test
-   checks that every command in the dataset catalog, filled with real slot values, passes the
-   check. Three programs have an extra **argument rule**, because they can do far more than
-   Cyore needs: `lightpanda <WEB_FLAGS> <one http(s) URL>` (no browser server, cookie files or
-   scripts), `nmap <SCAN_FLAGS or -sn> <one private target>`, and `whois <one plain domain>`.
+2. **Allowlist.** 38 programs (`ls`, `df`, `git`, …, `lightpanda`), plus 3 **built-in
+   programs** Cyore implements itself (`portscan`, `netscan`, `whois`; see Recon tools). A
+   test checks that every command in the dataset catalog, filled with real slot values, passes
+   the check. Some programs have an extra **argument rule**: `lightpanda <WEB_FLAGS> <one
+   http(s) URL>` (no browser server, cookie files or scripts), `portscan <one private
+   address>`, `netscan <one private address or range>`, and `whois <one plain domain>`.
 3. **Blocklist.** `rm`, `mkfs`/`mkfs.*`, `dd`, `shutdown`, `reboot`, `halt`, `poweroff`, `sudo`,
    `su`, `/dev/sd…`, fork bombs, `chmod -R 777 /`, `rm -rf /`. Refused whatever the model's
    confidence, and before you are ever asked.
@@ -113,8 +114,8 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
    timeout or missing program is reported, never a crash, and it stops the remaining steps of
    that request. A *declined* step does not stop them, because you chose to skip it. Web
    commands (`lightpanda`) get at least 30 s, because a page takes a few seconds to load. A
-   command that succeeds but prints nothing says `[done: no output]`. Scans (`nmap`) get at
-   least 120 s.
+   command that succeeds but prints nothing says `[done: no output]`. Built-in scans get at
+   least 120 s and whois 30 s; they stop by themselves at the limit and report what they found.
 
 ## Tools
 
@@ -171,13 +172,20 @@ Run this? (y/n) y
 
 ## Recon tools
 
-Tools that look at other machines, domains and places. Each is narrower than the program
-behind it, and the safety check enforces the same limits.
+Tools that look at other machines, domains and places. Scanning and whois are **built in**
+(`src/builtin/`, standard library only), so they need no `nmap` or `whois` program and work
+wherever the one `cyore` file runs. The commands they propose still go through
+`safety::check` and need your `y`; the runner then runs them in-process.
 
 ```text
 cyore> scan ports localhost
-  $ nmap -sT --top-ports 100 -T3 --host-timeout 60s localhost        (port scan: only scan networks you own or may test)
-Run this? (y/n)
+  $ portscan localhost        (built in: port scan: only scan networks you own or may test)
+Run this? (y/n) y
+Scanning localhost: 100 common TCP ports (built-in connect scan)
+PORT      STATE  SERVICE
+631/tcp   open   ipp
+99 closed, 0 filtered (no answer)
+[done]
 cyore> scan ports 8.8.8.8
 I won't scan that: 8.8.8.8 is a public address: Cyore only scans loopback and private addresses (127.x, 10.x, 172.16–31.x, 192.168.x), because it cannot check who owns a public one.
 cyore> map Dhaka
@@ -187,9 +195,9 @@ https://www.openstreetmap.org/search?query=Dhaka
 
 | You type | What it does | Limits |
 |---|---|---|
-| `scan ports <address>` | `nmap -sT --top-ports 100 -T3 --host-timeout 60s <address>` | `localhost` or a loopback/private IPv4 address (or range /24–/32) |
-| `scan network <range>` | `nmap -sn <range>`: which devices answer | private ranges, at most 256 addresses |
-| `whois <domain>` | `whois <domain>`: the public registration record | one plain domain name |
+| `scan ports <address>` | built-in `portscan`: TCP connect to 100 common ports (≈ instant on a LAN) | `localhost` or one loopback/private IPv4 address |
+| `scan network <range>` | built-in `netscan`: which devices answer on 8 common ports (≤ 16 s for a /24) | private ranges, /24 to /32 |
+| `whois <domain>` | built-in `whois`: asks `whois.iana.org`, then the registry it names (≈ 1 s) | one plain domain name |
 | `map <place>` | prints an OpenStreetMap search link | fetches nothing |
 | `dork <query>` | prints a Google search link (`site:`, `filetype:`, …) | fetches nothing |
 | `dns <host>` | already handled by the model: `getent hosts <host>` | |
@@ -201,9 +209,18 @@ https://www.openstreetmap.org/search?query=Dhaka
 - **Why links for maps and dorks?** OpenStreetMap's search services (Nominatim, Photon) and
   Google refuse bots, so Cyore builds the link and you open it.
 - **Why `scan ports`, not `scan`?** "scan src for TODO" is a local text search for the model.
-- `nmap` and `whois` are optional: install them (`sudo apt install nmap whois`) to use these
-  tools. Shodan and Hunter.io are not included: they need API keys, and Hunter.io returns
-  people's e-mail addresses.
+- **How the scans work.** A TCP connect scan tries to open a connection to each port: it
+  connects → *open*; the host answers "refused" → *closed*; silence → *filtered*. `netscan`
+  counts a device as up if any probe port connects *or* is refused (no ping without root), so
+  a device that drops every probe is missed, as with unprivileged `nmap -sn`. No service
+  versions or OS detection.
+- **How whois works** (RFC 3912): connect to TCP port 43, send the domain and `\r\n`, read until
+  the server closes. IANA's answer names the registry for the top-level domain (`refer:`),
+  which Cyore follows only if it is a plain domain name.
+- **Why not bundle nmap?** 4.5 MB plus nine shared libraries (it would break the single small
+  static binary), and its licence restricts redistribution inside other software.
+- Shodan and Hunter.io are not included: they need API keys, and Hunter.io returns people's
+  e-mail addresses.
 
 ## One file (Stage 4)
 
