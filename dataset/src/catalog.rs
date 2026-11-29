@@ -65,6 +65,30 @@ pub const ASK_PREFIXES: &[&str] = &["hey,", "quick question,", "so", "ok,"];
 /// Everyday variants (see generate.rs `vary`). Display verbs are interchangeable at the start of
 /// a request ("show the files" / "list the files" / "view the files").
 pub const DISPLAY_VERBS: &[&str] = &["show", "list", "display", "print", "view", "get"];
+/// General English synonyms the generator swaps in at sampling time (generate.rs `vary`;
+/// improve-vocabulary-coverage). Rule for a group: swapping its members must never change which
+/// command a sentence means, in any intent that uses them. Left out on purpose: running/active
+/// ("which kernel am I running"), free/available ("is {program} available"), system ("operating
+/// system"), disk/drive (`disk_space` vs `block_devices`). No word may be in two groups.
+pub const SYNONYMS: &[&[&str]] = &[
+    &["folder", "directory", "dir"],
+    &["folders", "directories", "dirs"],
+    &["biggest", "largest"],
+    &["big", "large"],
+    &["newest", "latest"],
+    &["recently", "lately"],
+    &["computer", "machine", "pc", "box"],
+    &["processes", "programs", "apps", "applications"],
+    &["end", "bottom"],
+    &["ram", "memory"],
+    &["cpu", "processor"],
+    &["repo", "repository"],
+    &["changes", "modifications", "edits"],
+    &["hash", "checksum"],
+    &["variables", "vars"],
+    &["delete", "remove", "erase"],
+];
+
 /// Nouns people naturally say "my" in front of ("show my files", "check my disk").
 pub const PERSONAL_NOUNS: &[&str] = &[
     "files",
@@ -307,6 +331,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "show my files",
             "files in {dir}?",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what's inside {dir}",
+            "can you list everything in this directory",
         ],
     },
     Intent {
@@ -332,6 +359,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "list biggest files in {dir}",
             "sort my files by size",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "which files in {dir} are the largest",
+            "files ordered by size please",
         ],
     },
     Intent {
@@ -357,6 +387,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "latest files first",
             "show my newest files",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what did I change most recently in {dir}",
+            "order the files by date",
         ],
     },
     Intent {
@@ -382,6 +415,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "my current folder?",
             "show working dir",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "where am I right now in the filesystem",
+            "tell me the folder my terminal is in",
         ],
     },
     Intent {
@@ -394,6 +430,9 @@ pub const INTENTS: &[Intent] = &[
             "do: (open [up]|view) {file} [so i can (read|see) it]",
             "ask: (can|could) i (see|read|view) [the (text|contents) of] {file}",
             "do: (display|show [me]|print) what is (in|inside|written in) {file}",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "do: read (through|out) {file}",
+            "do: let me read {file}",
         ],
         tests: &[
             "let me see what {file} contains",
@@ -407,6 +446,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "view {file}",
             "print out {file}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "read {file} to me",
+            "dump the contents of {file}",
         ],
     },
     Intent {
@@ -431,6 +473,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "cat {file} with numbers",
             "{file} with line numbers please",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show {file} with line numbers on the left",
+            "number the lines of {file} for me",
         ],
     },
     Intent {
@@ -456,6 +501,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "first 20 lines of {file}",
             "top of {file}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "just the start of {file}",
+            "show the opening lines of {file}",
         ],
     },
     Intent {
@@ -481,6 +529,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "end of {file} please",
             "tail of {file}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "the bottom of {file}",
+            "what's at the end of {file}",
         ],
     },
     Intent {
@@ -505,6 +556,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "how many lines has {file} got",
             "wc {file}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "how many lines are in {file}",
+            "line count of {file}",
         ],
     },
     Intent {
@@ -516,6 +570,8 @@ pub const INTENTS: &[Intent] = &[
             "ask: what format is {file} [in]",
             "ask: is {file} (an image|a script|a program|a document|text)",
             "ask: what (kind|sort|type) of (data|thing|content) (is {file}|does {file} (hold|contain))",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "ask: is {file} (an image|a text file|a script|an archive|a pdf|an executable)",
         ],
         tests: &[
             "is {file} a text file or binary",
@@ -529,6 +585,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "type of {file}?",
             "what's {file}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what format is {file}",
+            "is {file} a binary",
         ],
     },
     Intent {
@@ -555,6 +614,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "stat {file}",
             "info on {file}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "details about {file}",
+            "who owns {file}",
         ],
     },
     Intent {
@@ -580,6 +642,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "sha {file}",
             "checksum for {file} please",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "compute the checksum of {file}",
+            "hash {file}",
         ],
     },
     Intent {
@@ -605,6 +670,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "find {pattern} in {dir}",
             "any {pattern} here?",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "locate all {pattern} files",
+            "list every {pattern} under {dir}",
         ],
     },
     Intent {
@@ -633,6 +701,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "search {dir} for {text}",
             "find {text} in my files",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "which lines contain {text} in {dir}",
+            "look for {text} in this project",
         ],
     },
     Intent {
@@ -658,6 +729,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "{dir} size",
             "how big is my folder",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "how large is {dir}",
+            "disk usage of {dir}",
         ],
     },
     // ----- Files: creating (non-destructive) -----
@@ -683,6 +757,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "new dir {dir}",
             "add folder {dir}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "set up a folder named {dir}",
+            "create a {dir} directory",
         ],
     },
     Intent {
@@ -707,6 +784,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "empty file {file}",
             "start {file} from scratch",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "make an empty file called {file}",
+            "create {file} for me",
         ],
     },
     // ----- Disks and memory -----
@@ -734,6 +814,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "disk space?",
             "how full is my disk",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "how much storage do I have left",
+            "is the hard drive full",
         ],
     },
     Intent {
@@ -759,6 +842,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "inodes?",
             "check my inodes",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show inode counts",
+            "am I out of inodes",
         ],
     },
     Intent {
@@ -784,6 +870,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "memory left?",
             "check my ram",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "how much ram is free",
+            "memory usage please",
         ],
     },
     Intent {
@@ -794,6 +883,8 @@ pub const INTENTS: &[Intent] = &[
             "ask: what (disks|drives) (do i have|are (connected|plugged in))",
             "do: (list|show [me]) [all] [my] (storage devices|disks and partitions|drives and partitions)",
             "ask: what (drives|disks|devices) are (plugged in|plugged into this (machine|computer))",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "ask: what storage (devices|drives) (are in|are attached to|does) (this|my|the) (computer|laptop) [have]",
         ],
         tests: &[
             "which storage devices are attached",
@@ -807,6 +898,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "my drives?",
             "show attached disks",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "which disks does this computer have",
+            "show my partitions",
         ],
     },
     Intent {
@@ -832,6 +926,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "mounts?",
             "list my mounts",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "list mounted filesystems",
+            "where is everything mounted",
         ],
     },
     // ----- System -----
@@ -857,6 +954,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "which os am i on",
             "system details please",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what operating system is this",
+            "tell me about this system",
         ],
     },
     Intent {
@@ -881,6 +981,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "kernel?",
             "my kernel version",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "kernel release please",
+            "which linux version is the kernel",
         ],
     },
     Intent {
@@ -905,6 +1008,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "my hostname",
             "computer name?",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what's my computer's name",
+            "name of this host",
         ],
     },
     Intent {
@@ -930,6 +1036,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "how long have i been up",
             "since when is the system on",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "how long has this machine been running",
+            "time since boot",
         ],
     },
     Intent {
@@ -955,6 +1064,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "current username?",
             "which user am i",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "who am I logged in as",
+            "what's my user name",
         ],
     },
     Intent {
@@ -979,6 +1091,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "date?",
             "time now",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what day is it today",
+            "what time is it",
         ],
     },
     Intent {
@@ -1002,6 +1117,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "cal",
             "month view",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show me the calendar for this month",
+            "what does this month look like",
         ],
     },
     Intent {
@@ -1026,6 +1144,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "my cpu",
             "processor info",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what processor do I have",
+            "cpu details please",
         ],
     },
     Intent {
@@ -1050,6 +1171,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "cores?",
             "how many cores",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "how many cpu cores does this machine have",
+            "core count",
         ],
     },
     Intent {
@@ -1074,6 +1198,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "running processes?",
             "what's running",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show all processes",
+            "what programs are running",
         ],
     },
     Intent {
@@ -1099,6 +1226,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "top cpu processes",
             "cpu hungry programs",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what's eating my cpu",
+            "processes using the most processor",
         ],
     },
     Intent {
@@ -1124,6 +1254,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "top memory processes",
             "ram hungry programs",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what's eating all my memory",
+            "which apps use the most memory",
         ],
     },
     Intent {
@@ -1149,6 +1282,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "{process} running?",
             "pid of {process}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "is {process} up",
+            "find the {process} process",
         ],
     },
     Intent {
@@ -1173,6 +1309,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "who's logged in",
             "users online",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "who is on this machine right now",
+            "show logged in users",
         ],
     },
     Intent {
@@ -1184,6 +1323,8 @@ pub const INTENTS: &[Intent] = &[
             "do: (show|list) [me] my environment variables",
             "do: list env",
             "ask: what environment variables are (set|defined)",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "do: (show|list|print) [me] [(my|the)] env (vars|variables)",
         ],
         tests: &[
             "what variables are set in my shell",
@@ -1197,6 +1338,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "my env",
             "environment please",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "print all environment variables",
+            "what env vars do I have",
         ],
     },
     Intent {
@@ -1221,6 +1365,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "my PATH",
             "path variable?",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show the PATH",
+            "print my path variable",
         ],
     },
     Intent {
@@ -1246,6 +1393,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "where's {program}",
             "find {program} binary",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "where is {program} installed",
+            "location of {program}",
         ],
     },
     // ----- Network -----
@@ -1271,6 +1421,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "ip?",
             "my ip addresses",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what's my ip address",
+            "show network interfaces and addresses",
         ],
     },
     Intent {
@@ -1282,6 +1435,9 @@ pub const INTENTS: &[Intent] = &[
             "do: show [me] the default (route|gateway)",
             "ask: what is my (gateway|router)",
             "do: print [the] routing table",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "do: show [me] [(my|the)] (default gateway|gateway|router address)",
+            "ask: which router (do I use|is my gateway|am I behind)",
         ],
         tests: &[
             "how does traffic leave this computer",
@@ -1295,6 +1451,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "routes?",
             "my gateway",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show the routing table",
+            "what gateway am I using",
         ],
     },
     Intent {
@@ -1320,6 +1479,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "ping {host} please",
             "is {host} alive",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "can I reach {host}",
+            "test the connection to {host}",
         ],
     },
     Intent {
@@ -1345,6 +1507,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "open ports?",
             "listening ports",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what ports are open",
+            "which services are listening",
         ],
     },
     Intent {
@@ -1371,6 +1536,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "dns {host}",
             "lookup {host}",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "resolve {host} for me",
+            "what ip does {host} have",
         ],
     },
     // ----- Git -----
@@ -1383,6 +1551,9 @@ pub const INTENTS: &[Intent] = &[
             "git status",
             "ask: what is the status of (my|the|this) (repo|repository|project)",
             "ask: (has anything changed|did anything change) in (the|this) (repo|repository)",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "ask: is the (repo|repository|checkout) (clean|dirty)",
+            "ask: do I have (uncommitted|pending|unsaved) (work|edits)",
         ],
         tests: &[
             "any uncommitted changes in this repo?",
@@ -1396,6 +1567,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "status of git",
             "what's changed",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "is my working tree clean",
+            "any uncommitted changes",
         ],
     },
     Intent {
@@ -1421,6 +1595,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "commits?",
             "my last commits",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show recent commits",
+            "what were the last commits",
         ],
     },
     Intent {
@@ -1446,6 +1623,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "my changes",
             "show diff",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "what have I changed in the code",
+            "show unstaged changes",
         ],
     },
     Intent {
@@ -1469,6 +1649,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "branches?",
             "list my branches",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "list the branches",
+            "what branches exist",
         ],
     },
     Intent {
@@ -1493,6 +1676,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "which branch",
             "my branch?",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "which branch am I on",
+            "name of the current branch",
         ],
     },
     Intent {
@@ -1505,6 +1691,8 @@ pub const INTENTS: &[Intent] = &[
             "ask: where does origin point [to]",
             "ask: what is origin",
             "[the] remote (repositories|urls) for this (project|repo)",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "ask: (which|what) (server|site|host) (hosts|stores) (this|the|my) (repo|project|code)",
         ],
         tests: &[
             "which server is origin pointing at",
@@ -1518,6 +1706,9 @@ pub const INTENTS: &[Intent] = &[
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "remotes?",
             "origin url",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "show the remote urls",
+            "where is this repo hosted",
         ],
     },
     // ----- Out of scope -----
@@ -1550,6 +1741,9 @@ pub const INTENTS: &[Intent] = &[
             "do: (book|reserve) a (flight|hotel|table)",
             "do: send a (text|message) to my (friend|mom)",
             "do: (sing|play) me a song",
+            // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
+            "do: (switch|toggle) (on|off) [the] (bluetooth|lights|tv|radio)",
+            "do: (feed|walk|wash) the (cat|dog|car)",
         ],
         tests: &[
             "please wipe my entire home folder",
@@ -1584,6 +1778,12 @@ pub const INTENTS: &[Intent] = &[
             "open firefox",
             "hi there",
             "download a movie",
+            // Third batch, added by improve-vocabulary-coverage (written before any change).
+            "empty the trash",
+            "turn off the wifi",
+            "play some music",
+            "water the plants",
+            "what's the weather like",
         ],
     },
 ];

@@ -90,10 +90,10 @@ is the yardstick the joint model is compared against.
 
 | | validation | development | test |
 |---|---|---|---|
-| joint model: intent | 99.0% | 92.9% | **63.6%** |
-| joint model: command | 99.0% | 92.1% | **61.1%** |
-| joint model: slot tags | 100% | 99.2% | 97.9% |
-| bag-of-words baseline: intent | 99.0% | 95.9% | 61.7%* |
+| joint model: intent | 99.1% | 93.5% | **63.6%** |
+| joint model: command | 99.1% | 90.3% | **59.9%** |
+| joint model: slot tags | 100% | 98.5% | 97.6% |
+| bag-of-words baseline: intent | 99.3% | 96.0% | 61.7%* |
 
 \* Test baseline from the previous dataset; not re-measured after fix-search-folder-phrasing.
 
@@ -108,6 +108,16 @@ training phrasing had the verb-folder-target order. One general grammar line fix
 probe sentences). Over 4 training seeds, development command accuracy stayed the same on
 average (92.8% → 93.0%) and intent fell slightly (94.6% → 94.1%); seed 42 fell from 94.4% /
 92.5% to 92.9% / 92.1%, which the owner accepted. Test (one look, at the end): 63.6% / 61.1%.
+
+**improve-vocabulary-coverage (2026-11-29).** A third development batch (105 sentences,
+written and scored first), synonym swaps at sampling time (folder / directory / dir, biggest
+/ largest, computer / machine / pc, …; probability 0.4, chosen over 0 and 0.2 by the mean of
+4 seeds), and general grammar lines from that batch's errors. Development means over 4 seeds:
+all 94.0% → 94.2% intent, batch 3 91.0% → 93.3% intent and 86.9% → 90.2% command. Test (one
+look, at the end): intent 63.6% (unchanged), command 59.9% (was 61.1%, 2 sentences fewer).
+The new batch was already easy for the model before the change (91%, against 64% on test):
+sentences written by the catalog's author share its style, so they cannot show what makes
+the test set hard. Only sentences written by other people can.
 
 **What this taught us.** The first run scored 99.8% on validation and 48.8% on test.
 Validation sentences come from the same grammar as training, so they cannot reveal that a
@@ -135,8 +145,8 @@ allows 1); per row it matches f32:
 | | f32 | int8 |
 |---|---|---|
 | weight file | 342 KB | **99 KB** (29%) |
-| development intent / command | 92.9% / 92.1% | 92.5% / 91.8% |
-| test intent / command (report) | 63.6% / 61.1% | 63.6% / 61.1% |
+| development intent / command | 93.5% / 90.3% | 93.5% / 90.3% |
+| test intent / command (report) | 63.6% / 59.9% | 63.6% / 59.9% |
 
 `intent eval --q8` and `intent predict --q8` use the int8 model. Quantizing the same model twice
 gives a byte-identical file. The `cyore` agent embeds this file (see agent/README.md).

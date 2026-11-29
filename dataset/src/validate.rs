@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::catalog::{Catalog, SlotPool, UNKNOWN};
+use crate::catalog::{Catalog, SYNONYMS, SlotPool, UNKNOWN};
 use crate::generate::Example;
 use crate::template::{SlotKind, Template};
 use crate::tokenize::tokenize;
@@ -141,6 +141,25 @@ fn check_slots(
     }
 }
 
+/// Synonym groups: lowercase single words, at least two per group, no word in two groups (a
+/// swap would otherwise depend on which group was looked at first).
+pub fn check_synonyms(groups: &[&[&str]], errors: &mut Vec<String>) {
+    let mut seen = BTreeSet::new();
+    for group in groups {
+        if group.len() < 2 {
+            errors.push(format!("synonym group {group:?} needs at least two words"));
+        }
+        for word in *group {
+            if word.is_empty() || word.contains(' ') || word.to_lowercase() != *word {
+                errors.push(format!("synonym \"{word}\" must be one lowercase word"));
+            }
+            if !seen.insert(*word) {
+                errors.push(format!("synonym \"{word}\" is in two groups"));
+            }
+        }
+    }
+}
+
 fn check_pools(pools: &[SlotPool], errors: &mut Vec<String>) {
     let mut train_values = BTreeSet::new();
     for pool in pools {
@@ -180,6 +199,7 @@ pub fn prepare(catalog: &Catalog) -> Result<Vec<Prepared>, Vec<String>> {
     let mut prepared = Vec::new();
 
     check_pools(catalog.pools, &mut errors);
+    check_synonyms(SYNONYMS, &mut errors);
 
     let mut names = BTreeSet::new();
     for intent in catalog.intents {
@@ -605,6 +625,34 @@ mod tests {
             },
         ];
         assert!(has(&errors_for(INTENTS), "is also listed under a"));
+    }
+
+    #[test]
+    fn test_synonym_groups() {
+        let mut errors = Vec::new();
+        check_synonyms(SYNONYMS, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        check_synonyms(
+            &[
+                &["big", "large"],
+                &["large", "huge"],
+                &["One"],
+                &["two words", "x"],
+            ],
+            &mut errors,
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("\"large\" is in two groups"))
+        );
+        assert!(errors.iter().any(|e| e.contains("needs at least two")));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("\"One\" must be one lowercase word"))
+        );
+        assert!(errors.iter().any(|e| e.contains("\"two words\" must be")));
     }
 
     #[test]

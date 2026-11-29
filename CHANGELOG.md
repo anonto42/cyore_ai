@@ -15,6 +15,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   through the optional Lightpanda headless browser. It obeys robots.txt and blocks private
   networks, and the safety check only accepts `lightpanda` with a fixed flag set.
 
+### Changed
+- Training data: synonym swaps at sampling time (folder / directory / dir, biggest / largest,
+  computer / machine / pc, …), a third batch of 105 development sentences, and general grammar
+  lines for weak intents. Development accuracy on the new batch rose (intent 91.0% → 93.3%,
+  mean of 4 seeds); test intent stayed at 63.6% and test command went from 61.1% to 59.9%.
+
 ### Fixed
 - "search src for TODO" dropped the folder and searched the current directory. The dataset now
   covers the verb-folder-target order; test intent 62.3% → 63.6%, command 59.9% → 61.1%.

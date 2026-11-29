@@ -18,8 +18,8 @@ cargo run -p dataset -- --help
 | `--seed <N>` | random seed (same seed → byte-identical files) | 42 |
 | `--per-intent <N>` | training examples per intent | 150 |
 
-With the defaults: 51 intents (50 commands + `unknown`), 7,650 training examples, 267
-hand-written development examples, and 162 hand-written test examples.
+With the defaults: 51 intents (50 commands + `unknown`), 7,650 training examples, 372
+hand-written development examples (three batches), and 162 hand-written test examples.
 
 ## Output files
 
@@ -92,6 +92,13 @@ files"), turns "me the" into "my" and "the" into "my" before personal nouns ("sh
 "check my disk"), drops "me" after a display verb, and swaps the leading display verb (show,
 list, display, print, view, get). Placeholders are never touched, and a test checks that a
 variant of one intent's sentence is never another intent's sentence.
+
+**Synonyms**: words in a `SYNONYMS` group (`catalog.rs`) are swapped for another member at
+sampling time: folder / directory / dir, biggest / largest, computer / machine / pc / box,
+processes / programs / apps, ram / memory, cpu / processor, repo / repository, and so on.
+A group is only allowed if the swap never changes which command a sentence means in any intent
+that uses it (so "running" / "active", "free" / "available", "system", and "disk" / "drive" are
+left out), and validation rejects a word listed in two groups.
 
 **The command itself**: each intent also accepts its own command typed as a request,
 derived from the template without options or numbers: `wc -l {file}` gives "wc {file}",

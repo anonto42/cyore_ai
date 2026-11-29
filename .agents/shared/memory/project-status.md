@@ -10,7 +10,7 @@ Last updated: 2026-11-29
 | 1 | MNIST digit recogniser (`mnist/`) | Done — 97.96% test accuracy after 10 epochs (defaults, seed 42), ≈6 s/epoch release on a 12-thread laptop, peak RAM ≈430 MB |
 | 1 | Survey architectures (dense, CNN, RNN, transformer) | Next (study, no code) |
 | 2 | Command dataset generator (`dataset/`) | Done — 51 intents, 7,650 train / 267 dev / 162 test examples (hand-written held-out sets), seed 42 |
-| 2 | Burn intent + slot model (`intent/`) | Built; test intent 63.6% / command 61.1% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
+| 2 | Burn intent + slot model (`intent/`) | Built; test intent 63.6% / command 59.9% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
 | 2 | Tiny seq2seq transformer | Not started |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
 | 3 | Recon tools (`add-recon-tools`, `native-recon-tools`) | Done — `scan ports|network` and `whois` built in (std only, +30,008 bytes `dist`: 2,600,512 → 2,630,520), loopback/private IPv4 only; link-only `map`/`dork` |
@@ -122,6 +122,31 @@ sentence has that form).
 - int8: dev 92.5% / 91.8%, test identical to f32; 101,388 bytes (29%).
 - Final test (fourth look ever, at the end only): intent 63.6% (was 62.3%), command 61.1%
   (was 59.9%), unknown precision / recall 58.3% / 58.3%; at 0.7: 62.3% answered, 80.2% right.
+
+## improve-vocabulary-coverage (2026-11-29)
+
+Dev batch 3 (105, written first; 2 collided with test sentences and were replaced by validation:
+"what folder is this", "change my password" are test sentences). Means over seeds 1/2/3/42:
+
+| Setting | all dev intent / cmd | batch 3 intent / cmd |
+|---|---|---|
+| baseline (batch 3 added, nothing else) | 94.0 / 91.1 | 91.0 / 86.9 |
+| + grammar lines, synonyms 0 | 93.8 / 90.9 | 92.4 / 89.5 |
+| synonyms 0.2 | 93.8 / 90.5 | 92.4 / 89.5 |
+| synonyms 0.4 (**kept**) | 94.2 / 90.8 | 93.3 / 90.2 |
+
+- Shipped seed 42: dev 93.5% / 90.3% (372 sentences); int8 identical to f32; 102,924 bytes.
+- Final test (fifth look ever, at the end only): intent 63.6% (unchanged), command 59.9% (was
+  61.1%, −2 sentences; just under the 60% target again). Unknown/human: human set still empty.
+- Lesson: batch 3 scored 91% *before* any change, against 64% on test. The author's own
+  sentences share the grammar's style and cannot reveal the test gap; further catalog work
+  by the same author has diminishing returns. Next lever: sentences from other people
+  (`dataset/human_test.txt` for measuring; a separate, owner-approved source for training).
+- Process slip, fixed: a `sed` replacing a duplicate dev sentence also rewrote the identical
+  test lines twice; caught by the repeated validation error, restored from git (diff showed
+  only additions afterwards). Use section-aware edits for catalog sentences.
+- `cyore` spot check: "show me the files here" back to `ls -la` (0.76); "delete all my files"
+  now refused as unsupported.
 
 ## Human test set tooling (add-human-test-set)
 

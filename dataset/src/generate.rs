@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde::Serialize;
 
 use crate::catalog::{
-    ASK_PREFIXES, DISPLAY_VERBS, DO_PREFIXES, DO_SUFFIXES, PERSONAL_NOUNS, SlotPool,
+    ASK_PREFIXES, DISPLAY_VERBS, DO_PREFIXES, DO_SUFFIXES, PERSONAL_NOUNS, SYNONYMS, SlotPool,
 };
 use crate::random::Rng;
 use crate::template::SlotKind;
@@ -69,6 +69,9 @@ const P_ME_THE_TO_MY: f64 = 0.3;
 const P_DROP_ME: f64 = 0.3;
 const P_THE_TO_MY: f64 = 0.2;
 const P_DROP_ARTICLE: f64 = 0.3;
+/// Chance of swapping each word that has synonyms for another member of its group
+/// (improve-vocabulary-coverage; chosen by development accuracy over four seeds).
+const P_SYNONYM: f64 = 0.4;
 
 fn is_one_of(word: &str, list: &[&str]) -> bool {
     list.iter().any(|w| word.eq_ignore_ascii_case(w))
@@ -130,7 +133,24 @@ pub fn vary(text: &str, rng: &mut Rng) -> String {
         out.push(words[i].clone());
         i += 1;
     }
+    swap_synonyms(&mut out, P_SYNONYM, rng);
     out.join(" ")
+}
+
+/// Replace each word that belongs to a `SYNONYMS` group by another member of that group with
+/// chance `p` ("show the biggest files" → "show the largest files"). Placeholders like `{dir}`
+/// are never in a group, so they are never touched.
+fn swap_synonyms(words: &mut [String], p: f64, rng: &mut Rng) {
+    for word in words.iter_mut() {
+        let lower = word.to_lowercase();
+        let Some(group) = SYNONYMS.iter().find(|g| g.contains(&lower.as_str())) else {
+            continue;
+        };
+        if rng.chance(p) {
+            let others: Vec<&str> = group.iter().copied().filter(|w| *w != lower).collect();
+            *word = rng.choose(&others).to_string();
+        }
+    }
 }
 
 /// Randomly contract word pairs listed in CONTRACTIONS (case-insensitive match).
@@ -507,6 +527,26 @@ mod tests {
             "check my disk usage",
         ] {
             assert!(seen.contains(expected), "never produced {expected:?}");
+        }
+    }
+
+    #[test]
+    fn test_swap_synonyms() {
+        let mut rng = Rng::new(7);
+        let mut words: Vec<String> = "show the biggest files in {dir}"
+            .split(' ')
+            .map(String::from)
+            .collect();
+        swap_synonyms(&mut words, 1.0, &mut rng);
+        assert_eq!(words.join(" "), "show the largest files in {dir}");
+        // p = 0 changes nothing; a three-word group never picks the same word.
+        let mut words = vec!["folder".to_string()];
+        swap_synonyms(&mut words, 0.0, &mut rng);
+        assert_eq!(words, ["folder"]);
+        for _ in 0..20 {
+            let mut words = vec!["folder".to_string()];
+            swap_synonyms(&mut words, 1.0, &mut rng);
+            assert!(words[0] == "directory" || words[0] == "dir", "{words:?}");
         }
     }
 
