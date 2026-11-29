@@ -11,6 +11,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   networks, and the safety check only accepts `lightpanda` with a fixed flag set.
 
 ### Fixed
+- "search src for TODO" dropped the folder and searched the current directory. The dataset now
+  covers the verb-folder-target order; test intent 62.3% → 63.6%, command 59.9% → 61.1%.
 - A command that succeeds but prints nothing now says `[done: no output]`.
 
 ## [0.5.1] - 2026-11-28

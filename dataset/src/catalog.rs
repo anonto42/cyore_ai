@@ -617,6 +617,9 @@ pub const INTENTS: &[Intent] = &[
             "do: look (inside|in|through) [the] files [in {dir}] for [the word] {text}",
             "ask: which files (mention|contain|include) {text} [at all]",
             "do: grep [for] {text} [in {dir}]",
+            // Verb-folder-target order ("search src for TODO"): without it a plain folder word
+            // before "for" was never tagged as the folder (fix-search-folder-phrasing).
+            "do: (search|scan) [the] {dir} [folder] for [the (word|text|string)] {text}",
         ],
         tests: &[
             "grep the code in {dir} for {text}",

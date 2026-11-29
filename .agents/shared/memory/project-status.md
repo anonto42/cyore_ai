@@ -10,7 +10,7 @@ Last updated: 2026-11-29
 | 1 | MNIST digit recogniser (`mnist/`) | Done — 97.96% test accuracy after 10 epochs (defaults, seed 42), ≈6 s/epoch release on a 12-thread laptop, peak RAM ≈430 MB |
 | 1 | Survey architectures (dense, CNN, RNN, transformer) | Next (study, no code) |
 | 2 | Command dataset generator (`dataset/`) | Done — 51 intents, 7,650 train / 267 dev / 162 test examples (hand-written held-out sets), seed 42 |
-| 2 | Burn intent + slot model (`intent/`) | Built; test intent 62.3% / command 60.5% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
+| 2 | Burn intent + slot model (`intent/`) | Built; test intent 63.6% / command 61.1% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
 | 2 | Tiny seq2seq transformer | Not started |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
 | 3 | Web tool (`add-web-tool`) | Done — `web <words>` (Wikipedia) and `web open <url>` via Lightpanda 1.0.3; +7 KB to `dist` cyore (2,583,576 → 2,590,920 bytes); Wikipedia search ~1.3 s |
@@ -95,6 +95,32 @@ that batch, "old" = the original 162.
   validation now rejects a held-out sentence listed under two intents.
 - int8 now uses one scale per row: per tensor fell 1.2 points below f32 on test (spec: ≤ 1);
   per row matches f32 at 29% of the size (spec: ≤ 30%). Block 16/32 did not fit the size budget.
+
+## fix-search-folder-phrasing (2026-11-29)
+
+Found while testing the web tool: "search src for TODO" → `grep -rn TODO .` (folder dropped)
+for every plain folder word; the one dev sentence of that shape passed only because its folder
+`~/work` is path-shaped. Added `do: (search|scan) [the] {dir} [folder] for [the
+(word|text|string)] {text}` to `search_text`. `grep {dir} for …` deliberately not added (a test
+sentence has that form).
+
+| Seed | old dev intent / cmd | new dev intent / cmd |
+|---|---|---|
+| 1 | 94.4% / 93.3% | 95.1% / 94.0% |
+| 2 | 94.4% / 92.5% | 93.6% / 91.4% |
+| 3 | 95.1% / 92.9% | 94.8% / 94.4% |
+| 42 (shipped) | 94.4% / 92.5% | 92.9% / 92.1% |
+
+- The change's invariant was "dev must not drop"; seed 42 dropped. The owner chose to keep the
+  fix (2026-11-29): same average command accuracy, and the target phrasing works.
+- Probes: 4/5 fixed ("search src/docs/notes for …", "scan vendor for …"); "search the scripts
+  folder for the word main" still drops the folder; "grep src for TODO" still fails (not added).
+- New dev errors that lean to `search_text`: "files in ~/notes?", "remove all files from my
+  desktop" (→ grep, harmless). Side effect seen in `cyore`: "show me the files here" now 0.67
+  (just under 0.7, asks to rephrase); "delete all my files" now asks instead of `ls -la`.
+- int8: dev 92.5% / 91.8%, test identical to f32; 101,388 bytes (29%).
+- Final test (fourth look ever, at the end only): intent 63.6% (was 62.3%), command 61.1%
+  (was 59.9%), unknown precision / recall 58.3% / 58.3%; at 0.7: 62.3% answered, 80.2% right.
 
 ## Human test set tooling (add-human-test-set)
 

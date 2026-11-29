@@ -90,16 +90,24 @@ is the yardstick the joint model is compared against.
 
 | | validation | development | test |
 |---|---|---|---|
-| joint model: intent | 99.1% | 94.4% | **62.3%** |
-| joint model: command | 99.1% | 92.5% | **59.9%** |
-| joint model: slot tags | 100% | 99.1% | 97.8% |
-| bag-of-words baseline: intent | 99.2% | 95.9% | 61.7% |
+| joint model: intent | 99.0% | 92.9% | **63.6%** |
+| joint model: command | 99.0% | 92.1% | **61.1%** |
+| joint model: slot tags | 100% | 99.2% | 97.9% |
+| bag-of-words baseline: intent | 99.0% | 95.9% | 61.7%* |
+
+\* Test baseline from the previous dataset; not re-measured after fix-search-folder-phrasing.
 
 The development set has 267 sentences: the original 162 plus 105 in everyday style ("show my
 files", "wc notes.txt", "disk space?"), added by improve-phrasing-coverage and scored before
-that change. At the default threshold of 0.7, the model answers 69% of the test requests and
-gets 78% of those right. It recognises 6 of the 12 out-of-scope test requests as `unknown` (was
+that change. At the default threshold of 0.7, the model answers 62% of the test requests and
+gets 80% of those right. It recognises 7 of the 12 out-of-scope test requests as `unknown` (was
 2), and declines most of the rest as "not sure".
+
+**fix-search-folder-phrasing (2026-11-29).** "search src for TODO" dropped the folder: no
+training phrasing had the verb-folder-target order. One general grammar line fixed it (4 of 5
+probe sentences). Over 4 training seeds, development command accuracy stayed the same on
+average (92.8% → 93.0%) and intent fell slightly (94.6% → 94.1%); seed 42 fell from 94.4% /
+92.5% to 92.9% / 92.1%, which the owner accepted. Test (one look, at the end): 63.6% / 61.1%.
 
 **What this taught us.** The first run scored 99.8% on validation and 48.8% on test.
 Validation sentences come from the same grammar as training, so they cannot reveal that a
@@ -127,8 +135,8 @@ allows 1); per row it matches f32:
 | | f32 | int8 |
 |---|---|---|
 | weight file | 342 KB | **99 KB** (29%) |
-| development intent / command | 94.4% / 92.5% | 94.0% / 92.1% |
-| test intent / command (report) | 62.3% / 59.9% | 62.3% / 59.9% |
+| development intent / command | 92.9% / 92.1% | 92.5% / 91.8% |
+| test intent / command (report) | 63.6% / 61.1% | 63.6% / 61.1% |
 
 `intent eval --q8` and `intent predict --q8` use the int8 model. Quantizing the same model twice
 gives a byte-identical file. The `cyore` agent embeds this file (see agent/README.md).
