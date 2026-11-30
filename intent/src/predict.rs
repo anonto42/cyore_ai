@@ -3,6 +3,7 @@
 // `decode` holds all the rules and works on plain probabilities, so it is tested without a
 // model. `Predictor` runs the network and hands its probabilities to `decode`.
 
+use crate::ngrams::{MAX_NGRAMS, ngram_row};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -214,7 +215,16 @@ impl Predictor {
             .collect();
         let n = ids.len();
         let ids = Tensor::<2, Int>::from_data(TensorData::new(ids, [1, n]), &self.device);
-        let (intent_logits, slot_logits) = self.model.forward(ids);
+        // The same n-gram pieces as in training (ngrams.rs); all 0 for a model without them.
+        let buckets = self.meta.config.ngram_buckets;
+        let grams: Vec<i64> = tokens
+            .iter()
+            .flat_map(|t| ngram_row(t, buckets))
+            .map(i64::from)
+            .collect();
+        let grams =
+            Tensor::<3, Int>::from_data(TensorData::new(grams, [1, n, MAX_NGRAMS]), &self.device);
+        let (intent_logits, slot_logits) = self.model.forward(ids, grams);
         let intent_probs: Vec<f32> = softmax(intent_logits, 1)
             .into_data()
             .iter::<f32>()

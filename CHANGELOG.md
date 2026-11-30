@@ -15,6 +15,11 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   through the optional Lightpanda headless browser. It obeys robots.txt and blocks private
   networks, and the safety check only accepts `lightpanda` with a fixed flag set.
 
+### Added
+- Optional character n-gram features in the intent model (`intent train --ngram-buckets B`),
+  fastText-style: hashed 3- to 5-character pieces of each word added to its embedding. Off by
+  default: on development data they did not help reliably and lowered out-of-scope recall.
+
 ### Changed
 - Training data: synonym swaps at sampling time (folder / directory / dir, biggest / largest,
   computer / machine / pc, …), a third batch of 105 development sentences, and general grammar

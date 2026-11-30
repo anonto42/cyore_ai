@@ -19,7 +19,7 @@ const USAGE: &str = "\
 Train, evaluate and use the Stage 2 intent + slot model.
 
 Usage:
-  intent train    [--data DIR] [--out DIR] [--epochs N] [--seed N] [--word-dropout P] [--show-test]
+  intent train    [--data DIR] [--out DIR] [--epochs N] [--seed N] [--word-dropout P] [--ngram-buckets B] [--show-test]
   intent eval     [--data DIR] [--model DIR] [--set test|dev|human] [--q8]
   intent predict  [--model DIR] [--threshold P] [--q8] <request...>
   intent quantize [--data DIR] [--model DIR]
@@ -30,6 +30,7 @@ Options:
   --model DIR      Where eval/predict load it from  [default: data/models/intent]
   --epochs N       Maximum training epochs          [default: 40]
   --word-dropout P Chance a known context word is hidden in training  [default: 0.1]
+  --ngram-buckets B Rows of the character n-gram table; 0 = off     [default: 0]
   --seed N         Random seed                      [default: 42]
   --threshold P    Minimum confidence to suggest a command, 0..1  [default: 0.7]
   --set NAME       Which hand-written set eval scores: test, dev or human [default: test]
@@ -44,6 +45,11 @@ const VALIDATION_FRACTION: f64 = 0.1;
 const MIN_WORD_COUNT: usize = 2;
 const D_EMBED: usize = 64;
 const D_HIDDEN: usize = 64;
+/// Character n-gram buckets (add-char-ngrams). Off by default: on development data they did not
+/// help reliably (intent +0.5, command −0.6, within seed noise) and lowered `unknown` recall from
+/// 88.7% to 80.7%, so the owner chose to keep them off (2026-11-30). `--ngram-buckets 4096`
+/// turns them on for experiments.
+const NGRAM_BUCKETS: usize = 0;
 
 /// Why the program stopped: a usage mistake (exit 2) or a runtime failure (exit 1).
 enum Failure {
@@ -56,6 +62,7 @@ struct Options {
     model: PathBuf,
     epochs: usize,
     word_dropout: f64,
+    ngram_buckets: usize,
     seed: u64,
     threshold: f32,
     set: String,
@@ -70,6 +77,7 @@ fn parse_options(args: &[String], allowed: &[&str]) -> Result<Options, Failure> 
         model: PathBuf::from("data/models/intent"),
         epochs: TrainConfig::default().epochs,
         word_dropout: TrainConfig::default().word_dropout,
+        ngram_buckets: NGRAM_BUCKETS,
         seed: TrainConfig::default().seed,
         threshold: DEFAULT_THRESHOLD,
         set: "test".to_string(),
@@ -110,6 +118,7 @@ fn parse_options(args: &[String], allowed: &[&str]) -> Result<Options, Failure> 
                     .ok_or_else(bad)?
             }
             "--seed" => o.seed = value.parse().map_err(|_| bad())?,
+            "--ngram-buckets" => o.ngram_buckets = value.parse().map_err(|_| bad())?,
             "--set" if ["test", "dev", "human"].contains(&value.as_str()) => o.set = value.clone(),
             "--set" => return Err(bad()),
             _ => {
@@ -154,16 +163,18 @@ fn train(o: &Options) -> Result<(), Failure> {
         slot_names,
     );
     let vocab = Vocab::build(&fit, MIN_WORD_COUNT);
-    let fit_enc = encode(&fit, &vocab, &labels).map_err(Failure::Run)?;
-    let val_enc = encode(&val, &vocab, &labels).map_err(Failure::Run)?;
-    let dev_enc = encode(&commands.dev, &vocab, &labels).map_err(Failure::Run)?;
-    let test_enc = encode(&commands.test, &vocab, &labels).map_err(Failure::Run)?;
+    let buckets = o.ngram_buckets;
+    let fit_enc = encode(&fit, &vocab, &labels, buckets).map_err(Failure::Run)?;
+    let val_enc = encode(&val, &vocab, &labels, buckets).map_err(Failure::Run)?;
+    let dev_enc = encode(&commands.dev, &vocab, &labels, buckets).map_err(Failure::Run)?;
+    let test_enc = encode(&commands.test, &vocab, &labels, buckets).map_err(Failure::Run)?;
     let config = ModelConfig {
         vocab_size: vocab.len(),
         n_intents: labels.intents.len(),
         n_tags: labels.tags.len(),
         d_embed: D_EMBED,
         d_hidden: D_HIDDEN,
+        ngram_buckets: buckets,
     };
     let tc = TrainConfig {
         epochs: o.epochs,
@@ -437,6 +448,7 @@ fn main() -> ExitCode {
                 "--epochs",
                 "--seed",
                 "--word-dropout",
+                "--ngram-buckets",
                 "--show-test",
             ],
         )

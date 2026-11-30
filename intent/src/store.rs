@@ -76,6 +76,8 @@ pub fn quantize(model: &JointModel, config: &ModelConfig, device: &Device) -> Jo
     };
     let parts = [
         ("embed", per_row(config.d_embed)),
+        // The character n-gram table (absent when ngram_buckets is 0: nothing matches).
+        ("pieces", per_row(config.d_embed)),
         ("encoder", per_row(config.d_hidden)),
         ("slot_head", per_row(config.n_tags)),
         ("intent_head", per_row(config.n_intents)),

@@ -148,6 +148,31 @@ Dev batch 3 (105, written first; 2 collided with test sentences and were replace
 - `cyore` spot check: "show me the files here" back to `ls -la` (0.76); "delete all my files"
   now refused as unsupported.
 
+## add-char-ngrams (2026-11-30): negative result, shipped off
+
+fastText-style n-grams (3–5 chars of `<word>`, FNV-1a into B buckets, mean added to the word
+embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
+
+| Setting | dev intent / cmd | batch 3 intent / cmd | unknown recall |
+|---|---|---|---|
+| off | 94.2 / 90.8 | 93.3 / 90.2 | 88.7 |
+| 2048 | 93.5 / 87.3 | 92.9 / 86.9 | |
+| 4096 | 94.0 / 86.7 | 92.4 / 85.0 | |
+| 2048, slot pieces hidden in training | 94.0 / 88.9 | 93.3 / 89.0 | |
+| 4096, slot pieces hidden in training | 94.7 / 90.2 | 93.6 / 88.8 | 80.7 (seed 42: 68.2) |
+
+- Command drop came from word-shaped slot values getting pieces (model learned training
+  spellings); hiding slot pieces in training (tags only used in training batches) recovered
+  most of it. Remaining differences are within seed noise; unknown recall clearly worse.
+- Owner chose **off by default** (`NGRAM_BUCKETS = 0`); code kept, `--ngram-buckets` to try.
+- Default training reproduces the shipped model: dev metrics and every prediction/confidence
+  identical. Note: `model.bpk` bytes differ between two identical trainings (file metadata),
+  but outputs are identical; compare predictions, not file hashes.
+- No test look taken (model unchanged). Test stays 63.6% / 59.9%.
+- Lesson: with this data, tricks for unseen words cost out-of-scope detection. The development
+  set is written in the grammar's style and has few unseen words, so it cannot show an OOV gain
+  even if there is one; sentences from other people are still the missing measurement.
+
 ## Human test set tooling (add-human-test-set)
 
 - `dataset/human_test.txt` (tracked; template only, no sentences yet): `intent  request` per line

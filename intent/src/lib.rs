@@ -6,6 +6,7 @@ pub mod batch;
 pub mod data;
 pub mod metrics;
 pub mod model;
+pub mod ngrams;
 pub mod predict;
 pub mod random;
 pub mod store;

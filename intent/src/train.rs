@@ -86,7 +86,7 @@ pub fn joint_accuracy(model: &JointModel, data: &[Encoded], batch_size: usize) -
     let (mut intent_right, mut exact_right) = (0, 0);
     for indices in batches(data, batch_size, None) {
         let batch = make_batch(data, &indices, &device, None);
-        let (intent_logits, slot_logits) = model.forward(batch.ids);
+        let (intent_logits, slot_logits) = model.forward(batch.ids, batch.grams);
         let intents: Vec<i64> = intent_logits.argmax(1).into_data().iter::<i64>().collect();
         let tags: Vec<i64> = slot_logits.argmax(2).into_data().iter::<i64>().collect();
         let len = data[indices[0]].ids.len();
@@ -170,7 +170,7 @@ pub fn train_joint(
         let mut total_loss = 0.0;
         for indices in batches(train, tc.batch_size, Some(&mut rng)) {
             let batch = make_batch(train, &indices, &device, Some((tc.word_dropout, &mut rng)));
-            let (intent_logits, slot_logits) = model.forward(batch.ids);
+            let (intent_logits, slot_logits) = model.forward(batch.ids, batch.grams);
             let [b, n, n_tags] = slot_logits.dims();
             // L = CE(intent) + mean over words of CE(tag): one sentence loss, one per word.
             let loss = loss_fn.forward(intent_logits, batch.intents)

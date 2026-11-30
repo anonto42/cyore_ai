@@ -40,8 +40,9 @@ target to run.
 ## The model
 
 ```text
-tokens → embedding (64) → bidirectional GRU (64 + 64) ─┬─ mean over words → linear → softmax → intent
-                                                        └─ every word     → linear → softmax → slot tag
+tokens → embedding (64) ─┐
+                         + → bidirectional GRU (64 + 64) ─┬─ mean over words → linear → softmax → intent
+char n-grams → mean (64) ┘                                └─ every word     → linear → softmax → slot tag
 ```
 
 - **Embedding**: each known word id selects a learned 64-number vector. This is a row lookup,
@@ -61,6 +62,33 @@ tokens → embedding (64) → bidirectional GRU (64 + 64) ─┬─ mean over wo
 So `budget.xlsx`, which never appears in training, looks to the model exactly like
 `notes.txt`. That is why slot tagging carries over so well to new sentences (98% on unseen
 values).
+
+**Character n-grams** (add-char-ngrams). The catch with `<word>`: *every* unknown word becomes
+it, so "show my directories" and "show my zebras" looked identical. Now each word-shaped token
+also brings its pieces, like fastText:
+
+```text
+procs → <procs> → <pr pro roc ocs cs> <pro proc rocs ocs> <proc procs rocs>
+x = E[id(word)] + mean of N[hash(piece)] over its pieces
+```
+
+Each 3- to 5-character piece of `<word>` is hashed (FNV-1a, written by hand so the buckets are
+the same on every run and machine) into one row of a second embedding table `N`, and the mean
+of those rows is added to the word's own vector. An unseen word then shares pieces with words
+the model has seen ("procs" with "processes", "memroy" with "memory"). Paths, file names, globs
+and numbers get no pieces, so the model cannot memorise the training file names. Word dropout
+hides the word id but keeps its pieces, which is exactly what an unseen word looks like.
+Gradient: each piece row gets `1/|pieces|` of the word's gradient, which Burn's autodiff
+computes from the mask-and-mean ops in `model.rs::mean_of_pieces`.
+
+**Result: off by default.** On development data (mean of 4 seeds) n-grams did not help
+reliably. As first built, command accuracy fell 3–4 points, because word-shaped slot values
+(`spotify`, `src`) got pieces and the model learned their training spellings; hiding slot
+values' pieces during training fixed most of that, leaving intent +0.5 and command −0.6 against
+"off", within seed noise, while `unknown` recall fell from 88.7% to 80.7%: unknown words now
+look like *something*, so out-of-scope requests got guessed at more often. They also add
+265 KB and double training time. `intent train --ngram-buckets 4096` turns them on to
+experiment.
 
 **Baseline**: training also fits a bag-of-words dense network (word counts → 64 → 51), the
 `mnist` network with a different input. It ignores word order, so it cannot tag slots, and it
@@ -170,7 +198,8 @@ Requests that are in none of the dataset files:
 | `data.rs` | read `train/dev/test.jsonl` and `intents.json`; seeded validation split |
 | `vocab.rs` | vocabulary, shape tokens, intent and tag labels |
 | `batch.rs` | equal-length batches (no padding), word dropout, tensors |
-| `model.rs` | `JointModel` (embedding → BiGRU → two heads), `BagOfWords` |
+| `ngrams.rs` | character n-grams of a word and their FNV-1a buckets |
+| `model.rs` | `JointModel` (embedding + n-gram pieces → BiGRU → two heads), `BagOfWords` |
 | `train.rs` | training loop, development-based epoch selection, early stopping |
 | `store.rs` | save and load `model.bpk` / `model-q8.bpk` + `meta.json`; int8 `quantize`; load from static bytes |
 | `predict.rs` | `Predictor` and the decision rules (`decode`) |

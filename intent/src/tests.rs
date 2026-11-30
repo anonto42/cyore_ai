@@ -52,13 +52,15 @@ fn trained_predictor() -> Predictor {
         intents().into_iter().map(|i| i.name).collect(),
         ["dir".to_string(), "file".to_string()],
     );
-    let encoded = encode(&data, &vocab, &labels).unwrap();
+    // A small n-gram table, so the end-to-end tests also train and save the pieces.
+    let encoded = encode(&data, &vocab, &labels, 64).unwrap();
     let config = ModelConfig {
         vocab_size: vocab.len(),
         n_intents: labels.intents.len(),
         n_tags: labels.tags.len(),
         d_embed: 16,
         d_hidden: 16,
+        ngram_buckets: 64,
     };
     let tc = TrainConfig {
         epochs: 80,
@@ -130,6 +132,16 @@ fn test_robust_inputs() {
     let p = predictor.predict("zzz ~/x *.q 1.2.3.4 a.b", 0.0);
     let labels: BTreeSet<&str> = ["list_files", "show_file", "unknown"].into();
     assert!(labels.contains(p.intent.as_str()));
+}
+
+/// Without n-grams every unseen word is the same `<word>` token, so two requests that differ
+/// only in an unseen word get identical outputs. With n-grams their pieces differ, so do they.
+#[test]
+fn test_unseen_words_are_told_apart() {
+    let predictor = trained_predictor();
+    let a = predictor.predict("show zebras", 0.0);
+    let b = predictor.predict("show directories", 0.0);
+    assert_ne!(a.top, b.top, "unseen words gave identical outputs");
 }
 
 #[test]
