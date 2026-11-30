@@ -298,3 +298,96 @@ done or failed). The shown line SHALL say the command is built in.
 #### Scenario: Whois referral
 - **WHEN** the user confirms `whois example.com`
 - **THEN** the agent asks `whois.iana.org` on port 43, follows its `refer:` server if that is a plain domain name, and prints that server's answer
+
+### Requirement: User shortcuts
+The agent SHALL let the user save `teach <phrase> = <command>`, remove `forget <phrase>`, and
+list `shortcuts`. A step equal to a saved phrase (case-insensitive, trailing `?!.` ignored)
+SHALL propose its command, which SHALL be checked, shown and run only after `y`. Shortcuts SHALL
+persist in a file between runs, and nothing SHALL be saved in dry-run mode.
+
+#### Scenario: Teach and use
+- **WHEN** the user types `teach deploy site = git push origin main`, then `Deploy site!` and answers `y`
+- **THEN** the shortcut is saved and the agent runs `git push origin main`
+
+#### Scenario: Unsafe command refused at teach time
+- **WHEN** the user types `teach clean = rm -rf build`
+- **THEN** nothing is saved and the agent says `rm` is blocked
+
+#### Scenario: Reserved phrase refused
+- **WHEN** the user types `teach help = ls`
+- **THEN** nothing is saved and the agent says the phrase is reserved
+
+#### Scenario: Hand-edited file still checked
+- **WHEN** the shortcuts file contains `wipe = rm -rf /` and the user types `wipe`
+- **THEN** the command is refused before confirmation
+
+#### Scenario: Forget
+- **WHEN** the user types `forget deploy site`
+- **THEN** the shortcut is removed from the file and `deploy site` goes to the model again
+
+### Requirement: Quoted values with spaces
+A quoted value in a request SHALL be treated as one value: the model SHALL see a one-word stand-in
+of the same shape, and the proposed command SHALL contain the real value as a single argument,
+shown in double quotes. If the command does not use every quoted value, no command SHALL be
+proposed. An unclosed quote SHALL produce a message and no command.
+
+#### Scenario: Folder with a space
+- **WHEN** the user types `show the files in "My Files"` in dry-run mode
+- **THEN** the agent shows `ls -la "My Files"` and the program `ls` would receive the single argument `My Files`
+
+#### Scenario: Apostrophe is not a quote
+- **WHEN** the user types `what's in "Old Photos"`
+- **THEN** only `Old Photos` is treated as a quoted value
+
+#### Scenario: Value not used
+- **WHEN** the model's command for a request with a quoted value does not contain that value
+- **THEN** no command is proposed and the agent names the value it could not place
+
+#### Scenario: Unclosed quote
+- **WHEN** the user types `list "My Files`
+- **THEN** the agent says the quote is not closed and proposes nothing
+
+#### Scenario: Shell syntax inside quotes
+- **WHEN** the user types `show the files in "a;b c"`
+- **THEN** no command is run
+
+### Requirement: Shodan InternetDB lookup
+The agent SHALL provide `shodan <address>`, proposing a Lightpanda fetch of
+`https://internetdb.shodan.io/<address>` with the fixed safe web flags, only for a public IPv4
+address, run only after `y`. It SHALL refuse private, loopback, link-local, multicast,
+broadcast, documentation and unspecified addresses and host names, with a reason.
+
+#### Scenario: Public address
+- **WHEN** the user types `shodan 1.1.1.1` in dry-run mode
+- **THEN** the agent shows `lightpanda fetch` with the fixed flags and `https://internetdb.shodan.io/1.1.1.1`, and runs nothing
+
+#### Scenario: Private address refused
+- **WHEN** the user types `shodan 192.168.1.10`
+- **THEN** no command is proposed and the agent suggests `scan ports` for the user's own network
+
+#### Scenario: Host name refused
+- **WHEN** the user types `shodan example.com`
+- **THEN** no command is proposed and the agent suggests looking up the address with `dns example.com`
+
+### Requirement: Windows commands
+On Windows the agent SHALL translate a proposed Unix command to its Windows equivalent when one
+exists (per the table in the proposal) before the safety check, so the Windows command is what is
+checked, shown and confirmed; when none exists it SHALL say the command is not available on
+Windows and run nothing.
+
+#### Scenario: Network addresses on Windows
+- **WHEN** the agent runs in Windows mode and the model proposes `ip addr`, and the user answers `y`
+- **THEN** the agent shows and runs `ipconfig /all`
+
+#### Scenario: No equivalent
+- **WHEN** the agent runs in Windows mode and the model proposes `df -h`
+- **THEN** the agent says `df -h` is not available on Windows and runs nothing
+
+### Requirement: Windows programs stay read-only
+The safety check SHALL accept `route`, `ipconfig`, `netstat`, `tasklist`, `systeminfo`,
+`nslookup`, `where`, `certutil` and `findstr` only in the exact read-only forms the translation
+produces, on every platform.
+
+#### Scenario: Changing commands refused
+- **WHEN** a proposed command is `ipconfig /release`, `route delete 0.0.0.0` or `certutil -urlcache -f http://x y`
+- **THEN** it is refused before confirmation
