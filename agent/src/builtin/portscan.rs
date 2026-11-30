@@ -6,6 +6,9 @@
 //   - "connection refused" → closed  (the host answered with a reset: nothing listens there)
 //   - no answer in time  → filtered  (a firewall dropped the attempt, or the host is down)
 //
+// On Windows a closed port is refused only after about 2 s of retries, longer than the 1 s we
+// wait per port, so Windows reports closed ports as "filtered".
+//
 // Many ports are tried at once on worker threads, so 100 ports take seconds, not minutes.
 
 use std::io::ErrorKind;
@@ -147,12 +150,14 @@ mod tests {
         let closed = closed_port();
         let ports = [(open, "test-open"), (closed, "test-closed")];
         let states = scan(Ipv4Addr::LOCALHOST, &ports, PER_TRY, later());
-        assert_eq!(states, [Some(State::Open), Some(State::Closed)]);
+        assert_eq!(states[0], Some(State::Open));
+        assert!(closed_answer(states[1]), "{states:?}");
 
         let text = report("localhost", &ports, &states);
         assert!(text.contains(&format!("{open}/tcp")), "{text}");
         assert!(text.contains("open   test-open"), "{text}");
         assert!(!text.contains("test-closed"), "{text}");
+        #[cfg(not(windows))]
         assert!(text.contains("1 closed, 0 filtered"), "{text}");
     }
 
@@ -161,10 +166,18 @@ mod tests {
         // More ports than threads, all closed: every one gets an answer.
         let ports: Vec<(u16, &str)> = (0..40).map(|_| (closed_port(), "x")).collect();
         let states = scan(Ipv4Addr::LOCALHOST, &ports, PER_TRY, later());
-        assert!(
-            states.iter().all(|s| *s == Some(State::Closed)),
-            "{states:?}"
-        );
+        assert!(states.iter().all(|s| closed_answer(*s)), "{states:?}");
+    }
+
+    /// What a closed port looks like. Linux and macOS refuse at once ("closed"). Windows retries
+    /// the connection for about 2 s before refusing, longer than the 1 s we wait, so there the
+    /// same port shows as "filtered" (found by the v0.6.0 release build).
+    fn closed_answer(state: Option<State>) -> bool {
+        if cfg!(windows) {
+            matches!(state, Some(State::Closed | State::Filtered))
+        } else {
+            state == Some(State::Closed)
+        }
     }
 
     #[test]
