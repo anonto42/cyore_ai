@@ -13,7 +13,7 @@ use crate::store::{self, Meta, TrainingSummary};
 use crate::train::{TrainConfig, train_joint};
 use crate::vocab::{Labels, Vocab};
 
-fn tiny_dataset() -> Vec<Example> {
+pub(crate) fn tiny_dataset() -> Vec<Example> {
     vec![
         example("show files in src", "list_files", Some(("dir", "src"))),
         example("list files in docs", "list_files", Some(("dir", "docs"))),
@@ -30,7 +30,7 @@ fn tiny_dataset() -> Vec<Example> {
     ]
 }
 
-fn intents() -> Vec<IntentInfo> {
+pub(crate) fn intents() -> Vec<IntentInfo> {
     [
         ("list_files", Some("ls -la {dir?}")),
         ("show_file", Some("cat {file}")),

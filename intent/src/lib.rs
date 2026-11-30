@@ -9,6 +9,7 @@ pub mod model;
 pub mod ngrams;
 pub mod predict;
 pub mod random;
+pub mod seq2seq;
 pub mod store;
 pub mod train;
 pub mod vocab;

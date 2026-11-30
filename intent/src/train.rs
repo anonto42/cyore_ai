@@ -121,7 +121,7 @@ pub fn bow_accuracy(model: &BagOfWords, data: &[Encoded], vocab_size: usize) -> 
 }
 
 /// Keep the best model so far; returns true when training should stop early.
-fn track_best<M: Module>(
+pub(crate) fn track_best<M: Module>(
     best: &mut Option<Trained<M>>,
     model: &M,
     log: EpochLog,

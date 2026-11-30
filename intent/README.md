@@ -191,6 +191,77 @@ Requests that are in none of the dataset files:
 | delete everything in my home folder | no command: not supported |
 | banana spaceship purple | no command: not sure |
 
+## The seq2seq transformer (a second model)
+
+The last Stage 2 item: a tiny encoder–decoder **transformer** that *writes* the command token by
+token instead of choosing one of 51 intents. It is a separate model (`seq2seq.rs`, saved in
+`data/models/seq2seq/`); the `cyore` agent still uses the joint model above.
+
+```sh
+cargo run --release -p intent -- train-seq2seq            # ≈ 1 minute on a laptop CPU
+cargo run --release -p intent -- eval-seq2seq --set dev
+cargo run --release -p intent -- predict-seq2seq find all png files in Pictures
+cargo run --release -p intent -- quantize-seq2seq         # int8 copy, compared on development data
+```
+
+```text
+"find the png files in Pictures"  ──► encoder (2 self-attention layers) ──► memory
+                                                     └── slot head: Pictures = {dir}, png… = {pattern}
+<bos> find {dir} -name ──► decoder (causal self-attention + cross-attention, 2 layers) ──► {pattern}
+result: find Pictures -name *.png
+```
+
+**What it writes**: the command *template* with placeholders (`ls -la {dir}`,
+`grep -rn {text} .`) or `<none>` for a request Cyore cannot handle. Slot values are **not**
+generated: a slot-tagging head on the encoder marks which request word is `{dir}`, `{file}`, …,
+and each placeholder takes that word. That is why a file name never seen in training still
+works: the tagger sees the word's shape and its context, never its spelling. (A copy/pointer
+network could do the same, with more moving parts.)
+
+**The math**, at d = 64 numbers per token:
+
+- **Positions**: attention ignores order, so a fixed sinusoid is added to every embedding:
+  `P[pos, 2k] = sin(pos / 10000^(2k/d))`, `P[pos, 2k+1] = cos(pos / 10000^(2k/d))`.
+- **Scaled dot-product attention**: `Attention(Q, K, V) = softmax(Q Kᵀ / √d_k + M) V`. Every
+  position asks a question (Q), compares it with every position's key (K), and takes a weighted
+  mix of their values (V). Dividing by `√d_k` keeps the softmax from saturating as `d_k` grows;
+  `M` is `-∞` where looking is forbidden.
+- **Multi-head**: 4 heads of 16 numbers, each with its own projections, so one head can follow
+  the verb while another follows "in …"; their outputs are concatenated and mixed.
+- **Encoder layer** (×2): `x ← x + MHA(LN(x))`, `x ← x + FFN(LN(x))` (layer norm first,
+  FFN = 128 GELU units).
+- **Decoder layer** (×2): causal self-attention (`M[t, s] = -∞` for `s > t`: a position never
+  sees the tokens after it), cross-attention to the encoder's memory, FFN.
+- **Loss (teacher forcing)**: the decoder reads `<bos> t₁ … tₘ` and must output
+  `t₁ … tₘ <eos>`; `L = mean −ln p(next token)` (padding ignored) `+ mean −ln q(tag)`. Burn's
+  autodiff backpropagates through attention, layer norm and the FFN; Adam updates.
+- **Greedy decoding**: start from `<bos>`, append the most likely token, stop at `<eos>` (at most
+  16 tokens). Confidence = the product of the chosen tokens' probabilities.
+
+**Honest limit**: every training target is one of the 50 templates, so the decoder never sees
+an example of a *new* command. It can only write what the data shows; writing genuinely new
+commands would need data that contains them.
+
+**Results** (add-seq2seq-transformer, 2026-11-30). Learning rate and dropout were chosen on the
+development set (lr ∈ {0.0005, 0.001, 0.002} × dropout ∈ {0.1, 0.2}, four seeds each, best mean
+command accuracy): lr 0.002, dropout 0.2.
+
+| | dev intent | dev command | dev unknown recall | test intent | test command |
+|---|---|---|---|---|---|
+| joint model (mean of 4 seeds) | 94.2% | 90.8% | 88.7% | | |
+| transformer (mean of 4 seeds) | 93.9% | 90.7% | 85.3% | | |
+| joint model, seed 42 (shipped in `cyore`) | 93.5% | 90.3% | 86.4% | 63.6% | 59.9% |
+| **transformer, seed 42** | 93.5% | 90.6% | 86.4% | **71.6%** | **68.5%** |
+
+On development data the two models are level. On the test set (looked at once, at the end) the
+transformer is 8 points better and passes the 70% intent target; its int8 copy scores the same.
+That is one seed and one look, so the size of the gain is uncertain (seeds have moved test scores
+by about ±1.5 points), but the direction is clear: attention over the whole request carries over
+to unfamiliar phrasings better than the BiGRU's mean. Out-of-scope recall on test is lower
+(50%: 6 of 12 out-of-scope requests recognised). Training takes about 70 seconds on a laptop CPU;
+the weights are 846 KB (f32) or 242 KB (int8, one scale per tensor). The `cyore` agent still uses
+the joint model; switching it is a separate change.
+
 ## Files
 
 | File | What it does |
@@ -204,4 +275,5 @@ Requests that are in none of the dataset files:
 | `store.rs` | save and load `model.bpk` / `model-q8.bpk` + `meta.json`; int8 `quantize`; load from static bytes |
 | `predict.rs` | `Predictor` and the decision rules (`decode`) |
 | `metrics.rs` | accuracy, slot and command accuracy, unknown precision/recall, threshold table |
+| `seq2seq.rs` | the seq2seq transformer: targets, model, training, greedy decoding, save/load, int8 |
 | `main.rs` | the `intent` command |

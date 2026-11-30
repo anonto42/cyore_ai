@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- A tiny seq2seq transformer in `intent` (`intent train-seq2seq`, `eval-seq2seq`,
+  `predict-seq2seq`, `quantize-seq2seq`): an encoder–decoder (64-wide, 4 heads, 2+2 layers) that
+  writes the command template token by token, with slot values filled by a tagging head. On the
+  test set (one look) it reaches intent 71.6% and command 68.5%, against the joint model's
+  63.6% / 59.9%; development scores are level. Not yet used by `cyore`.
+
 ## [0.6.0] - 2026-11-30
 
 New agent tools, port scanning and whois built into `cyore`, and three rounds of model work.

@@ -11,6 +11,9 @@ use intent::data::{self, Example};
 use intent::metrics::{Report, evaluate};
 use intent::model::ModelConfig;
 use intent::predict::{DEFAULT_THRESHOLD, Prediction, Predictor};
+use intent::seq2seq::{
+    self, OutVocab, Seq2SeqConfig, Seq2SeqMeta, Seq2SeqPredictor, Seq2SeqTrainConfig,
+};
 use intent::store::{self, Meta, TrainingSummary};
 use intent::train::{TrainConfig, bow_accuracy, train_bow, train_joint};
 use intent::vocab::{Labels, Vocab};
@@ -23,6 +26,11 @@ Usage:
   intent eval     [--data DIR] [--model DIR] [--set test|dev|human] [--q8]
   intent predict  [--model DIR] [--threshold P] [--q8] <request...>
   intent quantize [--data DIR] [--model DIR]
+  intent train-seq2seq   [--data DIR] [--out DIR] [--epochs N] [--seed N] [--word-dropout P]
+                         [--lr R] [--dropout P] [--show-test]
+  intent eval-seq2seq    [--data DIR] [--model DIR] [--set test|dev] [--q8]
+  intent quantize-seq2seq [--data DIR] [--model DIR]
+  intent predict-seq2seq [--model DIR] [--threshold P] <request...>
 
 Options:
   --data DIR       Command dataset directory        [default: data/commands]
@@ -37,6 +45,9 @@ Options:
   --q8             Use the int8 model (model-q8.bpk) instead of the f32 one
   --show-test      Also report the test set after training (keep it for the final run:
                    decisions must be based on the development set only)
+  --lr R           Seq2seq learning rate             [default: 0.002]
+  --dropout P      Seq2seq dropout inside the transformer layers  [default: 0.2]
+                   (the *-seq2seq commands use data/models/seq2seq unless --out/--model is given)
   --help           Show this message
 
 Generate the dataset with `make commands-data` first.";
@@ -50,6 +61,9 @@ const D_HIDDEN: usize = 64;
 /// 88.7% to 80.7%, so the owner chose to keep them off (2026-11-30). `--ngram-buckets 4096`
 /// turns them on for experiments.
 const NGRAM_BUCKETS: usize = 0;
+/// Where the seq2seq transformer is saved by default, and its dropout (add-seq2seq-transformer).
+const SEQ2SEQ_DIR: &str = "data/models/seq2seq";
+const SEQ2SEQ_DROPOUT: f64 = 0.2;
 
 /// Why the program stopped: a usage mistake (exit 2) or a runtime failure (exit 1).
 enum Failure {
@@ -68,6 +82,10 @@ struct Options {
     set: String,
     show_test: bool,
     q8: bool,
+    /// --out / --model was given (otherwise the seq2seq commands use their own directory).
+    model_set: bool,
+    lr: f64,
+    dropout: f64,
     words: Vec<String>,
 }
 
@@ -83,6 +101,9 @@ fn parse_options(args: &[String], allowed: &[&str]) -> Result<Options, Failure> 
         set: "test".to_string(),
         show_test: false,
         q8: false,
+        model_set: false,
+        lr: Seq2SeqTrainConfig::default().learning_rate,
+        dropout: SEQ2SEQ_DROPOUT,
         words: Vec::new(),
     };
     let mut iter = args.iter();
@@ -108,7 +129,24 @@ fn parse_options(args: &[String], allowed: &[&str]) -> Result<Options, Failure> 
         let bad = || Failure::Usage(format!("{arg}: invalid value '{value}'"));
         match arg.as_str() {
             "--data" => o.data = PathBuf::from(value),
-            "--out" | "--model" => o.model = PathBuf::from(value),
+            "--out" | "--model" => {
+                o.model = PathBuf::from(value);
+                o.model_set = true;
+            }
+            "--lr" => {
+                o.lr = value
+                    .parse()
+                    .ok()
+                    .filter(|&r: &f64| r > 0.0)
+                    .ok_or_else(bad)?
+            }
+            "--dropout" => {
+                o.dropout = value
+                    .parse()
+                    .ok()
+                    .filter(|p: &f64| (0.0..1.0).contains(p))
+                    .ok_or_else(bad)?
+            }
             "--epochs" => o.epochs = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
             "--word-dropout" => {
                 o.word_dropout = value
@@ -428,6 +466,216 @@ fn predict(o: &Options) -> Result<(), Failure> {
     Ok(())
 }
 
+fn seq2seq_dir(o: &Options) -> PathBuf {
+    if o.model_set {
+        o.model.clone()
+    } else {
+        PathBuf::from(SEQ2SEQ_DIR)
+    }
+}
+
+/// Train the seq2seq transformer (add-seq2seq-transformer).
+fn train_seq2seq(o: &Options) -> Result<(), Failure> {
+    let start = Instant::now();
+    let commands = data::load(&o.data).map_err(Failure::Run)?;
+    let (fit, val) = data::split_validation(&commands.train, VALIDATION_FRACTION, o.seed);
+    let templates = seq2seq::templates(&commands.intents).map_err(Failure::Run)?;
+    let mut slot_names = BTreeSet::new();
+    for template in templates.values() {
+        slot_names.extend(template.slots().into_iter().map(|(n, _)| n.to_string()));
+    }
+    let labels = Labels::new(
+        commands.intents.iter().map(|i| i.name.clone()).collect(),
+        slot_names,
+    );
+    let vocab = Vocab::build(&fit, MIN_WORD_COUNT);
+    let targets: Vec<Vec<String>> = fit
+        .iter()
+        .map(|e| seq2seq::target_tokens(e, &templates))
+        .collect::<Result<_, _>>()
+        .map_err(Failure::Run)?;
+    let out_vocab = OutVocab::build(&targets);
+    let mut template_intents = std::collections::BTreeMap::new();
+    for (e, target) in fit.iter().zip(&targets) {
+        if e.intent != intent::predict::UNKNOWN {
+            template_intents
+                .entry(target.join(" "))
+                .or_insert_with(|| e.intent.clone());
+        }
+    }
+    let config = Seq2SeqConfig::tiny(vocab.len(), out_vocab.len(), labels.tags.len(), o.dropout);
+    let mut meta = Seq2SeqMeta {
+        config: config.clone(),
+        vocab,
+        out_vocab,
+        labels,
+        template_intents,
+        intents: commands.intents.clone(),
+        training: TrainingSummary::default(),
+    };
+    let encoded =
+        seq2seq::encode_examples(&fit, &meta.vocab, &meta.labels, &meta.out_vocab, &templates)
+            .map_err(Failure::Run)?;
+    let tc = Seq2SeqTrainConfig {
+        epochs: o.epochs,
+        word_dropout: o.word_dropout,
+        learning_rate: o.lr,
+        seed: o.seed,
+        ..Seq2SeqTrainConfig::default()
+    };
+
+    println!("=== Training the seq2seq transformer (Burn, CPU) ===\n");
+    println!(
+        "Data: {} training, {} validation, {} development sentences | input vocabulary {} | output vocabulary {} | {} templates",
+        fit.len(),
+        val.len(),
+        commands.dev.len(),
+        meta.vocab.len(),
+        meta.out_vocab.len(),
+        meta.template_intents.len()
+    );
+    println!(
+        "Model: d_model {} | {} heads | {}+{} layers | feed-forward {} | dropout {} | lr {} | seed {}",
+        config.d_model,
+        config.n_heads,
+        config.n_layers,
+        config.n_layers,
+        config.d_ff,
+        config.dropout,
+        tc.learning_rate,
+        o.seed
+    );
+    let trained = seq2seq::train_seq2seq(&meta, &encoded, &val, &commands.dev, &tc, |log| {
+        println!(
+            "  epoch {:>3} | loss {:.4} | validation intent {:>5.1}% | development intent {:>5.1}%, command {:>5.1}%",
+            log.epoch,
+            log.loss,
+            100.0 * log.val_intent_accuracy,
+            100.0 * log.dev_intent_accuracy,
+            100.0 * log.dev_exact
+        );
+    });
+    println!(
+        "  kept epoch {} (best development command accuracy)",
+        trained.best_epoch
+    );
+    meta.training = TrainingSummary {
+        seed: o.seed,
+        best_epoch: trained.best_epoch,
+        validation_intent_accuracy: trained.best.val_intent_accuracy,
+        baseline_validation_intent_accuracy: 0.0,
+    };
+    let predictor = Seq2SeqPredictor::new(trained.model, meta);
+    println!("\n=== Development (hand-written; guides decisions) ===");
+    print!(
+        "{}",
+        evaluate(&commands.dev, &predictor.predict_examples(&commands.dev))
+    );
+    if o.show_test {
+        println!("\n=== Test (hand-written; report only) ===");
+        print!(
+            "{}",
+            evaluate(&commands.test, &predictor.predict_examples(&commands.test))
+        );
+    }
+    let dir = seq2seq_dir(o);
+    predictor.save(&dir).map_err(Failure::Run)?;
+    println!(
+        "\nSaved to {}/ in {:.1}s.",
+        dir.display(),
+        start.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn eval_seq2seq(o: &Options) -> Result<(), Failure> {
+    if o.set == "human" {
+        return Err(Failure::Usage(
+            "eval-seq2seq scores --set dev or --set test".into(),
+        ));
+    }
+    let dir = seq2seq_dir(o);
+    let predictor = if o.q8 {
+        Seq2SeqPredictor::load_q8(&dir)
+    } else {
+        Seq2SeqPredictor::load(&dir)
+    }
+    .map_err(Failure::Run)?;
+    let path = o.data.join(format!("{}.jsonl", o.set));
+    let examples = data::read_examples(&path).map_err(Failure::Run)?;
+    println!(
+        "=== {} set ({}) with the transformer in {} ===",
+        if o.set == "dev" {
+            "Development"
+        } else {
+            "Test"
+        },
+        path.display(),
+        dir.display()
+    );
+    print!(
+        "{}",
+        evaluate(&examples, &predictor.predict_examples(&examples))
+    );
+    Ok(())
+}
+
+/// Write the transformer's int8 copy and compare it with f32 on the development set only (the
+/// test set is looked at once, at the end, with `eval-seq2seq --set test`).
+fn quantize_seq2seq(o: &Options) -> Result<(), Failure> {
+    let dir = seq2seq_dir(o);
+    let f32_model = Seq2SeqPredictor::load(&dir).map_err(Failure::Run)?;
+    let q8 = f32_model.quantized();
+    q8.save_q8(&dir).map_err(Failure::Run)?;
+    let size = |file: &str| {
+        std::fs::metadata(dir.join(file))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    };
+    let (f32_size, q8_size) = (size(seq2seq::MODEL_FILE), size(seq2seq::MODEL_Q8_FILE));
+    println!("=== int8 quantisation of the transformer (one scale per tensor) ===\n");
+    println!(
+        "  f32  {f32_size:>8} bytes\n  int8 {q8_size:>8} bytes  ({:.0}% of f32)",
+        100.0 * q8_size as f64 / f32_size.max(1) as f64
+    );
+    let dev = data::read_examples(&o.data.join("dev.jsonl")).map_err(Failure::Run)?;
+    println!("\n                     intent    command   slot tags");
+    for (name, predictor) in [("f32 ", &f32_model), ("int8", &q8)] {
+        let r = evaluate(&dev, &predictor.predict_examples(&dev));
+        println!(
+            "  development {name}   {:>5.1}%    {:>5.1}%    {:>5.1}%",
+            100.0 * r.intent_accuracy,
+            100.0 * r.command_accuracy,
+            100.0 * r.slot_accuracy
+        );
+    }
+    Ok(())
+}
+
+fn predict_seq2seq(o: &Options) -> Result<(), Failure> {
+    if o.words.is_empty() {
+        return Err(Failure::Usage(
+            "predict-seq2seq needs a request, e.g. intent predict-seq2seq show my files".into(),
+        ));
+    }
+    let predictor = Seq2SeqPredictor::load(&seq2seq_dir(o)).map_err(Failure::Run)?;
+    let text = o.words.join(" ");
+    let (written, p) = predictor.predict_with_template(&text, o.threshold);
+    println!("request:     {text}");
+    println!("wrote:       {written}");
+    println!("intent:      {} (confidence {:.2})", p.intent, p.confidence);
+    if !p.slots.is_empty() {
+        let slots: Vec<String> = p.slots.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+        println!("slots:       {}", slots.join(", "));
+    }
+    match (&p.command, &p.reason) {
+        (Some(command), _) => println!("command:     {command}"),
+        (None, Some(reason)) => println!("no command:  {reason}"),
+        (None, None) => println!("no command"),
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
@@ -469,6 +717,37 @@ fn main() -> ExitCode {
             parse_options(rest, &["--model", "--threshold", "--q8"]).and_then(|o| predict(&o))
         }
         "quantize" => parse_options(rest, &["--data", "--model"]).and_then(|o| quantize(&o)),
+        "train-seq2seq" => parse_options(
+            rest,
+            &[
+                "--data",
+                "--out",
+                "--epochs",
+                "--seed",
+                "--word-dropout",
+                "--lr",
+                "--dropout",
+                "--show-test",
+            ],
+        )
+        .and_then(|o| {
+            if o.words.is_empty() {
+                train_seq2seq(&o)
+            } else {
+                Err(Failure::Usage(format!(
+                    "unexpected argument '{}'",
+                    o.words[0]
+                )))
+            }
+        }),
+        "eval-seq2seq" => parse_options(rest, &["--data", "--model", "--set", "--q8"])
+            .and_then(|o| eval_seq2seq(&o)),
+        "quantize-seq2seq" => {
+            parse_options(rest, &["--data", "--model"]).and_then(|o| quantize_seq2seq(&o))
+        }
+        "predict-seq2seq" => {
+            parse_options(rest, &["--model", "--threshold"]).and_then(|o| predict_seq2seq(&o))
+        }
         other => Err(Failure::Usage(format!("unknown command '{other}'"))),
     };
     match result {

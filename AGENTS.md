@@ -32,7 +32,11 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   backend): embedding → BiGRU → intent and slot-tag heads, plus a bag-of-words baseline.
   Library (`Predictor`) for the agent, and `intent train|eval|predict`. Optional character
   n-gram features (`--ngram-buckets`, off by default: no reliable gain). Test intent accuracy
-  63.6% (target 70%, not yet met), command 59.9%; see intent/README.md.
+  63.6% (target 70%, not yet met), command 59.9%; see intent/README.md. Also a tiny seq2seq
+  transformer (`seq2seq.rs`; `intent train-seq2seq|eval-seq2seq|predict-seq2seq|quantize-seq2seq`,
+  model in `data/models/seq2seq/`): writes the command template, slots filled by its encoder's
+  tag head; test intent 71.6% / command 68.5% (seed 42, one look); the agent still uses the
+  joint model.
 - **`agent/`** (Stage 3, done): the `cyore` binary. Perceive → decide → act → observe loop over
   the `intent` model; `safety.rs` is the single choke point (allowlist, blocklist, option
   injection, no shell); every command is shown and needs `y`. Tool trait, 20-entry memory,

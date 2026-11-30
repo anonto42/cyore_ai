@@ -11,7 +11,7 @@ Last updated: 2026-11-29
 | 1 | Survey architectures (dense, CNN, RNN, transformer) | Next (study, no code) |
 | 2 | Command dataset generator (`dataset/`) | Done — 51 intents, 7,650 train / 267 dev / 162 test examples (hand-written held-out sets), seed 42 |
 | 2 | Burn intent + slot model (`intent/`) | Built; test intent 63.6% / command 59.9% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
-| 2 | Tiny seq2seq transformer | Not started |
+| 2 | Tiny seq2seq transformer (`add-seq2seq-transformer`) | Built — test intent 71.6% / command 68.5% (seed 42, one look), dev level with joint; not in cyore yet |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
 | 3 | Recon tools (`add-recon-tools`, `native-recon-tools`) | Done — `scan ports|network` and `whois` built in (std only, +30,008 bytes `dist`: 2,600,512 → 2,630,520), loopback/private IPv4 only; link-only `map`/`dork` |
 | 3 | Web tool (`add-web-tool`) | Done — `web <words>` (Wikipedia) and `web open <url>` via Lightpanda 1.0.3; +7 KB to `dist` cyore (2,583,576 → 2,590,920 bytes); Wikipedia search ~1.3 s |
@@ -172,6 +172,27 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
 - Lesson: with this data, tricks for unseen words cost out-of-scope detection. The development
   set is written in the grammar's style and has few unseen words, so it cannot show an OOV gain
   even if there is one; sentences from other people are still the missing measurement.
+
+## add-seq2seq-transformer (2026-11-30)
+
+- Built in a separate git worktree by a parallel session, merged into the main tree; dev
+  numbers reproduced exactly in the main tree (seed 42: 93.5 / 90.6, unknown recall 86.4), so
+  the test result below belongs to this exact model (no second test look).
+- Burn TransformerEncoder/Decoder (d 64, 4 heads, 2+2 layers, norm_first, d_ff 128),
+  sinusoidal PositionalEncoding, generate_autoregressive_mask (Burn: true = masked; causal
+  mask verified numerically in a test). Output = template with {slot} placeholders or <none>;
+  slots filled by an encoder tag head (first-best B-slot token). 56 templates, output vocab 82.
+- Dev search (means over seeds 1/2/3/42, intent/command/unknown recall): lr 5e-4 d0.1
+  92.9/90.0/79.6; 5e-4 d0.2 92.5/89.5/73.9; 1e-3 d0.1 93.7/90.3/85.2; 1e-3 d0.2
+  93.8/90.5/75.0; 2e-3 d0.1 93.4/90.2/85.2; **2e-3 d0.2 93.9/90.7/85.3 (kept)**.
+- Shipped seed 42: dev 93.5/90.6, epoch 21, about 70 s. int8 per tensor 242,444 B vs f32
+  846,368 B, identical dev scores.
+- Final test (sixth look ever; transformer's only look): intent 71.6%, command 68.5%, slots
+  97.3%, unknown P/R 60.0/50.0 (joint seed 42: 63.6/59.9). Passes the 70% intent target on
+  test, but one seed and one look; dev showed no difference. Next: an owner-approved change to
+  use it in cyore (and confirm on the human test set).
+- Known miss: "search src for TODO" → template grep -rn {text} {dir} but the slot head does
+  not tag "src" ("missing a value for dir"). The joint model gets it right.
 
 ## Human test set tooling (add-human-test-set)
 
