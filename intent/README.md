@@ -172,7 +172,7 @@ allows 1); per row it matches f32:
 
 | | f32 | int8 |
 |---|---|---|
-| weight file | 342 KB | **99 KB** (29%) |
+| weight file | 348 KB | **101 KB** (29%) |
 | development intent / command | 93.5% / 90.3% | 93.5% / 90.3% |
 | test intent / command (report) | 63.6% / 59.9% | 63.6% / 59.9% |
 

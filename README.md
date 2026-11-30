@@ -82,10 +82,10 @@ The project grows in four stages. It starts with a neural network written by han
 | 2 | Command dataset generator | `dataset/` | ✅ Done: 51 intents, 7,650 train / 267 dev / 162 test examples (seed 42) |
 | 2 | Burn intent classifier + slot model | `intent/` | 🚧 Built: test intent 63.6%, command 59.9%; the 70% intent target is not met yet |
 | 2 | Tiny seq2seq transformer | — | ⏳ Not started |
-| 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, 4.1 MiB binary, 10.7 MiB peak RAM |
+| 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, 4.3 MiB binary, 10.9 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
 | 3 | Recon tools: scans, whois, map and dork links | `agent/` | ✅ Done: port scan, device discovery and whois built in (std only, +29 KB, no nmap needed); scans limited to loopback/private networks; map/dork print links only |
-| 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.46 MiB (ARM64 1.98 MiB), int8 model 99 KB, 10.7 MiB peak RAM, 6 ms per request |
+| 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.53 MiB (ARM64 2.06 MiB), int8 model 101 KB, 10.9 MiB peak RAM, 6 ms per request |
 
 ---
 

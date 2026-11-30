@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+New agent tools, port scanning and whois built into `cyore`, and three rounds of model work.
+The model's 70% test intent target is still open (63.6%).
+
 ### Added
 - Recon tools in `cyore`: `scan ports <address>` and `scan network <range>` (limited to
   localhost and private IPv4 networks, at most 256 addresses), `whois <domain>`, and link-only
@@ -14,8 +19,6 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - `web` tool in `cyore`: `web <words>` searches Wikipedia and `web open <url>` reads a page,
   through the optional Lightpanda headless browser. It obeys robots.txt and blocks private
   networks, and the safety check only accepts `lightpanda` with a fixed flag set.
-
-### Added
 - Optional character n-gram features in the intent model (`intent train --ngram-buckets B`),
   fastText-style: hashed 3- to 5-character pieces of each word added to its embedding. Off by
   default: on development data they did not help reliably and lowered out-of-scope recall.
@@ -84,6 +87,7 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/anonto42/cyore_ai/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/anonto42/cyore_ai/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/anonto42/cyore_ai/releases/tag/v0.5.0

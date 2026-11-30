@@ -231,7 +231,7 @@ anywhere and it works. The banner and `--help` say which model is in use:
 
 ```text
 $ ./target/dist/cyore --help | tail -1
-This build uses: embedded int8 model (99 KB)
+This build uses: embedded int8 model (101 KB)
 ```
 
 Which model is used: `--model DIR` first, otherwise the embedded model, otherwise
@@ -241,8 +241,8 @@ directory to embed.
 
 | | Size | Peak RAM | One request |
 |---|---|---|---|
-| `./target/dist/cyore` (`opt-level = "z"`) | 2.46 MiB | 10.7 MiB | 6 ms |
-| `./target/release/cyore` (`opt-level = 3`) | 4.20 MiB | 10.7 MiB | 5.5 ms |
+| `./target/dist/cyore` (`opt-level = "z"`) | 2.53 MiB | 10.9 MiB | 6 ms |
+| `./target/release/cyore` (`opt-level = 3`) | 4.29 MiB | 10.9 MiB | 5.5 ms |
 | static ARM64 (`make cross-arm64`) | 1.98 MiB | | |
 
 The Stage 4 targets are ≤ 30 MB and < 100 MB.
