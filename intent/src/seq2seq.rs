@@ -603,10 +603,6 @@ impl Seq2SeqPredictor {
             ),
             _ => format!("{}: {e}", meta_path.display()),
         })?;
-        let meta: Seq2SeqMeta =
-            serde_json::from_str(&json).map_err(|e| format!("{}: {e}", meta_path.display()))?;
-        let device = Device::flex();
-        let mut model = Seq2Seq::new(&meta.config, &device);
         let path = dir.join(file);
         if !path.exists() {
             return Err(format!(
@@ -614,10 +610,32 @@ impl Seq2SeqPredictor {
                 path.display()
             ));
         }
-        let mut store = BurnpackStore::from_file(path);
+        Self::from_parts(
+            &json,
+            BurnpackStore::from_file(path),
+            &meta_path.display().to_string(),
+        )
+    }
+
+    /// Load weights and meta that live in memory for the whole program, e.g. compiled into the
+    /// `cyore` binary with `include_bytes!` (add-transformer-brain). Zero-copy, like
+    /// `Predictor::from_static`.
+    pub fn from_static(weights: &'static [u8], meta_json: &str) -> Result<Self, String> {
+        Self::from_parts(
+            meta_json,
+            BurnpackStore::from_static(weights),
+            "embedded transformer",
+        )
+    }
+
+    fn from_parts(meta_json: &str, mut store: BurnpackStore, origin: &str) -> Result<Self, String> {
+        let meta: Seq2SeqMeta =
+            serde_json::from_str(meta_json).map_err(|e| format!("{origin}: {e}"))?;
+        let device = Device::flex();
+        let mut model = Seq2Seq::new(&meta.config, &device);
         model
             .load_from(&mut store)
-            .map_err(|e| format!("{}: could not load weights: {e:?}", dir.display()))?;
+            .map_err(|e| format!("{origin}: could not load weights: {e:?}"))?;
         Ok(Seq2SeqPredictor { model, meta })
     }
 
@@ -977,6 +995,19 @@ mod tests {
         let q8 = Seq2SeqPredictor::load_q8(&dir).unwrap();
         for e in &data {
             assert_eq!(q8.predict(&e.text, 0.0).command, e.command, "{}", e.text);
+        }
+        // The same int8 files loaded from memory, as `cyore` does with its embedded copy.
+        let weights: &'static [u8] = Box::leak(
+            std::fs::read(dir.join(MODEL_Q8_FILE))
+                .unwrap()
+                .into_boxed_slice(),
+        );
+        let meta_json = std::fs::read_to_string(dir.join(META_FILE)).unwrap();
+        let from_static = Seq2SeqPredictor::from_static(weights, &meta_json).unwrap();
+        for e in &data {
+            let (a, b) = (q8.predict(&e.text, 0.0), from_static.predict(&e.text, 0.0));
+            assert_eq!(a.command, b.command, "{}", e.text);
+            assert!((a.confidence - b.confidence).abs() < 1e-6, "{}", e.text);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -194,6 +194,16 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
 - Known miss: "search src for TODO" → template grep -rn {text} {dir} but the slot head does
   not tag "src" ("missing a value for dir"). The joint model gets it right.
 
+## add-transformer-brain (2026-11-30)
+
+- Owner chose Cyore's own small models over an outside LLM. `cyore --brain transformer` uses
+  the seq2seq transformer (`Seq2SeqPredictor::from_static`, embedded by `agent/build.rs` from
+  `data/models/seq2seq/`, `$CYORE_SEQ2SEQ_DIR`); default stays `joint` (better out-of-scope
+  recall; transformer gain is one seed / one look).
+- `dist` cyore with both brains: 3,102,232 bytes (2.96 MiB); peak RSS 10.8 (joint) / 10.9 MiB
+  (transformer); a dry-run request in 7–12 ms including process start.
+- `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
+
 ## Agent features round (2026-11-30)
 
 - `add-teach-shortcuts`, `add-quoted-values`, `add-shodan-internetdb`, `add-windows-commands`:

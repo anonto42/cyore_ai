@@ -271,6 +271,25 @@ Each Windows program is allowed only in exactly these read-only forms (`ipconfig
 `route delete` or `certutil -urlcache` are refused). Tested in Windows mode on Linux; not run on a
 real Windows machine here.
 
+## Two brains (`--brain`)
+
+Cyore can read requests with either of its own models; no outside AI, no internet:
+
+| `--brain` | Model | Test intent / command | Out-of-scope recall (test) |
+|---|---|---|---|
+| `joint` (default) | embedding → BiGRU → intent + slot heads | 63.6% / 59.9% | 58% |
+| `transformer` | tiny seq2seq transformer: writes the command template, a tag head fills the values | 71.6% / 68.5% (one seed, one look) | 50% |
+
+```text
+$ cyore --brain transformer --dry-run show the files in Projects
+  $ ls -la Projects        (list_files, confidence 0.98)
+```
+
+Each wins some requests the other misses ("show the files in Projects" vs "show me the files
+here"). The default stays `joint`, because it refuses out-of-scope requests more often and the
+transformer's gain is one seed and one test look. Both are built into the single file; the
+safety layer and the `y` are the same for both.
+
 ## One file (Stage 4)
 
 `make release` builds `./target/dist/cyore` with the int8 model built in. `build.rs` copies
@@ -290,7 +309,7 @@ directory to embed.
 
 | | Size | Peak RAM | One request |
 |---|---|---|---|
-| `./target/dist/cyore` (`opt-level = "z"`) | 2.53 MiB | 10.9 MiB | 6 ms |
+| `./target/dist/cyore` (`opt-level = "z"`), both brains embedded | 2.96 MiB | 10.9 MiB | 6 ms |
 | `./target/release/cyore` (`opt-level = 3`) | 4.29 MiB | 10.9 MiB | 5.5 ms |
 | static ARM64 (`make cross-arm64`) | 1.98 MiB | | |
 

@@ -70,7 +70,7 @@ Stage 4 targets a **5–30 MB** binary that uses **under 100 MB of RAM**. The sh
 | Build | Size | Peak RAM | One request (load + answer) |
 |---|---|---|---|
 | `cyore`, `release` profile (`opt-level = 3`), x86_64 | 4.29 MiB | 10.9 MiB | 5.5 ms |
-| `cyore`, `dist` profile (`opt-level = "z"`), x86_64 | **2.53 MiB** | **10.9 MiB** | 5.7 ms |
+| `cyore`, `dist` profile (`opt-level = "z"`), x86_64, both brains | **2.96 MiB** | **10.9 MiB** | 5.7 ms |
 | `cyore`, `dist`, static musl ARM64 | 2.06 MiB | not measured (no ARM machine) | not measured |
 | int8 model inside it (one scale per row) | 101 KB (f32: 348 KB) | | |
 

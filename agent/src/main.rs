@@ -7,12 +7,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use agent::agent::{Agent, Settings};
-use agent::embedded::{self, ModelSource};
+use agent::embedded::{self, Brain, ModelSource};
 use agent::runner::ProcessRunner;
-use agent::tools::ModelInterpreter;
+use agent::tools::{Interpreter, ModelInterpreter, TransformerInterpreter};
 use intent::predict::{DEFAULT_THRESHOLD, Predictor};
-
-const DEFAULT_DIR: &str = "data/models/intent";
+use intent::seq2seq::Seq2SeqPredictor;
 
 const USAGE: &str = "\
 Cyore: plain English in, terminal commands out. Nothing runs until you answer \"y\".
@@ -22,8 +21,10 @@ Usage:
   cyore [OPTIONS] <request...> one request, then exit
 
 Options:
-  --model DIR        Load the model from this directory instead of the one built in
-                     (without a built-in model: data/models/intent)
+  --brain NAME       Which of Cyore's own models reads requests: joint (default) or
+                     transformer (the tiny seq2seq transformer)
+  --model DIR        Load the brain's model from this directory instead of the one built in
+                     (without a built-in model: data/models/intent or data/models/seq2seq)
   --threshold P      Minimum model confidence, 0..1        [default: 0.7]
   --timeout SECS     Kill a command after this many seconds [default: 10]
   --dry-run          Show commands but never run them (shortcuts are not saved)
@@ -32,6 +33,7 @@ Options:
   --help             Show this message";
 
 struct Options {
+    brain: Brain,
     model: Option<PathBuf>,
     threshold: f32,
     timeout: u64,
@@ -52,6 +54,7 @@ fn default_shortcuts_file() -> Option<PathBuf> {
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut o = Options {
+        brain: Brain::Joint,
         model: None,
         threshold: DEFAULT_THRESHOLD,
         timeout: 10,
@@ -64,11 +67,16 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--help" | "-h" => return Ok(None),
             "--dry-run" => o.dry_run = true,
-            "--model" | "--threshold" | "--timeout" | "--shortcuts" => {
+            "--model" | "--threshold" | "--timeout" | "--shortcuts" | "--brain" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 let bad = || format!("{arg}: invalid value '{value}'");
                 match arg.as_str() {
                     "--model" => o.model = Some(PathBuf::from(value)),
+                    "--brain" => {
+                        o.brain = Brain::parse(value).ok_or_else(|| {
+                            format!("--brain: unknown brain '{value}' (use joint or transformer)")
+                        })?
+                    }
                     "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
                     "--threshold" => {
                         o.threshold = value
@@ -92,11 +100,18 @@ fn main() -> ExitCode {
     let options = match parse(&args) {
         Ok(Some(o)) => o,
         Ok(None) => {
-            let source =
-                embedded::choose(None, embedded::embedded().is_some(), Path::new(DEFAULT_DIR));
+            let describe = |brain: Brain| {
+                let source = embedded::choose(
+                    None,
+                    brain.embedded().is_some(),
+                    Path::new(brain.default_dir()),
+                );
+                embedded::describe(&source, brain)
+            };
             println!(
-                "{USAGE}\n\nThis build uses: {}",
-                embedded::describe(&source)
+                "{USAGE}\n\nThis build uses: {}; --brain transformer: {}",
+                describe(Brain::Joint),
+                describe(Brain::Transformer)
             );
             return ExitCode::SUCCESS;
         }
@@ -105,27 +120,54 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Stage 4: --model DIR, else the int8 model built into this binary, else the default dir.
+    // Stage 4: --model DIR, else the brain's int8 model built into this binary, else its
+    // default directory on disk.
+    let brain = options.brain;
     let source = embedded::choose(
         options.model.as_deref(),
-        embedded::embedded().is_some(),
-        Path::new(DEFAULT_DIR),
+        brain.embedded().is_some(),
+        Path::new(brain.default_dir()),
     );
-    let loaded = match (&source, embedded::embedded()) {
-        (ModelSource::Embedded, Some((weights, meta))) => Predictor::from_static(weights, meta),
-        (ModelSource::Dir(dir), _) => Predictor::load(dir),
-        (ModelSource::Embedded, None) => Err("no embedded model".to_string()),
+    let threshold = options.threshold;
+    let loaded: Result<Box<dyn Interpreter>, String> = match (brain, &source, brain.embedded()) {
+        (_, ModelSource::Embedded, None) => Err("no embedded model".to_string()),
+        (Brain::Joint, ModelSource::Embedded, Some((weights, meta))) => {
+            Predictor::from_static(weights, meta).map(|predictor| {
+                Box::new(ModelInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
+        (Brain::Joint, ModelSource::Dir(dir), _) => Predictor::load(dir).map(|predictor| {
+            Box::new(ModelInterpreter {
+                predictor,
+                threshold,
+            }) as Box<dyn Interpreter>
+        }),
+        (Brain::Transformer, ModelSource::Embedded, Some((weights, meta))) => {
+            Seq2SeqPredictor::from_static(weights, meta).map(|predictor| {
+                Box::new(TransformerInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
+        (Brain::Transformer, ModelSource::Dir(dir), _) => {
+            Seq2SeqPredictor::load(dir).map(|predictor| {
+                Box::new(TransformerInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
     };
-    let predictor = match loaded {
-        Ok(p) => p,
+    let interpreter = match loaded {
+        Ok(interpreter) => interpreter,
         Err(message) => {
             eprintln!("error: {message}");
             return ExitCode::FAILURE;
         }
-    };
-    let interpreter = ModelInterpreter {
-        predictor,
-        threshold: options.threshold,
     };
     let runner = ProcessRunner::default();
     let settings = Settings {
@@ -135,7 +177,7 @@ fn main() -> ExitCode {
         shortcuts_file: options.shortcuts.clone().or_else(default_shortcuts_file),
         windows: cfg!(windows),
     };
-    let mut agent = Agent::new(Box::new(interpreter), &runner, settings);
+    let mut agent = Agent::new(interpreter, &runner, settings);
     for warning in agent.warnings() {
         eprintln!("warning: {warning}");
     }
@@ -149,7 +191,7 @@ fn main() -> ExitCode {
             let _ = writeln!(
                 out,
                 "Cyore: tell me what you want to do (`help` for tools, `quit` to leave). Using the {}.{}",
-                embedded::describe(&source),
+                embedded::describe(&source, brain),
                 if options.dry_run {
                     " Dry run: nothing will be executed."
                 } else {

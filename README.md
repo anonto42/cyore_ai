@@ -62,6 +62,7 @@ The project grows in four stages. It starts with a neural network written by han
 - **Recon Tools**: `scan ports <address>` / `scan network <range>` (built-in port scan and device discovery, own machine and private networks only), built-in `whois <domain>`, `shodan <public ip>` (passive Shodan InternetDB lookup), and link-only `map <place>` (OpenStreetMap) and `dork <query>` (Google operators).
 - **Your Shortcuts**: `teach deploy site = git push origin main` saves your own phrase → command shortcuts, still checked and confirmed.
 - **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
+- **Two Brains**: `cyore --brain transformer` uses the tiny seq2seq transformer instead of the default joint model; both are Cyore's own models, built into the one file.
 - **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
 
@@ -88,7 +89,7 @@ The project grows in four stages. It starts with a neural network written by han
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, 4.3 MiB binary, 10.9 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
 | 3 | Recon tools: scans, whois, map and dork links | `agent/` | ✅ Done: port scan, device discovery and whois built in (std only, +29 KB, no nmap needed); scans limited to loopback/private networks; map/dork print links only |
-| 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.53 MiB (ARM64 2.06 MiB), int8 model 101 KB, 10.9 MiB peak RAM, 6 ms per request |
+| 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.96 MiB (both brains) (ARM64 2.06 MiB), int8 model 101 KB, 10.9 MiB peak RAM, 6 ms per request |
 
 ---
 
@@ -298,6 +299,8 @@ All targets act on `CRATE` (default: `xor`). Override it with `make <target> CRA
 | `make agent` | Builds the `cyore` agent: `./target/release/cyore` |
 | `make agent-run` | Runs `cyore`; one request via `ARGS="..."`, otherwise interactive |
 | `make intent-quantize` | Writes the int8 copy of the model (`model-q8.bpk`) and compares its accuracy with f32 |
+| `make seq2seq-train` | Trains the tiny seq2seq transformer (`data/models/seq2seq/`), used by `cyore --brain transformer` |
+| `make seq2seq-quantize` | Writes the int8 copy of the transformer, which `make release` embeds in `cyore` |
 | `make release` | Dataset → train → int8 → single-file `./target/dist/cyore` with the model built in |
 | `make cross-arm64` | Cross-compiles a static Linux ARM64 `cyore` with Rust's own linker |
 | `make docker-build` | Builds the container image for `CRATE` |

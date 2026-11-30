@@ -13,7 +13,7 @@ MNIST_FILES := train-images-idx3-ubyte train-labels-idx1-ubyte t10k-images-idx3-
 # Extra options for `make mnist`, e.g. make mnist ARGS="--epochs 2"
 ARGS ?=
 
-.PHONY: help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data intent-train intent-eval intent-predict intent-quantize intent-eval-human agent agent-run release cross-arm64
+.PHONY: help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data intent-train intent-eval intent-predict intent-quantize seq2seq-train seq2seq-quantize intent-eval-human agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -34,6 +34,8 @@ help:
 	@printf '%s\n' '  make intent-eval   Evaluate the trained model on the hand-written test set'
 	@printf '%s\n' '  make intent-predict ARGS="show me the files"  Turn one request into a command'
 	@printf '%s\n' '  make intent-quantize Write the int8 copy of the model and compare its accuracy'
+	@printf '%s\n' '  make seq2seq-train   Train the tiny seq2seq transformer (cyore --brain transformer)'
+	@printf '%s\n' '  make seq2seq-quantize Write the int8 copy of the transformer'
 	@printf '%s\n' '  make intent-eval-human Score the model on dataset/human_test.txt (totals only)'
 	@printf '%s\n' '  make agent         Build the cyore agent (release): ./target/release/cyore'
 	@printf '%s\n' '  make agent-run     Run cyore; one request via ARGS="show me the files", else interactive'
@@ -113,6 +115,12 @@ intent-predict:
 intent-quantize:
 	@$(CARGO) run --release -q -p intent -- quantize $(ARGS)
 
+seq2seq-train:
+	@$(CARGO) run --release -q -p intent -- train-seq2seq $(ARGS)
+
+seq2seq-quantize:
+	@$(CARGO) run --release -q -p intent -- quantize-seq2seq $(ARGS)
+
 # Converts dataset/human_test.txt (validating it) and scores the current model on it.
 intent-eval-human:
 	@$(CARGO) run --release -q -p dataset > /dev/null
@@ -126,7 +134,7 @@ agent-run:
 	@$(CARGO) run --release -q -p agent -- $(ARGS)
 
 # Stage 4: everything from scratch into one file. The build script embeds model-q8.bpk.
-release: commands-data intent-train intent-quantize
+release: commands-data intent-train intent-quantize seq2seq-train seq2seq-quantize
 	@$(CARGO) build --profile dist -p agent
 	@printf 'Single-file binary: ./target/dist/cyore (%s bytes)\n' "$$(wc -c < target/dist/cyore)"
 	@./target/dist/cyore --help | tail -n 1

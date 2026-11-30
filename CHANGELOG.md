@@ -6,6 +6,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- `cyore --brain transformer` uses the tiny seq2seq transformer instead of the default joint
+  model. Both are built into the single file (now 2.96 MiB); `make release` and the release
+  workflow train and embed the transformer too.
 - A tiny seq2seq transformer in `intent` (`intent train-seq2seq`, `eval-seq2seq`,
   `predict-seq2seq`, `quantize-seq2seq`): an encoder–decoder (64-wide, 4 heads, 2+2 layers) that
   writes the command template token by token, with slot values filled by a tagging head. On the

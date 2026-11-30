@@ -35,7 +35,8 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   63.6% (target 70%, not yet met), command 59.9%; see intent/README.md. Also a tiny seq2seq
   transformer (`seq2seq.rs`; `intent train-seq2seq|eval-seq2seq|predict-seq2seq|quantize-seq2seq`,
   model in `data/models/seq2seq/`): writes the command template, slots filled by its encoder's
-  tag head; test intent 71.6% / command 68.5% (seed 42, one look); the agent still uses the
+  tag head; test intent 71.6% / command 68.5% (seed 42, one look); `cyore --brain transformer`
+  uses it (embedded by `agent/build.rs` from `data/models/seq2seq/`); the default brain is the
   joint model.
 - **`agent/`** (Stage 3, done): the `cyore` binary. Perceive → decide → act → observe loop over
   the `intent` model; `safety.rs` is the single choke point (allowlist, blocklist, option
@@ -48,7 +49,7 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   (`quoting.rs`, `ARG_SPACE`), Windows translation (`windows.rs`, read-only argument rules).
 - **Stage 4** (done, in `intent/` + `agent/`): `intent quantize` → int8 `model-q8.bpk`;
   `agent/build.rs` embeds it in `cyore` (empty placeholder if absent, so fresh clones build);
-  `make release` → one-file `target/dist/cyore` (2.53 MiB, `dist` profile = `opt-level "z"`);
+  `make release` → one-file `target/dist/cyore` (2.96 MiB with both brains, `dist` profile = `opt-level "z"`);
   `make cross-arm64` → static ARM64 via `rust-lld`.
 
 The owner is learning; prefer clear, well-commented code that explains *why* over clever code.

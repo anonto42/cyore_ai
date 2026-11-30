@@ -444,6 +444,19 @@ impl Interpreter for ModelInterpreter {
     }
 }
 
+/// The seq2seq transformer (`cyore --brain transformer`) with its confidence threshold. It
+/// returns the same `Prediction` as the joint model, so everything after it is unchanged.
+pub struct TransformerInterpreter {
+    pub predictor: intent::seq2seq::Seq2SeqPredictor,
+    pub threshold: f32,
+}
+
+impl Interpreter for TransformerInterpreter {
+    fn interpret(&self, text: &str) -> Prediction {
+        self.predictor.predict(text, self.threshold)
+    }
+}
+
 /// The model as a tool: claims every step no built-in claimed.
 pub struct ModelTool {
     pub interpreter: Box<dyn Interpreter>,

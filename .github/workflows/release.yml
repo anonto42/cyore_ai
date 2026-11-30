@@ -58,6 +58,9 @@ jobs:
           cargo run --release --locked -p dataset
           cargo run --release --locked -p intent -- train
           cargo run --release --locked -p intent -- quantize
+          # The tiny seq2seq transformer, embedded for `cyore --brain transformer`.
+          cargo run --release --locked -p intent -- train-seq2seq
+          cargo run --release --locked -p intent -- quantize-seq2seq
 
       - name: Build release binaries
         shell: bash
