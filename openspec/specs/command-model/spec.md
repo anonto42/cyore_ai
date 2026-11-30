@@ -1,7 +1,7 @@
 # command-model Specification
 
 ## Purpose
-TBD - created by archiving change add-char-ngrams. Update Purpose after archive.
+The Stage 2 intent + slot model (`intent/`): how a request's words are turned into numbers and classified into one of the command intents with its slot values. This spec currently holds the optional character n-gram features; the model's core requirements (training, prediction, quality targets) are still in the open `add-intent-model` change and join this spec when it is archived.
 
 ## Requirements
 
