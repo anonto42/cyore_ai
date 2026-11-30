@@ -25,6 +25,9 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      `--obey-robots` (respect each site's robots.txt) and `--block-private-networks` (no LAN,
      localhost or cloud-metadata addresses), and must never allow flags that write files
      (`--cookie-jar`) or run code (`--inject-script`).
+   - Exception: `git` (no argument rule) may reach the network with `clone`, `fetch`, `pull` and
+     `push`, which the user usually types (shell mode, `add-shell-mode`). These are shown and
+     confirmed like every command and get at least 300 s (`timeout_for` in `agent/src/agent.rs`).
    - Web commands are shown and confirmed like every other command.
    - Do not scrape sites whose robots.txt forbids it (general search engines' `/search` pages).
    - Tools that reach other people's machines or data (port scanners, OSINT lookups) need their
@@ -49,6 +52,10 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - API-key services (Shodan, Hunter.io) and anything returning personal data need a separate
      proposal with key handling and a privacy review.
 
-7. **No Secrets in the Repo:**
+7. **Shell Mode Keeps Every Rule:**
+   - A command the user types (`CommandTool`) skips the model but not `safety::check` or the
+     `y`. `cd` runs no program and only changes the folder the runner starts commands in.
+
+8. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

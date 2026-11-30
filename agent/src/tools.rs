@@ -26,6 +26,11 @@ pub enum Decision {
     /// Just tell the user something.
     Say(String),
     Propose(Proposal),
+    /// Change the folder commands run in (`cd`). Runs no program; the agent checks the folder.
+    ChangeDir(String),
+    /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
+    /// questions such as "what can you do?" (the model's `about_cyore` intent).
+    Help,
     Quit,
 }
 
@@ -48,8 +53,10 @@ pub(crate) fn is_word(step: &str, words: &[&str]) -> bool {
 }
 
 pub struct HelpTool {
-    /// Built by the agent from all tools' `help` lines.
+    /// The overview, built by the agent from all tools' `help` lines.
     pub text: String,
+    /// The request kinds the model knows, appended to `help requests`.
+    pub kinds: String,
 }
 
 impl Tool for HelpTool {
@@ -60,10 +67,17 @@ impl Tool for HelpTool {
         "help: show this list"
     }
     fn claims(&self, step: &str) -> bool {
-        is_word(step, &["help"])
+        is_word(step, &["help", "?"]) || crate::help::asked_topic(step).is_some()
     }
-    fn decide(&self, _: &str, _: &Memory) -> Decision {
-        Decision::Say(self.text.clone())
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        match crate::help::asked_topic(step) {
+            Some(topic) if topic.name == "requests" => {
+                Decision::Say(format!("{}\n{}", topic.text, self.kinds))
+            }
+            Some(topic) => Decision::Say(topic.text.to_string()),
+            // `help <something unknown>`: the overview, which lists the topics.
+            None => Decision::Say(self.text.clone()),
+        }
     }
 }
 
@@ -136,6 +150,164 @@ impl Tool for QuitTool {
     }
 }
 
+const CD_USAGE: &str =
+    "Usage: cd <folder>, e.g. cd src, cd .., cd ~, cd - (the previous folder) or cd \"My Files\"";
+
+/// `cd <folder>`: change the folder later commands run in (add-shell-mode). It runs no program,
+/// so it needs no `y`; the agent resolves and checks the folder (`Decision::ChangeDir`).
+pub struct CdTool;
+
+impl Tool for CdTool {
+    fn name(&self) -> &str {
+        "cd"
+    }
+    fn help(&self) -> &str {
+        "cd <folder>: change the folder commands run in (runs nothing, so no y)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        step.split_whitespace()
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case("cd"))
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let rest = step.trim()[2..].trim();
+        if rest.is_empty() {
+            return Decision::ChangeDir("~".to_string());
+        }
+        // `cd "My Files"`: one quoted value is one folder name, spaces and all.
+        match crate::quoting::extract(rest) {
+            Ok(q) if q.text.split_whitespace().count() == 1 => {
+                let folder = match q.values.first() {
+                    Some((_, value)) => value.clone(),
+                    None => q.text,
+                };
+                Decision::ChangeDir(folder)
+            }
+            Ok(_) => Decision::Say(format!(
+                "cd takes one folder; put a name with spaces in quotes. {CD_USAGE}"
+            )),
+            Err(e) => Decision::Say(format!("I can't read that: {e}.")),
+        }
+    }
+}
+
+/// Words that mark a step as an English sentence rather than a typed command, even when it
+/// starts with a program's name: "who is logged in", "which files changed lately". The catalog
+/// test below proves that, with these lists, no dataset sentence is taken from the model and
+/// turned into a *different* program.
+const FUNCTION_WORDS: &[&str] = &[
+    "a", "about", "all", "am", "an", "any", "are", "at", "be", "by", "can", "could", "did", "do",
+    "does", "for", "from", "here", "how", "i", "in", "into", "is", "it", "me", "my", "now", "of",
+    "on", "please", "should", "that", "the", "there", "these", "this", "those", "to", "was",
+    "what", "when", "where", "which", "who", "why", "will", "with", "would", "you", "your",
+];
+
+/// Content words the dataset puts right after a program name ("find nano binary", "free disk
+/// space", "who owns app.log"). Not checked after `git`, whose subcommands they could be
+/// (`git branch`).
+const DATASET_WORDS: &[&str] = &[
+    "app",
+    "binary",
+    "branch",
+    "changed",
+    "contain",
+    "containing",
+    "contains",
+    "disk",
+    "drive",
+    "files",
+    "hosts",
+    "lately",
+    "mention",
+    "mentions",
+    "most",
+    "owns",
+    "process",
+    "processes",
+    "server",
+    "space",
+    "uses",
+];
+
+/// Does `step` look like a command the user typed, rather than an English request?
+///
+/// - the first word is exactly (lowercase, as a shell needs it) an allowlisted program, or a
+///   blocked one, so `rm -rf x` is refused by the safety check instead of guessed at;
+/// - it does not end like a sentence (`?`, `!`, or a `.` that is not part of a path like `..`);
+/// - no later word is an English word (`FUNCTION_WORDS`, and `DATASET_WORDS` except after
+///   `git`). Quoted values are set aside first, so `git commit -m "fix the bug"` is a command.
+pub fn looks_like_command(step: &str) -> bool {
+    let Ok(quoted) = crate::quoting::extract(step) else {
+        return false;
+    };
+    let words: Vec<&str> = quoted.text.split_whitespace().collect();
+    let Some((&program, args)) = words.split_first() else {
+        return false;
+    };
+    use crate::safety::{ALLOWLIST, BLOCKED_PROGRAMS, WINDOWS_PROGRAMS};
+    // Windows programs only count on Windows: on Linux, "nslookup google.com" is a request the
+    // model turns into `getent hosts google.com`.
+    let windows_only = WINDOWS_PROGRAMS.contains(&program) && !cfg!(windows);
+    // A program given by path (`./target/dist/cyore`, `/usr/bin/ls`) is always typed, never
+    // English. The model would guess at it (it once proposed `mkdir -p ./target/dist/cyore`);
+    // the safety check refuses it by name instead, because only bare allowlisted names run.
+    // `cyore` itself is claimed too, to say "you are already in Cyore".
+    let path = program.contains('/') || program == "cyore";
+    let known = path
+        || (ALLOWLIST.contains(&program) && !windows_only)
+        || BLOCKED_PROGRAMS.contains(&program);
+    let last = words[words.len() - 1];
+    let sentence_end = last.ends_with(['?', '!'])
+        || (last.ends_with('.') && !last.chars().all(|c| c == '.') && !last.ends_with("/."));
+    let english = |w: &&str| {
+        let w = w.to_ascii_lowercase();
+        FUNCTION_WORDS.contains(&w.as_str())
+            || (program != "git" && DATASET_WORDS.contains(&w.as_str()))
+    };
+    known && !sentence_end && !args.iter().any(english)
+}
+
+/// A command typed by the user (`ls -la`, `git clone <url>`): proposed exactly as typed, without
+/// the model, which would rewrite it into one of its 50 templates. Checked, shown and confirmed
+/// like everything else.
+pub struct CommandTool;
+
+impl Tool for CommandTool {
+    fn name(&self) -> &str {
+        "command"
+    }
+    fn help(&self) -> &str {
+        "<a command>, e.g. ls -la or git status: run it exactly as typed (allowlisted programs only, you confirm it)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        looks_like_command(step)
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let quoted = match crate::quoting::extract(step) {
+            Ok(quoted) => quoted,
+            Err(e) => return Decision::Say(format!("I can't read that: {e}.")),
+        };
+        // `./target/dist/cyore` typed at Cyore's own prompt: say where you are.
+        let program = quoted.text.split_whitespace().next().unwrap_or("");
+        if program.rsplit('/').next() == Some("cyore") {
+            return Decision::Say(
+                "You are already in Cyore: type a request or a command here (`quit` to leave)."
+                    .to_string(),
+            );
+        }
+        // Put quoted values back as single arguments (spaces become ARG_SPACE).
+        let (command, _, _) =
+            crate::quoting::restore(&quoted.text, &BTreeMap::new(), &quoted.values);
+        // No slots: every word was typed by the user on purpose, options included, so the
+        // option-injection rule (which guards values the *model* placed) does not apply.
+        Decision::Propose(Proposal {
+            command,
+            slots: BTreeMap::new(),
+            why: "typed command".to_string(),
+        })
+    }
+}
+
 /// Where `web <words>` searches. Wikipedia's robots.txt allows `Special:Search` (general search
 /// engines such as Brave, Bing and DuckDuckGo forbid bots), and it jumps straight to the
 /// best-matching article.
@@ -205,11 +377,19 @@ impl Tool for WebTool {
             if url.is_empty() || url.contains(char::is_whitespace) {
                 return Decision::Say(WEB_USAGE.to_string());
             }
+            // A bare site name (`example.com/page`) means its https:// page.
+            let host = url.split(['/', '?', '#']).next().unwrap_or(url);
+            let url = if !url.contains("://") && is_domain(host) {
+                format!("https://{url}")
+            } else {
+                url.to_string()
+            };
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 return Decision::Say(format!(
                     "I can only open http:// or https:// pages, not \"{url}\"."
                 ));
             }
+            let url = url.as_str();
             let slots = BTreeMap::from([("url".to_string(), url.to_string())]);
             return Self::fetch(url, slots, "web page".to_string());
         }
@@ -231,19 +411,119 @@ impl Tool for WebTool {
 // behind them forbid bots), so they contact nothing at all.
 
 const SCAN_REMINDER: &str = "only scan networks you own or may test";
-const SCAN_USAGE: &str = "Usage: \"scan ports <address>\" (e.g. scan ports 192.168.1.10 or scan ports localhost) or \"scan network <range>\" (e.g. scan network 192.168.1.0/24). Only loopback and private addresses.";
+const SCAN_USAGE: &str = "Usage: \"scan ports <address> [ports]\" (e.g. scan ports localhost, scan ports 192.168.1.10 22,80,8000-8100) or \"scan network [range]\" (e.g. scan network, scan network 192.168.1.0/24). Only loopback and private addresses. More: help scan";
 
-/// Port scans and host discovery with the built-in `portscan` and `netscan`. Claims only `scan ports …` and `scan network …`:
-/// a bare "scan …" is a local text search for the model ("scan src for TODO").
+/// Words that start a port scan, and words that start a device search ("host discovery").
+/// Longer forms first, so "scan ports" is not read as "scan" + target "ports".
+const PORT_SCAN_PREFIXES: &[&str] = &["scan ports", "scan port", "port scan", "portscan"];
+const NETWORK_SCAN_PREFIXES: &[&str] = &[
+    "scan my network",
+    "scan the network",
+    "scan my wifi",
+    "scan my lan",
+    "scan local network",
+    "scan network",
+    "netscan",
+];
+
+/// What a scan step asks for.
+#[derive(Debug, PartialEq)]
+enum ScanRequest<'s> {
+    /// Ports of one address, optionally only some ports ("22,80").
+    Ports(&'s str, Option<&'s str>),
+    /// Devices in a range; `None` = the network this machine is on.
+    Network(Option<&'s str>),
+    /// `nmap …`: explain the built-in instead.
+    Nmap,
+    /// A scan prefix with words that do not fit.
+    Usage,
+}
+
+/// Port scans and host discovery with the built-in `portscan` and `netscan`. Claims explicit
+/// prefixes (`scan ports …`, `scan network …`, `portscan …`, `nmap …`) and `scan <address>`, but
+/// never a bare "scan <words>": "scan src for TODO" is a local text search for the model.
 pub struct ScanTool;
 
+/// Does `word` look like a scan target (`localhost`, an IPv4 address, a CIDR range, or an
+/// `address:port`)? Only shape matters here; `private_target_problem` decides if it is allowed.
+fn looks_like_target(word: &str) -> bool {
+    let address = word.split(['/', ':']).next().unwrap_or("");
+    address == "localhost" || address.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
 impl ScanTool {
-    /// (is it host discovery?, the target words) if this step is a scan.
-    fn parse(step: &str) -> Option<(bool, &str)> {
+    fn parse(step: &str) -> Option<ScanRequest<'_>> {
         let step = step.trim();
-        after_prefix(step, "scan ports")
-            .map(|rest| (false, rest))
-            .or_else(|| after_prefix(step, "scan network").map(|rest| (true, rest)))
+        if after_prefix(step, "nmap").is_some() {
+            return Some(ScanRequest::Nmap);
+        }
+        let words = |rest: &'_ str| rest.split_whitespace().count();
+        if let Some(rest) = PORT_SCAN_PREFIXES
+            .iter()
+            .find_map(|p| after_prefix(step, p))
+        {
+            return Some(Self::ports(rest).unwrap_or(ScanRequest::Usage));
+        }
+        if let Some(rest) = NETWORK_SCAN_PREFIXES
+            .iter()
+            .find_map(|p| after_prefix(step, p))
+        {
+            return Some(match words(rest) {
+                0 => ScanRequest::Network(None),
+                1 => ScanRequest::Network(Some(rest)),
+                _ => ScanRequest::Usage,
+            });
+        }
+        // "scan 192.168.1.10", "scan localhost 22", "scan 192.168.1.0/24".
+        let rest = after_prefix(step, "scan")?;
+        let first = rest.split_whitespace().next()?;
+        if !looks_like_target(first) {
+            return None;
+        }
+        if first.contains('/') && words(rest) == 1 {
+            return Some(ScanRequest::Network(Some(first)));
+        }
+        Some(Self::ports(rest).unwrap_or(ScanRequest::Usage))
+    }
+
+    /// `<address> [ports]` or `<address>:<ports>`.
+    fn ports(rest: &str) -> Option<ScanRequest<'_>> {
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        match parts.as_slice() {
+            [target] => Some(match target.split_once(':') {
+                Some((address, ports)) => ScanRequest::Ports(address, Some(ports)),
+                None => ScanRequest::Ports(target, None),
+            }),
+            [target, ports] => Some(ScanRequest::Ports(target, Some(ports))),
+            _ => None,
+        }
+    }
+
+    fn propose(command: String, target: &str, what: &str) -> Decision {
+        Decision::Propose(Proposal {
+            command,
+            slots: BTreeMap::from([("target".to_string(), target.to_string())]),
+            why: format!("built in: {what}: {SCAN_REMINDER}"),
+        })
+    }
+}
+
+/// The /24 network this machine is on, found without sending anything: "connecting" a UDP
+/// socket only asks the operating system which local address it would route through.
+fn local_network() -> Result<String, String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    // 192.0.2.1 is a documentation address: nothing is sent to it, it only picks the route.
+    socket
+        .connect("192.0.2.1:9")
+        .map_err(|_| "this machine has no network connection".to_string())?;
+    match socket.local_addr().map_err(|e| e.to_string())?.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_private() => {
+            let [a, b, c, _] = ip.octets();
+            Ok(format!("{a}.{b}.{c}.0/24"))
+        }
+        ip => Err(format!(
+            "this machine's address {ip} is not a private one, so its network is not scanned"
+        )),
     }
 }
 
@@ -252,37 +532,79 @@ impl Tool for ScanTool {
         "scan"
     }
     fn help(&self) -> &str {
-        "scan ports <address> / scan network <range>: built-in scans of your own machine or home network only"
+        "scan ports <address> [ports] / scan network [range]: built-in scans of your own machine or home network only"
     }
     fn claims(&self, step: &str) -> bool {
         Self::parse(step).is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
-        let Some((discover, target)) = Self::parse(step) else {
-            return Decision::Say(SCAN_USAGE.to_string());
-        };
-        if target.is_empty() || target.contains(char::is_whitespace) {
-            return Decision::Say(SCAN_USAGE.to_string());
+        let request = Self::parse(step).unwrap_or(ScanRequest::Usage);
+        match request {
+            ScanRequest::Usage => Decision::Say(SCAN_USAGE.to_string()),
+            ScanRequest::Nmap => Decision::Say(
+                "Cyore does not run nmap (it is large, needs root for its best scans, and its licence restricts bundling). Its own scanner does a TCP connect scan, like nmap -sT: \"scan ports <address> [ports]\", or \"scan network\" to find devices. More: help scan".to_string(),
+            ),
+            ScanRequest::Network(range) => {
+                let range = match range {
+                    Some(range) => range.to_string(),
+                    None => match local_network() {
+                        Ok(range) => range,
+                        Err(e) => {
+                            return Decision::Say(format!(
+                                "I can't tell which network to scan: {e}. Give a range, e.g. scan network 192.168.1.0/24."
+                            ));
+                        }
+                    },
+                };
+                if let Some(problem) = private_target_problem(&range) {
+                    return Decision::Say(format!("I won't scan that: {problem}."));
+                }
+                Self::propose(format!("netscan {range}"), &range, "find devices")
+            }
+            ScanRequest::Ports(target, ports) => {
+                // Say why here, kindly; `safety::check` enforces the same rules regardless.
+                if target.contains('/') {
+                    return Decision::Say(
+                        "\"scan ports\" takes one address; use \"scan network\" for a range."
+                            .to_string(),
+                    );
+                }
+                if let Some(problem) = private_target_problem(target) {
+                    return Decision::Say(format!("I won't scan that: {problem}."));
+                }
+                match ports {
+                    None => Self::propose(format!("portscan {target}"), target, "port scan"),
+                    Some(ports) => match crate::safety::parse_ports(ports) {
+                        Ok(list) => Self::propose(
+                            format!("portscan {target} {ports}"),
+                            target,
+                            &format!("port scan of {} chosen port(s)", list.len()),
+                        ),
+                        Err(e) => Decision::Say(format!("I can't scan that: {e}.")),
+                    },
+                }
+            }
         }
-        // Say why here, kindly; `safety::check` enforces the same rule regardless.
-        if let Some(problem) = private_target_problem(target) {
-            return Decision::Say(format!("I won't scan that: {problem}."));
-        }
-        if !discover && target.contains('/') {
-            return Decision::Say(
-                "\"scan ports\" takes one address; use \"scan network\" for a range.".to_string(),
-            );
-        }
-        let (program, what) = if discover {
-            ("netscan", "find devices")
-        } else {
-            ("portscan", "port scan")
-        };
-        Decision::Propose(Proposal {
-            command: format!("{program} {target}"),
-            slots: BTreeMap::from([("target".to_string(), target.to_string())]),
-            why: format!("built in: {what}: {SCAN_REMINDER}"),
-        })
+    }
+}
+
+/// What to look up for a whois request: a link or `www.` name is reduced to its domain
+/// (`https://www.example.com/page` → `example.com`), lowercased.
+fn whois_name(raw: &str) -> String {
+    let name = raw
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let name = name.split(['/', '?', '#']).next().unwrap_or(name);
+    // Drop a port (`example.com:443`), but not from an address that has no port.
+    let name = match name.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => name,
+    };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    match name.strip_prefix("www.") {
+        Some(rest) if rest.contains('.') => rest.to_string(),
+        _ => name,
     }
 }
 
@@ -294,25 +616,34 @@ impl Tool for WhoisTool {
         "whois"
     }
     fn help(&self) -> &str {
-        "whois <domain>: who registered a domain (built in)"
+        "whois <domain or IP>: who registered a domain or owns an address block (built in)"
     }
     fn claims(&self, step: &str) -> bool {
         after_prefix(step.trim(), "whois").is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
-        let domain = after_prefix(step.trim(), "whois").unwrap_or_default();
-        if domain.is_empty() {
-            return Decision::Say("Usage: \"whois <domain>\", e.g. whois example.com.".to_string());
+        let raw = after_prefix(step.trim(), "whois").unwrap_or_default();
+        if raw.is_empty() {
+            return Decision::Say(
+                "Usage: \"whois <domain or IP>\", e.g. whois example.com or whois 8.8.8.8. More: help whois"
+                    .to_string(),
+            );
         }
-        if !is_domain(domain) {
+        let name = whois_name(raw);
+        let ip = name.parse::<std::net::Ipv4Addr>().is_ok();
+        if !ip && !is_domain(&name) {
             return Decision::Say(format!(
-                "\"{domain}\" is not a domain name; try something like example.com."
+                "\"{raw}\" is not a domain name or IPv4 address; try something like example.com or 8.8.8.8."
             ));
         }
         Decision::Propose(Proposal {
-            command: format!("whois {domain}"),
-            slots: BTreeMap::from([("domain".to_string(), domain.to_string())]),
-            why: "built in: public registration record".to_string(),
+            command: format!("whois {name}"),
+            slots: BTreeMap::from([("domain".to_string(), name.clone())]),
+            why: if ip {
+                "built in: who holds this address block".to_string()
+            } else {
+                "built in: public registration record".to_string()
+            },
         })
     }
 }
@@ -378,7 +709,7 @@ impl Tool for LinkTool {
 /// address. The command is a normal Lightpanda fetch with the fixed safe flags.
 pub struct ShodanTool;
 
-const INTERNETDB: &str = "https://internetdb.shodan.io/";
+use crate::webtext::INTERNETDB;
 
 /// Why InternetDB cannot help with `ip`, if it cannot: it only knows public addresses.
 fn not_public(ip: std::net::Ipv4Addr) -> Option<&'static str> {
@@ -479,6 +810,15 @@ impl Tool for ModelTool {
             Err(e) => return Decision::Say(format!("I can't read that: {e}.")),
         };
         let p = self.interpreter.interpret(&quoted.text);
+        // "what can you do?", "how many tools do you have?": the model recognises the question
+        // and the agent answers it with its help. `cyore help` is a label, never a command.
+        if p.intent == dataset::catalog::ABOUT_CYORE && p.command.is_some() {
+            // "what can you do with web pages?": the web topic, not the whole overview.
+            return match crate::help::keyword_topic(step) {
+                Some(topic) => Decision::Say(topic.text.to_string()),
+                None => Decision::Help,
+            };
+        }
         match (&p.command, p.reason.as_deref()) {
             (Some(command), _) => {
                 let (command, slots, unused) =
@@ -648,7 +988,12 @@ mod tests {
         assert_eq!(p.slots["url"], "https://lightpanda.io/");
         assert!(check(&p.command, &p.slots, None).is_ok());
         assert!(said("web open file:///etc/passwd").contains("only open http"));
-        assert!(said("web open example.com").contains("only open http"));
+        // A bare site name means its https:// page.
+        assert!(
+            proposed("web open example.com")
+                .command
+                .ends_with(" https://example.com")
+        );
     }
 
     fn decide(tool: &dyn Tool, step: &str) -> Decision {
@@ -688,9 +1033,9 @@ mod tests {
         assert!(text_of(&ScanTool, "scan ports example.com").contains("private address"));
         assert!(text_of(&ScanTool, "scan network 10.0.0.0/8").contains("24 to 32"));
         assert!(text_of(&ScanTool, "scan ports 192.168.1.0/24").contains("scan network"));
-        for step in ["scan ports", "scan network", "scan ports 10.0.0.1 10.0.0.2"] {
-            assert!(text_of(&ScanTool, step).starts_with("Usage:"), "{step}");
-        }
+        assert!(text_of(&ScanTool, "scan ports").starts_with("Usage:"));
+        // A second word is a port list now ("scan ports 10.0.0.1 22,80").
+        assert!(text_of(&ScanTool, "scan ports 10.0.0.1 10.0.0.2").contains("not a port list"));
         // A bare "scan …" is a local text search for the model.
         for step in [
             "scan src for TODO",
@@ -767,6 +1112,7 @@ mod tests {
                 home: None,
             }),
             Box::new(ListShortcutsTool { store }),
+            Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),
             Box::new(WhoisTool),
@@ -809,6 +1155,149 @@ mod tests {
         assert!(checked > 3000, "only {checked} sentences checked");
     }
 
+    fn typed(tool: &dyn Tool, step: &str) -> String {
+        match tool.decide(step, &Memory::default()) {
+            Decision::Propose(p) => crate::quoting::display(&p.command),
+            other => panic!("{step}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_looks_like_command() {
+        for step in [
+            "ls",
+            "ls -la /tmp",
+            "git log --oneline -5",
+            "git push origin main",
+            "git branch",
+            "git clone git@github.com:example/repo.git",
+            "git commit -m \"fix the bug\"",
+            "cat Cargo.toml",
+            "ls ..",
+            "ls .",
+            "rm -rf build",
+            "sudo ls",
+            "./target/dist/cyore",
+            "/usr/bin/ls -la",
+            "cyore",
+        ] {
+            assert!(looks_like_command(step), "{step}");
+        }
+        for step in [
+            "show me the files",
+            "who is logged in",
+            "which app uses most memory",
+            "free disk space",
+            "find nano binary",
+            "git status?",
+            "tail package.json.",
+            "Ls",
+            "cargo build",
+            "cd src",
+            "",
+        ] {
+            assert!(!looks_like_command(step), "{step}");
+        }
+    }
+
+    #[test]
+    fn test_command_tool_keeps_the_command_as_typed() {
+        assert_eq!(
+            typed(&CommandTool, "git log --oneline -5"),
+            "git log --oneline -5"
+        );
+        // A quoted value stays one argument (shown quoted, passed without quotes).
+        assert_eq!(
+            typed(&CommandTool, "git commit -m \"fix the bug\""),
+            "git commit -m \"fix the bug\""
+        );
+        for step in ["./target/dist/cyore", "cyore --dry-run"] {
+            assert!(
+                matches!(CommandTool.decide(step, &Memory::default()), Decision::Say(t) if t.contains("already in Cyore")),
+                "{step}"
+            );
+        }
+        match CommandTool.decide("ls -la", &Memory::default()) {
+            Decision::Propose(p) => assert!(p.slots.is_empty() && p.why == "typed command"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_cd_tool() {
+        let cd = |step: &str| CdTool.decide(step, &Memory::default());
+        assert!(CdTool.claims("cd src") && CdTool.claims("cd") && CdTool.claims("CD .."));
+        assert!(!CdTool.claims("cdrom info") && !CdTool.claims("go to src"));
+        assert_eq!(cd("cd"), Decision::ChangeDir("~".into()));
+        assert_eq!(cd("cd .."), Decision::ChangeDir("..".into()));
+        assert_eq!(
+            cd("cd \"My Files\""),
+            Decision::ChangeDir("My Files".into())
+        );
+        assert!(matches!(cd("cd My Files"), Decision::Say(t) if t.contains("quotes")));
+        assert!(matches!(cd("cd \"open"), Decision::Say(t) if t.contains("not closed")));
+    }
+
+    /// The typed-command rule must not take a dataset sentence from the model and turn it into
+    /// a different program: if it claims a sentence, that sentence's own command must start with
+    /// the same program ("du /opt" → `du /opt` instead of `du -sh /opt` is fine; "which branch"
+    /// → `which branch` instead of `git branch` is not). `unknown` sentences are only claimed
+    /// when they start with a blocked program, which the safety check then refuses.
+    /// Uses phrasings and dev sentences only: test sentences are for reporting, not for tuning
+    /// the word lists (evaluation.md).
+    #[test]
+    fn test_typed_commands_keep_the_dataset_program() {
+        use dataset::catalog::{INTENTS, POOLS};
+        use dataset::grammar::expand;
+        use dataset::template::Template;
+
+        let fill = |sentence: &str| {
+            let mut out = sentence.to_string();
+            for pool in POOLS {
+                out = out.replace(&format!("{{{}}}", pool.name), pool.train[0]);
+            }
+            out
+        };
+        let mut claimed = 0;
+        let mut wrong: Vec<String> = Vec::new();
+        for intent in INTENTS {
+            let program = intent
+                .command
+                .map(|c| Template::parse(c).unwrap().program().to_string());
+            let mut sentences: Vec<String> = Vec::new();
+            for line in intent.phrasings {
+                let body = line
+                    .strip_prefix("do: ")
+                    .or_else(|| line.strip_prefix("ask: "))
+                    .unwrap_or(line);
+                sentences.extend(expand(body).unwrap());
+            }
+            sentences.extend(intent.dev.iter().map(|s| s.to_string()));
+            for sentence in sentences {
+                let sentence = fill(&sentence);
+                if !looks_like_command(&sentence) {
+                    continue;
+                }
+                claimed += 1;
+                let typed = sentence.split_whitespace().next().unwrap();
+                // A blocked program ("shutdown") is claimed on purpose: the safety check then
+                // refuses it by name, which says more than the model's "not supported".
+                let blocked = crate::safety::BLOCKED_PROGRAMS.contains(&typed);
+                if program.as_deref() != Some(typed) && !blocked {
+                    wrong.push(format!(
+                        "{}: \"{sentence}\" would run `{typed}`",
+                        intent.name
+                    ));
+                }
+            }
+        }
+        wrong.sort();
+        wrong.dedup();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        // Command-like phrasings ("pwd", "git log", "head data.csv") are claimed, and that is fine.
+        assert!(claimed > 0);
+    }
+
     #[test]
     fn test_web_usage() {
         for step in ["web", "web open", "search the web for", "web open a b"] {
@@ -821,10 +1310,131 @@ mod tests {
         assert_eq!(QuitTool.decide("quit", &Memory::default()), Decision::Quit);
         let help = HelpTool {
             text: "tools…".into(),
+            kinds: "kinds…".into(),
         };
         assert_eq!(
             help.decide("help", &Memory::default()),
             Decision::Say("tools…".into())
         );
+        // Topics, and the request kinds appended to `help requests`.
+        assert!(help.claims("help scan") && help.claims("how do i use shodan?"));
+        assert!(!help.claims("scan ports localhost"));
+        match help.decide("help scan", &Memory::default()) {
+            Decision::Say(t) => assert!(t.starts_with("Scan:"), "{t}"),
+            other => panic!("{other:?}"),
+        }
+        match help.decide("help requests", &Memory::default()) {
+            Decision::Say(t) => assert!(t.ends_with("kinds…"), "{t}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn scan(step: &str) -> Option<ScanRequest<'_>> {
+        ScanTool::parse(step)
+    }
+
+    #[test]
+    fn test_scan_forms() {
+        use ScanRequest::*;
+        assert_eq!(scan("scan ports localhost"), Some(Ports("localhost", None)));
+        assert_eq!(
+            scan("scan port 192.168.1.10"),
+            Some(Ports("192.168.1.10", None))
+        );
+        assert_eq!(
+            scan("port scan 10.0.0.2 22,80"),
+            Some(Ports("10.0.0.2", Some("22,80")))
+        );
+        assert_eq!(
+            scan("portscan 10.0.0.2:22"),
+            Some(Ports("10.0.0.2", Some("22")))
+        );
+        assert_eq!(scan("scan localhost"), Some(Ports("localhost", None)));
+        assert_eq!(
+            scan("Scan 192.168.1.10 1-1024"),
+            Some(Ports("192.168.1.10", Some("1-1024")))
+        );
+        assert_eq!(
+            scan("scan 192.168.1.0/24"),
+            Some(Network(Some("192.168.1.0/24")))
+        );
+        assert_eq!(scan("scan network"), Some(Network(None)));
+        assert_eq!(scan("scan my network"), Some(Network(None)));
+        assert_eq!(
+            scan("netscan 10.0.0.0/24"),
+            Some(Network(Some("10.0.0.0/24")))
+        );
+        assert_eq!(scan("nmap -sV 10.0.0.1"), Some(Nmap));
+        assert_eq!(scan("scan ports a b c"), Some(Usage));
+        // Not scans: left to the model.
+        assert_eq!(scan("scan src for TODO"), None);
+        assert_eq!(scan("scanning the logs"), None);
+    }
+
+    #[test]
+    fn test_scan_decisions() {
+        let decide = |step: &str| ScanTool.decide(step, &Memory::default());
+        let command = |step: &str| match decide(step) {
+            Decision::Propose(p) => p.command,
+            other => panic!("{step}: {other:?}"),
+        };
+        let said = |step: &str| match decide(step) {
+            Decision::Say(t) => t,
+            other => panic!("{step}: {other:?}"),
+        };
+        assert_eq!(command("scan 192.168.1.10:22"), "portscan 192.168.1.10 22");
+        assert_eq!(
+            command("scan network 192.168.1.0/24"),
+            "netscan 192.168.1.0/24"
+        );
+        assert!(said("scan ports 192.168.1.10 1-99999").contains("not a port list"));
+        assert!(said("scan ports 192.168.1.10 1-2000").contains("more than 1024"));
+        assert!(said("scan 8.8.8.8").contains("public address"));
+        assert!(said("nmap localhost").contains("does not run nmap"));
+        // "scan network" without a range finds this machine's /24 (or says why it can't).
+        match decide("scan network") {
+            Decision::Propose(p) => {
+                assert!(p.command.starts_with("netscan ") && p.command.ends_with(".0/24"))
+            }
+            Decision::Say(t) => assert!(t.contains("can't tell which network"), "{t}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_whois_names() {
+        assert_eq!(
+            whois_name("https://www.Example.com/page?x=1"),
+            "example.com"
+        );
+        assert_eq!(whois_name("example.com:443"), "example.com");
+        assert_eq!(whois_name("www.example.com."), "example.com");
+        assert_eq!(whois_name("8.8.8.8"), "8.8.8.8");
+        assert_eq!(whois_name("www.com"), "www.com");
+        let command = |step: &str| match WhoisTool.decide(step, &Memory::default()) {
+            Decision::Propose(p) => p.command,
+            other => panic!("{step}: {other:?}"),
+        };
+        assert_eq!(
+            command("whois https://www.example.com/x"),
+            "whois example.com"
+        );
+        assert_eq!(command("whois 8.8.8.8"), "whois 8.8.8.8");
+    }
+
+    #[test]
+    fn test_web_open_bare_site() {
+        match WebTool.decide("web open example.com/page", &Memory::default()) {
+            Decision::Propose(p) => assert!(
+                p.command.ends_with(" https://example.com/page"),
+                "{}",
+                p.command
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            WebTool.decide("web open ftp://x", &Memory::default()),
+            Decision::Say(_)
+        ));
     }
 }

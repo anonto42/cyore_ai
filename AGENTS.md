@@ -26,16 +26,16 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **`mnist/`** (Stage 1, done): a 784→128→10 dense network (sigmoid hidden, softmax output,
   cross-entropy, mini-batch SGD) trained on MNIST from the raw IDX files; ≈98% test accuracy.
 - **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 50 safe
-  command intents + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
+  command intents + `about_cyore` (questions about Cyore, answered with its help) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
 - **`intent/`** (Stage 2, in progress): the joint intent + slot model on Burn 0.22.1 (`flex` CPU
   backend): embedding → BiGRU → intent and slot-tag heads, plus a bag-of-words baseline.
   Library (`Predictor`) for the agent, and `intent train|eval|predict`. Optional character
   n-gram features (`--ngram-buckets`, off by default: no reliable gain). Test intent accuracy
-  63.6% (target 70%, not yet met), command 59.9%; see intent/README.md. Also a tiny seq2seq
+  64.5% (target 70%, not yet met), command 60.2%; see intent/README.md. Also a tiny seq2seq
   transformer (`seq2seq.rs`; `intent train-seq2seq|eval-seq2seq|predict-seq2seq|quantize-seq2seq`,
   model in `data/models/seq2seq/`): writes the command template, slots filled by its encoder's
-  tag head; test intent 71.6% / command 68.5% (seed 42, one look); `cyore --brain transformer`
+  tag head; test intent 71.1% / command 67.5% (seed 42); `cyore --brain transformer`
   uses it (embedded by `agent/build.rs` from `data/models/seq2seq/`); the default brain is the
   joint model.
 - **`agent/`** (Stage 3, done): the `cyore` binary. Perceive → decide → act → observe loop over
@@ -45,7 +45,8 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   optional Lightpanda browser (`lightpanda` allowed only with `WEB_FLAGS` + one http(s) URL).
   Recon tools: `scan ports|network` and `whois` are built-in programs (`agent/src/builtin/`,
   std only, private scan targets only), link-only `map`/`dork`, passive `shodan` (InternetDB).
-  User shortcuts (`teach`/`forget`/`shortcuts`, re-checked on use), quoted values with spaces
+  Shell mode: agent-style screen (`ui.rs`), `cd`, typed commands run as typed (`CommandTool`, still checked
+  and confirmed). User shortcuts (`teach`/`forget`/`shortcuts`, re-checked on use), quoted values with spaces
   (`quoting.rs`, `ARG_SPACE`), Windows translation (`windows.rs`, read-only argument rules).
 - **Stage 4** (done, in `intent/` + `agent/`): `intent quantize` → int8 `model-q8.bpk`;
   `agent/build.rs` embeds it in `cyore` (empty placeholder if absent, so fresh clones build);

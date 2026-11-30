@@ -43,18 +43,22 @@ impl Output {
 /// The arguments have already passed `safety::check`; each built-in still parses them
 /// defensively and fails with a message rather than panicking.
 pub fn run(program: &str, args: &[String], deadline: Instant) -> Option<Output> {
-    let [arg] = args else {
-        return match program {
-            "portscan" | "netscan" | "whois" => Some(Output::failed(format!(
-                "{program}: expected exactly one argument"
-            ))),
-            _ => None,
-        };
+    let wrong = || {
+        Some(Output::failed(format!(
+            "{program}: expected one target{}",
+            if program == "portscan" {
+                " and, optionally, a port list"
+            } else {
+                ""
+            }
+        )))
     };
-    match program {
-        "portscan" => Some(portscan::run(arg, deadline)),
-        "netscan" => Some(netscan::run(arg, deadline)),
-        "whois" => Some(whois::run(arg, deadline)),
+    match (program, args) {
+        ("portscan", [target]) => Some(portscan::run(target, None, deadline)),
+        ("portscan", [target, ports]) => Some(portscan::run(target, Some(ports), deadline)),
+        ("netscan", [target]) => Some(netscan::run(target, deadline)),
+        ("whois", [name]) => Some(whois::run(name, deadline)),
+        ("portscan" | "netscan" | "whois", _) => wrong(),
         _ => None,
     }
 }
@@ -76,7 +80,7 @@ mod tests {
         assert_eq!(run("ls", &["-la".to_string()], later), None);
         let out = run("portscan", &[], later).unwrap();
         assert_eq!(out.code, 1);
-        assert!(out.stderr.contains("exactly one argument"));
+        assert!(out.stderr.contains("expected one target"));
     }
 
     #[test]

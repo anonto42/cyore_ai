@@ -2,6 +2,7 @@
 // Standard library only: threads drain stdout and stderr while the main thread waits.
 
 use std::io::Read;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -38,9 +39,10 @@ impl RunOutcome {
     }
 }
 
-/// Something that can run a checked command. The real one starts processes; tests use a fake.
+/// Something that can run a checked command in a folder (`cwd`, which `cd` changes). The real
+/// one starts processes; tests use a fake.
 pub trait Runner {
-    fn run(&self, command: &CheckedCommand, timeout: Duration) -> RunOutcome;
+    fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome;
 }
 
 pub struct ProcessRunner {
@@ -119,8 +121,9 @@ impl ProcessRunner {
 }
 
 impl Runner for ProcessRunner {
-    fn run(&self, command: &CheckedCommand, timeout: Duration) -> RunOutcome {
-        // Built-in programs run here, in-process; they stop by themselves at the deadline.
+    fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome {
+        // Built-in programs run here, in-process; they stop by themselves at the deadline. They
+        // only use the network, so the folder does not matter to them.
         if let Some(out) = builtin::run(command.program(), command.args(), Instant::now() + timeout)
         {
             return RunOutcome::Finished {
@@ -131,6 +134,7 @@ impl Runner for ProcessRunner {
         }
         let spawned = Command::new(command.program())
             .args(command.args())
+            .current_dir(cwd) // the folder `cd` chose
             .stdin(Stdio::null()) // commands may not wait for input
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -188,9 +192,26 @@ mod tests {
 
     const SECOND: Duration = Duration::from_secs(1);
 
+    fn here() -> std::path::PathBuf {
+        std::env::current_dir().unwrap()
+    }
+
+    /// `cd` works by handing the folder to the runner: the process starts there.
+    #[test]
+    fn test_runs_in_the_given_folder() {
+        let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        match ProcessRunner::default().run(&checked("pwd"), &dir, 5 * SECOND) {
+            RunOutcome::Finished { code, stdout, .. } => {
+                assert_eq!(code, Some(0));
+                assert_eq!(stdout.text.trim(), dir.display().to_string());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn test_success() {
-        let outcome = ProcessRunner::default().run(&checked("date"), 5 * SECOND);
+        let outcome = ProcessRunner::default().run(&checked("date"), &here(), 5 * SECOND);
         assert!(outcome.succeeded(), "{outcome:?}");
         if let RunOutcome::Finished { stdout, .. } = outcome {
             assert!(!stdout.text.is_empty());
@@ -199,8 +220,11 @@ mod tests {
 
     #[test]
     fn test_failure_has_status_and_stderr() {
-        let outcome =
-            ProcessRunner::default().run(&checked("ls /nonexistent-cyore-test"), 5 * SECOND);
+        let outcome = ProcessRunner::default().run(
+            &checked("ls /nonexistent-cyore-test"),
+            &here(),
+            5 * SECOND,
+        );
         match outcome {
             RunOutcome::Finished { code, stderr, .. } => {
                 assert_ne!(code, Some(0));
@@ -213,7 +237,7 @@ mod tests {
     #[test]
     fn test_timeout_kills() {
         let start = Instant::now();
-        let outcome = ProcessRunner::default().run(&checked("tail -f /dev/null"), SECOND);
+        let outcome = ProcessRunner::default().run(&checked("tail -f /dev/null"), &here(), SECOND);
         assert!(
             matches!(outcome, RunOutcome::TimedOut { .. }),
             "{outcome:?}"
@@ -227,7 +251,7 @@ mod tests {
     #[test]
     fn test_missing_program() {
         let cmd = CheckedCommand::unchecked_for_tests("cyore-no-such-program", &[]);
-        let outcome = ProcessRunner::default().run(&cmd, SECOND);
+        let outcome = ProcessRunner::default().run(&cmd, &here(), SECOND);
         assert!(
             matches!(outcome, RunOutcome::FailedToStart(ref m) if m.contains("could not start"))
         );
@@ -242,7 +266,11 @@ mod tests {
             max_lines: 10,
             max_bytes: 64 * 1024,
         };
-        let outcome = runner.run(&checked(&format!("cat {}", path.display())), 5 * SECOND);
+        let outcome = runner.run(
+            &checked(&format!("cat {}", path.display())),
+            &here(),
+            5 * SECOND,
+        );
         std::fs::remove_file(&path).ok();
         match outcome {
             RunOutcome::Finished { stdout, .. } => {
@@ -263,7 +291,8 @@ mod tests {
     #[test]
     fn test_builtin_runs_in_process() {
         // `portscan` is not a program on PATH; it only works because it is built in.
-        let outcome = ProcessRunner::default().run(&checked("portscan localhost"), 30 * SECOND);
+        let outcome =
+            ProcessRunner::default().run(&checked("portscan localhost"), &here(), 30 * SECOND);
         match outcome {
             RunOutcome::Finished {
                 code: Some(0),

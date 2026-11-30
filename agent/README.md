@@ -50,7 +50,84 @@ Run this? (y/n) y
 cyore> quit
 ```
 
-This is a real session with the trained model (seed 42). The answers are shown as typed.
+This is a real session with the trained model (seed 42), from before the agent-style screen.
+The answers are shown as typed. Today the screen looks different (see
+[Shell mode](#shell-mode-typed-commands-cd-and-the-agent-style-screen)): commands are shown as
+`● ls -la agent` and output under `⎿`. The examples below keep the old `cyore>` form for short.
+
+## Shell mode: typed commands, `cd` and the agent-style screen
+
+Cyore looks like a coding agent (Claude Code, Codex) and works like a small shell: a welcome
+box, an input box, `●` for what Cyore proposes, `⎿` for what the command printed. `cd` moves
+around, and a command you type yourself runs exactly as typed. The same safety check and `y`
+apply:
+
+```text
+╭──────────────────────────────────────────────╮
+│ ✻ Cyore v0.7.0                               │
+│   Type plain English or a command.           │
+│                                              │
+│   brain: joint model, embedded int8 (101 KB) │
+│   cwd:   ~/Code/Ananto/cyore-ai              │
+│                                              │
+│   Nothing runs until you answer y.           │
+╰──────────────────────────────────────────────╯
+
+> how much disk space is left
+● df -h  (disk_space, confidence 1.00)
+  Run this? (y/n) y
+  ⎿  Filesystem      Size  Used Avail Use% Mounted on
+     /dev/nvme0n1p2  226G  147G   68G  69% /
+  ✓ done
+
+> git log --oneline -3
+● git log --oneline -3  (typed command)
+  Run this? (y/n) y
+  ⎿  208271a chore(release): v0.7.0
+     …
+  ✓ done
+
+> rm -rf x
+✗ Refused `rm -rf x`: `rm` is blocked: it can destroy data or stop the system.
+
+────────────────────────────────────────────────
+> _
+────────────────────────────────────────────────
+  cyore · ~/Code/Ananto/cyore-ai · help · quit
+```
+
+- **Typed commands.** If a step starts with an allowlisted program in lowercase and reads like a
+  command, not English, it skips the model and is proposed exactly as typed: `ls -la`,
+  `git log --oneline -5`, `git clone <url>`, `git commit -m "fix the bug"` (a quoted value is
+  one argument). Why skip the model? It rewrites everything into one of its 50 templates:
+  `git push origin main` came out as `git remote -v` with confidence 1.00. "Reads like English"
+  means it ends in `?` or `!`, or has a word like `the`, `is`, `my` or `which` after the program
+  (`tools.rs`, `looks_like_command`). A test runs every dataset sentence and proves the rule never
+  turns an English request into a *different* program. A step starting with a blocked program
+  (`rm`, `sudo`, …) is claimed too, so it is refused by name. Programs not on the allowlist
+  (`cp`, `mv`, `cargo`) still go to the model, which cannot run them either.
+- **`cd`.** `cd`, `cd ~`, `cd ..`, `cd -` (previous folder, printed), `cd "My Files"`. It runs
+  no program, so there is no `y`. A missing folder is reported and stops the rest of the request
+  (`cd build then ls` never lists the wrong folder). Cyore keeps the folder itself and starts
+  each command in it. It does not change your terminal's folder, so after `quit` you are where you
+  started.
+- **The screen** (`ui.rs`). At a terminal, the input box (a rule, `> `, a rule) is drawn first,
+  with a status line under it: `cyore`, the folder (home as `~`), and `took 4s` when the last
+  request's commands ran 2 s or longer (your time answering `y` does not count). Then the cursor
+  moves back up to `> ` (ANSI "cursor up"). After Enter the box is wiped and replaced by
+  `> your request`, so the scrollback reads like a conversation. The width comes from the terminal
+  (`TIOCGWINSZ` through `libc`, else `$COLUMNS`, else 80). Coloured unless `NO_COLOR` is set.
+  When input is piped there is no box, no banner, no colour and no cursor movement, just the
+  `●`/`⎿` lines.
+- **Paths and `cyore` itself.** A step starting with a program path (`./target/dist/cyore`,
+  `/usr/bin/ls`) is always treated as typed, so the safety check refuses it by name; the model
+  once turned `./target/dist/cyore` into `mkdir -p ./target/dist/cyore`. Typing `cyore` inside
+  Cyore says you are already in it.
+- **One-shot.** Everything after the first request word belongs to the request, so options pass
+  through: `cyore git log --oneline -5`, `cyore ls -h`. Cyore's own options go first.
+- **Git and the network.** `git` has no argument rule, so `git clone/fetch/pull/push` work.
+  They get at least 300 s instead of the 10 s default. Commands get no input, so a password or
+  passphrase prompt may hang until the timeout: use an SSH agent or a credential helper.
 
 ## Run it
 
@@ -128,7 +205,7 @@ pub trait Tool {
 }
 ```
 
-Built in: `help`, `history` (last 20 commands and what happened), `again` (re-propose the last
+Built in: `help`, `cd`, typed commands (see Shell mode), `history` (last 20 commands and what happened), `again` (re-propose the last
 command; you confirm again), `quit`/`exit`, the recon tools `scan`, `whois`, `map`, `dork`
 and `web` (see below). Then `ModelTool`, which claims everything else. A test runs every
 sentence the dataset can produce through the prefix tools to prove none of them steals a
@@ -170,6 +247,15 @@ Run this? (y/n) y
 - **Privacy.** This is the only feature that uses the internet: your words or URL go to
   Wikipedia or that site, and only after you answer `y`.
 
+## Help topics
+
+`help` shows an overview; `help <topic>` explains one feature in detail (what it does, how it
+works, which program does the work, examples, limits, what to do when it fails): tools,
+requests, commands, scan, shodan, web, whois, map, dork, shortcuts, history, brains, safety.
+Questions work too: "how do I scan ports?", "what can I do with shodan?" (`help.rs`; a test proves
+no dataset sentence is mistaken for a help question). Web pages and Shodan answers are shown as
+clean text (`webtext.rs`): only what is shown changes, never what runs.
+
 ## Recon tools
 
 Tools that look at other machines, domains and places. Scanning and whois are **built in**
@@ -195,9 +281,9 @@ https://www.openstreetmap.org/search?query=Dhaka
 
 | You type | What it does | Limits |
 |---|---|---|
-| `scan ports <address>` | built-in `portscan`: TCP connect to 100 common ports (≈ instant on a LAN) | `localhost` or one loopback/private IPv4 address |
-| `scan network <range>` | built-in `netscan`: which devices answer on 8 common ports (≤ 16 s for a /24) | private ranges, /24 to /32 |
-| `whois <domain>` | built-in `whois`: asks `whois.iana.org`, then the registry it names (≈ 1 s) | one plain domain name |
+| `scan ports <address> [ports]` | built-in `portscan`: TCP connect to 100 common ports, or the ports you list (`22,80,8000-8100`, `addr:22`; also `scan port`, `scan <address>`, `portscan`) | `localhost` or one loopback/private IPv4 address; at most 1,024 ports |
+| `scan network [range]` | built-in `netscan`: which devices answer on 8 common ports (≤ 16 s for a /24); without a range, this machine's own /24 (found without sending anything) | private ranges, /24 to /32 |
+| `whois <domain or IP>` | built-in `whois`: asks `whois.iana.org`, then the registry it names (`.uk` → whois.nic.uk when IANA names none); links and `www.` are reduced to the domain; terms of use cut | one plain domain name or IPv4 address |
 | `map <place>` | prints an OpenStreetMap search link | fetches nothing |
 | `dork <query>` | prints a Google search link (`site:`, `filetype:`, …) | fetches nothing |
 | `shodan <public ip>` | Shodan **InternetDB**: what Shodan's own scans already know (ports, hostnames, known vulnerabilities); passive, the address is not contacted; needs Lightpanda | public IPv4 only |
@@ -277,8 +363,8 @@ Cyore can read requests with either of its own models; no outside AI, no interne
 
 | `--brain` | Model | Test intent / command | Out-of-scope recall (test) |
 |---|---|---|---|
-| `joint` (default) | embedding → BiGRU → intent + slot heads | 63.6% / 59.9% | 58% |
-| `transformer` | tiny seq2seq transformer: writes the command template, a tag head fills the values | 71.6% / 68.5% (one seed, one look) | 50% |
+| `joint` (default) | embedding → BiGRU → intent + slot heads | 64.5% / 60.2% | 58% |
+| `transformer` | tiny seq2seq transformer: writes the command template, a tag head fills the values | 71.1% / 67.5% (one seed) | 50% |
 
 ```text
 $ cyore --brain transformer --dry-run show the files in Projects
@@ -317,13 +403,19 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 ## Limits
 
-- It understands the 50 commands in the dataset and nothing else, and about a third of
-  unfamiliar phrasings are misread (the model's test accuracy is 62%). That is why every
+- It understands the 50 commands in the dataset (plus questions about itself, which it answers
+  with its help) and nothing else, and about a third of unfamiliar phrasings are misread (the
+  joint model's test accuracy is 64.5%, the transformer's 71.1%). Misspelled words are unknown
+  to it: "how many comands i have" is read as `nproc` by the transformer. That is why every
   command is shown and confirmed.
-- Even simple wording can fall outside the grammar: "show my files" gets *not sure*
-  (list_files 0.69, just under the 0.7 threshold), while "show me the files" gets `ls -la`. Cyore then asks you to
-  rephrase instead of guessing, which is the threshold doing its job. The fix belongs in the
-  dataset's grammar, not here.
+- Even simple wording can fall outside the grammar: with the embedded int8 joint model, "show
+  my files" and "show me the files" get *not sure* (list_files 0.49), while "show the files by
+  size" gets `ls -lhS`. Cyore then asks you to rephrase instead of guessing, which is the
+  threshold doing its job. Type `ls` or try `--brain transformer`. The real fix belongs in the
+  dataset's grammar.
+- Shell mode is not a shell: no pipes, redirection, `&&` or `$VAR`, and `*` is passed to the
+  program as is (no globbing). Output appears when the command has finished, and programs see a
+  pipe, not a terminal, so `ls` prints one name per line and nothing is coloured.
 - Values with spaces need quotes, and a quoted value cannot contain `;` or the separate word
   `then` (requests are split into steps there first).
 - Web search covers English Wikipedia only, and `web open` refuses URLs containing `&` (it is

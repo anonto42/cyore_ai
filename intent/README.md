@@ -116,6 +116,18 @@ is the yardstick the joint model is compared against.
 
 ## Results (seed 42)
 
+Current numbers, after `add-model-knowledge` (new `about_cyore` intent, more out-of-scope
+examples, 166 test sentences). The tables further down are kept as they were measured at the
+time.
+
+| seed 42 | dev intent | dev command | dev unknown P / R | test intent | test command |
+|---|---|---|---|---|---|
+| joint model (f32) | 93.9% | 91.0% | 89.5% / 81.0% | 64.5% | 60.2% |
+| joint model (int8, in `cyore`) | 93.6% | 90.7% | | 63.9% | 59.6% |
+| transformer (f32) | 93.9% | 89.9% | 94.4% / 81.0% | 71.1% | 67.5% |
+
+Before that change:
+
 | | validation | development | test |
 |---|---|---|---|
 | joint model: intent | 99.1% | 93.5% | **63.6%** |

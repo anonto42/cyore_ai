@@ -13,3 +13,9 @@ path = "src/main.rs"
 [dependencies]
 dataset = { path = "../dataset" }
 intent = { path = "../intent" }
+# Reading Shodan InternetDB answers (webtext.rs); already built for the dataset crate.
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+# Only to ask the terminal for its width (ui.rs); already in the lockfile via other crates.
+libc = "0.2"

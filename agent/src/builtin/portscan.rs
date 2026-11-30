@@ -75,10 +75,20 @@ pub fn scan(
     results.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Format a finished scan like nmap does: open ports first, then the counts.
+/// Format a finished scan like nmap does: open ports first, then the counts. `which` says
+/// which ports were chosen ("100 common", "3 chosen").
 pub fn report(target: &str, ports: &[(u16, &str)], states: &[Option<State>]) -> String {
+    report_with(target, "common", ports, states)
+}
+
+fn report_with(
+    target: &str,
+    which: &str,
+    ports: &[(u16, &str)],
+    states: &[Option<State>],
+) -> String {
     let mut out = format!(
-        "Scanning {target}: {} common TCP ports (built-in connect scan)\n",
+        "Scanning {target}: {} {which} TCP ports (built-in connect scan)\n",
         ports.len()
     );
     let open: Vec<String> = ports
@@ -111,9 +121,24 @@ pub fn report(target: &str, ports: &[(u16, &str)], states: &[Option<State>]) -> 
     out
 }
 
-/// The built-in program: `portscan <address>` with `localhost` meaning 127.0.0.1. The target
-/// has passed the safety check (loopback or private); no DNS lookup is ever made.
-pub fn run(target: &str, deadline: Instant) -> Output {
+/// The service usually on `port`, from the common list ("" if it is not there).
+fn service(port: u16) -> &'static str {
+    COMMON
+        .iter()
+        .find(|(p, _)| *p == port)
+        .map_or("", |(_, name)| name)
+}
+
+/// The built-in program: `portscan <address> [ports]` with `localhost` meaning 127.0.0.1, and
+/// the 100 common ports unless a port list is given (`22,80,8000-8100`). Both have passed the
+/// safety check (a loopback or private address; at most 1,024 ports); no DNS lookup is made.
+pub fn run(target: &str, ports: Option<&str>, deadline: Instant) -> Output {
+    let chosen: Vec<(u16, &str)> = match ports.map(crate::safety::parse_ports) {
+        None => COMMON.to_vec(),
+        Some(Ok(list)) => list.into_iter().map(|p| (p, service(p))).collect(),
+        Some(Err(e)) => return Output::failed(format!("portscan: {e}")),
+    };
+    let which = if ports.is_some() { "chosen" } else { "common" };
     let ip = if target == "localhost" {
         Ipv4Addr::LOCALHOST
     } else {
@@ -124,8 +149,8 @@ pub fn run(target: &str, deadline: Instant) -> Output {
             }
         }
     };
-    let states = scan(ip, COMMON, PER_TRY, deadline);
-    Output::ok(report(target, COMMON, &states))
+    let states = scan(ip, &chosen, PER_TRY, deadline);
+    Output::ok(report_with(target, which, &chosen, &states))
 }
 
 #[cfg(test)]
@@ -195,14 +220,38 @@ mod tests {
 
     #[test]
     fn test_run_localhost_and_bad_target() {
-        let out = run("localhost", later());
+        let out = run("localhost", None, later());
         assert_eq!(out.code, 0);
         assert!(
             out.stdout
                 .starts_with("Scanning localhost: 100 common TCP ports")
         );
-        let out = run("example.com", later());
+        let out = run("example.com", None, later());
         assert_eq!(out.code, 1);
         assert!(out.stderr.contains("not one IPv4 address"));
+    }
+
+    #[test]
+    fn test_run_chosen_ports() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = listener.local_addr().unwrap().port();
+        let list = format!("{open},{}", closed_port());
+        let out = run("127.0.0.1", Some(&list), later());
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("Scanning 127.0.0.1: 2 chosen TCP ports"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains(&format!("{open}/tcp")),
+            "{}",
+            out.stdout
+        );
+        // A known port gets its service name.
+        assert_eq!(service(22), "ssh");
+        let out = run("127.0.0.1", Some("1-99999"), later());
+        assert_eq!(out.code, 1);
     }
 }

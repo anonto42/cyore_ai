@@ -31,9 +31,11 @@ pub const RESERVED_WORDS: &[&str] = &[
     "exit",
     "bye",
     "shortcuts",
+    "cd",
 ];
 /// Prefixes that tools own; a shortcut phrase may not start with one.
 pub const RESERVED_PREFIXES: &[&str] = &[
+    "cd",
     "teach",
     "forget",
     "web",
@@ -324,6 +326,13 @@ pub(crate) mod tests {
             Decision::Say(text) => text,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn test_cd_is_reserved() {
+        let (teach, _, _) = tools(None, false);
+        assert!(say(&teach, "teach cd = ls").starts_with("Not saved"));
+        assert!(say(&teach, "teach cd src = ls").starts_with("Not saved"));
     }
 
     #[test]

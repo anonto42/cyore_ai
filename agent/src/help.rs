@@ -1,0 +1,380 @@
+// Help topics (add-tool-help): `help scan`, `help web`, … and questions such as "how do I scan
+// ports?" or "what can I do with shodan?". Each topic says what the feature does, how it works,
+// which program does the work, examples, what it refuses, and what to do when it fails.
+//
+// Plain text only: the agent's `say` wraps it to the terminal width.
+
+/// One help topic.
+pub struct Topic {
+    pub name: &'static str,
+    /// Whole words that point to this topic in a question ("how do i use the *scanner*").
+    pub keywords: &'static [&'static str],
+    /// One line for the topic list.
+    pub summary: &'static str,
+    pub text: &'static str,
+}
+
+pub const TOPICS: &[Topic] = &[
+    Topic {
+        name: "tools",
+        keywords: &["tools", "tool", "features", "feature"],
+        summary: "which tool to use for what",
+        text: "Which tool for what:
+  - Your computer (files, disk, memory, processes, git, network settings): ask in plain English
+    (\"how much disk space is left\") or type the command (df -h). help requests, help commands
+  - Open ports on your own machine or a device at home: scan ports <address>. help scan
+  - Devices on your home network: scan network. help scan
+  - What the internet already knows about a public IP (ports, software, known vulnerabilities),
+    without touching it: shodan <ip>. help shodan
+  - Who registered a domain, or who holds an IP block: whois <domain or IP>. help whois
+  - Look something up: web <words> (Wikipedia), or read a page: web open <url>. help web
+  - A place on a map: map <place>. Google operators (site:, filetype:): dork <query>. help map, help dork
+  - Your own phrases for commands you use often: teach <phrase> = <command>. help shortcuts
+  - What you ran and repeating it: history, again. help history
+  - Moving around: cd <folder>. help commands
+Every command is shown first and runs only after you answer y. help safety",
+    },
+    Topic {
+        name: "requests",
+        keywords: &["requests", "english", "sentences"],
+        summary: "asking in plain English",
+        text: "Asking in plain English
+What it does: turns a sentence into one of 50 kinds of commands (files, disk, memory, processes,
+  network settings, git) and fills in the names you mention.
+How it works: a small model built into Cyore reads the sentence (--brain joint, the default, or
+  --brain transformer). It never runs anything itself: it only proposes a command.
+Examples:
+  show the files in Downloads          → ls -la Downloads
+  how much disk space is left          → df -h
+  search src for TODO                  → grep -rn TODO src
+  how big is \"My Files\"                → du -sh \"My Files\"   (quotes keep spaces together)
+  where am i then what time is it      → two steps, each confirmed
+If it doesn't work: it says \"not sure\" and lists its best guesses: rephrase, type the command
+  yourself, or try --brain transformer. It cannot do what is not in its 50 kinds (copy, move,
+  delete, install): those are refused. Say \"what can you do\" for the full list.",
+    },
+    Topic {
+        name: "commands",
+        keywords: &["commands", "typed", "cd"],
+        summary: "typing commands yourself, and cd",
+        text: "Typing commands yourself
+What it does: a real command you type runs exactly as typed, without the model.
+Examples: ls -la · git log --oneline -5 · git clone <url> · git commit -m \"fix the bug\"
+  cd src · cd .. · cd ~ · cd - (back to the previous folder) · cd \"My Files\"
+How it works: if the line starts with an allowed program in lowercase and does not read like
+  English, it skips the model, goes through the safety check, and asks y. cd runs no program,
+  so it needs no y; the folder is shown under the input box.
+Allowed programs: ls pwd cat head tail wc file stat sha256sum find grep du mkdir touch df free
+  lsblk findmnt uname hostname uptime whoami date cal lscpu nproc ps pgrep who env printenv which
+  ip ping ss getent git (git clone/fetch/pull/push get 5 minutes).
+Not possible: pipes |, redirection >, &&, $VAR, wildcards expanded by a shell (there is no
+  shell), and programs not on the list (cp, mv, rm, sudo, cargo, …: refused by name).
+If it doesn't work: \"Refused …\" says which rule; a program that is not installed is reported.",
+    },
+    Topic {
+        name: "scan",
+        keywords: &["scan", "scans", "scanning", "scanner", "portscan", "netscan", "nmap"],
+        summary: "open ports and devices on your own network",
+        text: "Scan: open ports and devices on your own network (built in, no nmap needed)
+What you can do:
+  scan ports localhost                       100 common ports of this machine
+  scan ports 192.168.1.10                    100 common ports of a device at home
+  scan ports 192.168.1.10 22,80,443          only these ports
+  scan ports 192.168.1.10 8000-8100          a range (up to 1,024 ports per scan)
+  scan 192.168.1.10:22                       short forms also work
+  scan network                               every device on your network (found automatically)
+  scan network 192.168.1.0/24                a range, from /24 (256 addresses) to /32
+How it works: a TCP connect scan, like nmap -sT. For each port Cyore tries to open a connection:
+  it connects → open (closed again at once, nothing is sent); the device refuses → closed;
+  silence for 1 s → filtered (a firewall, or nothing there). 32 ports are tried at a time, so
+  100 ports take a second on a home network. scan network knocks on 8 common ports
+  (80 443 22 445 139 8080 53 62078) of each address, 64 addresses at a time; a device that
+  answers on any of them is up (a /24 takes up to 16 s).
+Uses: Cyore's own portscan and netscan programs (Rust standard library). No root needed.
+You can't: scan public addresses or host names (Cyore cannot check who owns them, and scanning
+  machines you don't own can be illegal), ranges bigger than /24, more than 1,024 ports, UDP,
+  service versions or OS detection. Only scan networks you own or may test.
+If it doesn't work: everything \"filtered\" usually means a firewall or the device is off;
+  \"scan network\" misses devices that ignore all 8 ports (phones asleep, strict firewalls);
+  a scan stops at 2 minutes and reports what it found.",
+    },
+    Topic {
+        name: "shodan",
+        keywords: &["shodan", "internetdb", "vulnerabilities", "vulns", "cve"],
+        summary: "what the internet knows about a public IP",
+        text: "Shodan: what the internet already knows about a public address
+What you can do:
+  shodan 1.1.1.1            open ports, host names, software and known vulnerabilities (CVEs)
+  dns example.com           first find a site's address, then: shodan <that address>
+How it works: Shodan scans the whole internet all the time. Cyore asks its free InternetDB
+  (https://internetdb.shodan.io/<ip>), so the address itself is never contacted: this is
+  passive, and needs no account or key. The answer is shown as a short summary.
+Uses: the Lightpanda browser with Cyore's fixed safe flags (help web).
+You can't: look up private addresses (192.168.x, 10.x: use scan ports), host names (use dns
+  first), or IPv6. The data can be days old.
+If it doesn't work: \"no information\" means Shodan has not seen anything open there; a missing
+  Lightpanda is reported with how to install it.",
+    },
+    Topic {
+        name: "web",
+        keywords: &["web", "wikipedia", "lightpanda", "browse"],
+        summary: "Wikipedia search and reading web pages",
+        text: "Web: look things up and read pages
+What you can do:
+  web rust programming language        searches English Wikipedia and shows the best article
+  search the web for cats & dogs       the same
+  web open https://example.com         reads one page (example.com alone works too)
+How it works: Lightpanda, a small headless browser, loads the page and prints it as text;
+  Cyore removes links, table marks and citation numbers so it reads cleanly. Wikipedia is used
+  because general search engines forbid bots.
+Uses: lightpanda (install it from https://lightpanda.io/), always with the same flags: obey
+  each site's robots.txt, never open private network addresses, stop on HTTP errors, wait up to
+  20 s, keep at most 20 KB. Web commands get 30 s.
+You can't: log in, fill forms, run site scripts, download files, or open file:// or local
+  addresses. Only http(s) pages.
+If it doesn't work: \"RobotsBlocked\" means the site forbids bots; \"The site answered HTTP 404\"
+  means the page does not exist; an empty page means the site did not answer in time (try again).",
+    },
+    Topic {
+        name: "whois",
+        keywords: &["whois", "registrar"],
+        summary: "who registered a domain or holds an IP",
+        text: "Whois: who registered a domain, or who holds an IP address block
+What you can do:
+  whois example.com                     registrar, dates, name servers
+  whois https://www.example.com/page    the same (the link is reduced to example.com)
+  whois bbc.co.uk                       country domains too
+  whois 8.8.8.8                         the network and organisation that hold an address
+How it works: the whois protocol (port 43). Cyore asks IANA which registry handles the name or
+  address, then asks that registry, and cuts the long terms of use at the end.
+Uses: Cyore's own whois program (Rust standard library); no whois tool needed.
+You can't: look up several names at once, or private addresses (they belong to nobody).
+If it doesn't work: many registries hide personal details (GDPR); some country domains have no
+  public whois server; \"could not get an answer\" means the network or the server is down.",
+    },
+    Topic {
+        name: "map",
+        keywords: &["map", "maps", "openstreetmap"],
+        summary: "a map link for a place",
+        text: "Map: a link to a place on OpenStreetMap
+Example: map Dhaka → https://www.openstreetmap.org/search?query=Dhaka
+How it works: Cyore only prints the link; open it in your browser. OpenStreetMap's search
+  services forbid bots, so Cyore does not fetch it. Nothing is contacted.",
+    },
+    Topic {
+        name: "dork",
+        keywords: &["dork", "dorks", "dorking", "google"],
+        summary: "a Google link with search operators",
+        text: "Dork: a Google search link with operators
+Examples: dork site:example.com filetype:pdf · dork intitle:\"index of\" site:example.com
+How it works: Cyore builds the link and prints it; open it in your browser. Google forbids bots,
+  so nothing is fetched or contacted. Operators: site:, filetype:, intitle:, inurl:, \"exact\".",
+    },
+    Topic {
+        name: "shortcuts",
+        keywords: &["shortcut", "shortcuts", "teach", "forget", "alias", "aliases"],
+        summary: "your own phrases for commands",
+        text: "Shortcuts: your own phrases
+  teach deploy site = git push origin main     save a phrase
+  deploy site                                  propose its command (you still answer y)
+  shortcuts                                    list them
+  forget deploy site                           remove one
+How it works: saved in ~/.config/cyore/shortcuts.txt. A command is saved only if the safety
+  check accepts it, and it is checked again every time, so editing the file cannot get around
+  the rules. A phrase may not hide a built-in (help, cd, scan ports, web, …).",
+    },
+    Topic {
+        name: "history",
+        keywords: &["history", "again"],
+        summary: "what you ran, and running it again",
+        text: "History and again
+  history     the last 20 commands and what happened to each (ok, declined, failed…)
+  again       propose the last command again (also: repeat, !!); you confirm it again
+History lasts until you quit.",
+    },
+    Topic {
+        name: "brains",
+        keywords: &["brain", "brains", "transformer"],
+        summary: "the two models that read your requests",
+        text: "Brains: the two models that read plain English
+  cyore                        the joint model (default): better at refusing what it can't do
+  cyore --brain transformer    the tiny transformer: understands more everyday phrasings
+Both are built into the one cyore file, run on the CPU, and need no internet or outside AI.
+Neither can run anything: they propose, the safety check decides, you answer y.",
+    },
+    Topic {
+        name: "safety",
+        keywords: &["safety", "allowlist", "blocklist"],
+        summary: "what Cyore will never do",
+        text: "Safety: what Cyore will never do
+  - Run anything without showing it and getting your y (cd excepted: it runs nothing).
+  - Run a program that is not on the allowlist (help commands), or rm, sudo, su, dd, mkfs,
+    shutdown, reboot, halt, poweroff, whatever the model says.
+  - Use a shell: no pipes, redirection, && or $( ); every argument is passed as is.
+  - Scan public addresses or host names; reach the internet except through web/shodan
+    (Lightpanda with fixed safe flags), whois, and git clone/fetch/pull/push you typed.
+  - Let a value from your sentence become an option (a folder named -delete is refused).
+Every command has a time limit (10 s by default, --timeout) and its output is capped.",
+    },
+];
+
+/// The topic `name` names exactly, if any.
+pub fn topic(name: &str) -> Option<&'static Topic> {
+    let name = name
+        .trim()
+        .trim_end_matches(['?', '!', '.'])
+        .to_ascii_lowercase();
+    TOPICS
+        .iter()
+        .find(|t| t.name == name || t.keywords.contains(&name.as_str()))
+}
+
+/// Words that make a step a question about how to use something.
+const QUESTION_STARTS: &[&str] = &[
+    "help",
+    "how",
+    "what",
+    "which",
+    "explain",
+    "tell me about",
+    "teach me",
+    "show me how",
+    "usage",
+    "examples",
+    "can i",
+    "can you",
+    "where can i",
+    "is there",
+];
+
+/// If `step` asks for help on a topic, the topic. Recognised forms:
+///   help scan · scan help · scan --help · scan -h · scan?
+///   a question with a topic word: "how do I scan ports", "what can I do with shodan".
+/// A step must look like a question, so requests such as "scan ports localhost" or "web rust"
+/// are left to their tools.
+pub fn asked_topic(step: &str) -> Option<&'static Topic> {
+    let lower = step.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("help ") {
+        return topic(rest).or_else(|| keyword_topic(rest));
+    }
+    for suffix in [" help", " --help", " -h", "?"] {
+        if let Some(t) = lower.strip_suffix(suffix).and_then(topic) {
+            return Some(t);
+        }
+    }
+    let question = QUESTION_STARTS
+        .iter()
+        .any(|q| lower == *q || lower.starts_with(&format!("{q} ")));
+    if question {
+        keyword_topic(&lower)
+    } else {
+        None
+    }
+}
+
+/// The first topic one of whose keywords is a whole word of `text`.
+pub fn keyword_topic(text: &str) -> Option<&'static Topic> {
+    // Whole words split at spaces, with punctuation trimmed from their ends, so "google.com" is
+    // one word and does not match the keyword "google".
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
+    // Specific topics first: "tools" and "commands" are broad words that often appear in a
+    // question about something else ("which commands does scan use").
+    let broad = ["tools", "commands", "requests"];
+    let pick = |specific: bool| {
+        TOPICS.iter().find(|t| {
+            broad.contains(&t.name) != specific
+                && t.keywords.iter().any(|k| words.iter().any(|w| w == k))
+        })
+    };
+    pick(true).or_else(|| pick(false))
+}
+
+/// The list of topics for the end of the overview.
+pub fn topic_list() -> String {
+    TOPICS
+        .iter()
+        .map(|t| format!("  help {:<10} {}", t.name, t.summary))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(step: &str) -> Option<&'static str> {
+        asked_topic(step).map(|t| t.name)
+    }
+
+    #[test]
+    fn test_asked_topic() {
+        assert_eq!(name("help scan"), Some("scan"));
+        assert_eq!(name("help nmap"), Some("scan"));
+        assert_eq!(name("scan help"), Some("scan"));
+        assert_eq!(name("shodan --help"), Some("shodan"));
+        assert_eq!(name("web?"), Some("web"));
+        assert_eq!(name("how do I scan ports"), Some("scan"));
+        assert_eq!(name("what can i do with shodan"), Some("shodan"));
+        assert_eq!(name("what tools can I use for what"), Some("tools"));
+        assert_eq!(name("which commands does scan use"), Some("scan"));
+        assert_eq!(name("how does whois work"), Some("whois"));
+        assert_eq!(name("explain the web tool"), Some("web"));
+        // Requests, not questions: left to their tools and the model.
+        assert_eq!(name("scan ports localhost"), None);
+        assert_eq!(name("web rust"), None);
+        assert_eq!(name("show the files"), None);
+        assert_eq!(name("help"), None);
+    }
+
+    /// No sentence the dataset can produce is taken from the model as a help question.
+    #[test]
+    fn test_dataset_sentences_are_not_help_questions() {
+        use dataset::catalog::{ABOUT_CYORE, INTENTS, POOLS};
+        use dataset::grammar::expand;
+        let fill = |sentence: &str| {
+            let mut out = sentence.to_string();
+            for pool in POOLS {
+                out = out.replace(&format!("{{{}}}", pool.name), pool.train[0]);
+            }
+            out
+        };
+        let mut wrong = Vec::new();
+        for intent in INTENTS.iter().filter(|i| i.name != ABOUT_CYORE) {
+            for line in intent.phrasings {
+                let body = line
+                    .strip_prefix("do: ")
+                    .or_else(|| line.strip_prefix("ask: "))
+                    .unwrap_or(line);
+                for sentence in expand(body).unwrap().into_iter().map(|s| fill(&s)) {
+                    if let Some(t) = asked_topic(&sentence) {
+                        wrong.push(format!("{}: \"{sentence}\" → help {}", intent.name, t.name));
+                    }
+                }
+            }
+            // Development sentences too (test sentences are for reporting only).
+            for sentence in intent.dev.iter().map(|s| fill(s)) {
+                if let Some(t) = asked_topic(&sentence) {
+                    wrong.push(format!("{}: \"{sentence}\" → help {}", intent.name, t.name));
+                }
+            }
+        }
+        wrong.dedup();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn test_every_topic_is_reachable_and_listed() {
+        for t in TOPICS {
+            assert_eq!(topic(t.name).map(|x| x.name), Some(t.name));
+            assert!(topic_list().contains(&format!("help {}", t.name)));
+            assert!(!t.text.is_empty() && !t.summary.is_empty());
+        }
+    }
+}

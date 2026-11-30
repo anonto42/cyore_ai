@@ -3,7 +3,12 @@
 //
 // Each top-level domain (.com, .org, .bd, …) has its own whois server, so the lookup takes two
 // steps: ask IANA's server which server handles the top-level domain (its answer has a line
-// "refer: whois.verisign-grs.com"), then ask that server about the domain.
+// "refer: whois.verisign-grs.com"), then ask that server about the domain. IP addresses work
+// the same way: IANA refers 8.8.8.8 to ARIN, the registry for that block.
+//
+// A few registries are not named by IANA at all (.uk has empty `refer:` and `whois:` lines), so
+// a short table fills in those. And registries end their answers with pages of terms of use,
+// which are cut after the ">>> Last update" line that marks the end of the record.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -47,13 +52,58 @@ pub fn query(
     }))
 }
 
-/// The server named on IANA's `refer:` line, if it is a plain domain name. Anything else is
-/// ignored, so a strange answer cannot make Cyore connect somewhere odd.
+/// Registries that IANA's answer does not name, by top-level domain.
+const KNOWN_SERVERS: &[(&str, &str)] = &[("uk", "whois.nic.uk")];
+
+/// The server named on IANA's `refer:` line, else on its `whois:` line, if it is a plain domain
+/// name. Anything else is ignored, so a strange answer cannot make Cyore connect somewhere odd.
 pub fn parse_refer(answer: &str) -> Option<String> {
-    answer.lines().find_map(|line| {
-        let server = line.strip_prefix("refer:")?.trim();
-        is_domain(server).then(|| server.to_string())
+    ["refer:", "whois:"].iter().find_map(|key| {
+        answer.lines().find_map(|line| {
+            let server = line.strip_prefix(key)?.trim();
+            is_domain(server).then(|| server.to_string())
+        })
     })
+}
+
+/// The registry for `name` when IANA names none: from `KNOWN_SERVERS`, by top-level domain.
+fn known_server(name: &str) -> Option<&'static str> {
+    let tld = name.rsplit('.').next()?.to_ascii_lowercase();
+    KNOWN_SERVERS
+        .iter()
+        .find(|(t, _)| *t == tld)
+        .map(|(_, server)| *server)
+}
+
+/// Cut the terms of use after the record: keep everything up to and including the line that
+/// starts with ">>>" (">>> Last update of WHOIS database: … <<<"), then a one-line note.
+/// Comment lines (`#`, used by ARIN and others for their copyright banner) are dropped too, and
+/// runs of blank lines become one.
+pub fn trim_notice(answer: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for line in answer.lines() {
+        if line.starts_with('#')
+            || (line.trim().is_empty() && kept.last().is_none_or(|l| l.trim().is_empty()))
+        {
+            continue;
+        }
+        kept.push(line);
+        if line.trim_start().starts_with(">>>") {
+            let after = answer
+                .lines()
+                .skip_while(|l| !l.trim_start().starts_with(">>>"))
+                .skip(1)
+                .any(|l| !l.trim().is_empty());
+            if after {
+                kept.push("");
+                kept.push("% (the registry's terms of use are not shown)");
+            }
+            break;
+        }
+    }
+    let mut out = kept.join("\n");
+    out.push('\n');
+    out
 }
 
 /// The built-in program: the two-step lookup.
@@ -67,10 +117,14 @@ pub fn run(domain: &str, deadline: Instant) -> Output {
         Ok(answer) => answer,
         Err(e) => return Output::failed(e),
     };
-    match parse_refer(&iana_answer) {
-        Some(server) => match step(&server) {
+    let referral = parse_refer(&iana_answer)
+        .map(|server| (server, "says"))
+        .or_else(|| known_server(domain).map(|server| (server.to_string(), "names no server;")));
+    match referral {
+        Some((server, how)) => match step(&server) {
             Ok(answer) => Output::ok(format!(
-                "% {IANA} says {server} handles this domain; its answer:\n\n{answer}"
+                "% {IANA} {how} {server} handles {domain}; its answer:\n\n{}",
+                trim_notice(&answer)
             )),
             Err(e) => Output::failed(e),
         },
@@ -130,5 +184,28 @@ mod tests {
         // Not a plain domain name: ignored.
         assert_eq!(parse_refer("refer: 10.0.0.1:4444\n"), None);
         assert_eq!(parse_refer("refer: -x.example\n"), None);
+        // An empty `refer:` falls back to the `whois:` line.
+        assert_eq!(
+            parse_refer("refer:        \nwhois:        whois.nic.example\n").as_deref(),
+            Some("whois.nic.example")
+        );
+        assert_eq!(parse_refer("refer:   \nwhois:   \n"), None);
+    }
+
+    #[test]
+    fn test_known_servers_and_notice() {
+        assert_eq!(known_server("bbc.co.uk"), Some("whois.nic.uk"));
+        assert_eq!(known_server("example.com"), None);
+        let answer = "Domain Name: X\n>>> Last update of whois database: now <<<\n\nNOTICE: long terms\nmore\n";
+        let trimmed = trim_notice(answer);
+        assert!(trimmed.contains(">>> Last update"), "{trimmed}");
+        assert!(!trimmed.contains("NOTICE"), "{trimmed}");
+        assert!(trimmed.contains("terms of use are not shown"), "{trimmed}");
+        // Without a ">>>" line nothing is cut; comment banners and blank runs go.
+        assert_eq!(trim_notice("a\nb\n"), "a\nb\n");
+        assert_eq!(
+            trim_notice("#\n# (c) ARIN\n\n\nNetRange: x\n\n\nOrg: y\n"),
+            "NetRange: x\n\nOrg: y\n"
+        );
     }
 }

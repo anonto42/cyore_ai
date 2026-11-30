@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::catalog::{
     ASK_PREFIXES, DISPLAY_VERBS, DO_PREFIXES, DO_SUFFIXES, PERSONAL_NOUNS, SYNONYMS, SlotPool,
+    UNKNOWN,
 };
 use crate::random::Rng;
 use crate::template::SlotKind;
@@ -300,7 +301,10 @@ pub fn build_example(
     })
 }
 
-/// Training examples: `per_intent` per intent where possible, no duplicate texts, shuffled.
+/// How many times `per_intent` the `unknown` intent gets.
+pub const UNKNOWN_FACTOR: usize = 2;
+
+/// Training examples: `per_intent` per intent (`unknown`: `UNKNOWN_FACTOR` times that) where possible, no duplicate texts, shuffled.
 /// `held_out` holds the development and test texts: a generated sentence that happens to equal
 /// one of them word for word (compared lowercased) is skipped, so held-out sets stay unseen.
 pub fn generate_train(
@@ -313,9 +317,18 @@ pub fn generate_train(
     let mut seen: HashSet<String> = held_out.iter().map(|e| e.text.to_lowercase()).collect();
     let mut examples = Vec::new();
     for intent in intents {
+        // `unknown` is a catch-all: chit-chat, other apps, destructive actions and look-alikes
+        // of real commands. It has far more variety than any one command, so it gets more
+        // examples; otherwise each kind of out-of-scope request is seen only a few times and the
+        // model guesses a command instead (add-model-knowledge).
+        let wanted = if intent.name == UNKNOWN {
+            per_intent * UNKNOWN_FACTOR
+        } else {
+            per_intent
+        };
         let mut made = 0;
         let mut attempts = 0;
-        while made < per_intent && attempts < per_intent * MAX_ATTEMPTS_PER_EXAMPLE {
+        while made < wanted && attempts < wanted * MAX_ATTEMPTS_PER_EXAMPLE {
             attempts += 1;
             // Line first, then one of its expansions (see Prepared::lines).
             let line = rng.choose(&intent.lines);
@@ -491,7 +504,10 @@ mod tests {
     fn test_per_intent_count_and_no_duplicates() {
         let (intents, pools) = real();
         let train = generate_train(&intents, pools, 30, &[], &mut Rng::new(7)).unwrap();
-        assert_eq!(train.len(), 30 * intents.len());
+        // Every intent gets 30, except `unknown`, which gets UNKNOWN_FACTOR times as many.
+        assert_eq!(train.len(), 30 * (intents.len() - 1) + 30 * UNKNOWN_FACTOR);
+        let unknown = train.iter().filter(|e| e.intent == UNKNOWN).count();
+        assert_eq!(unknown, 30 * UNKNOWN_FACTOR);
         let unique: HashSet<String> = train.iter().map(|e| e.text.to_lowercase()).collect();
         assert_eq!(unique.len(), train.len());
     }

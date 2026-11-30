@@ -145,8 +145,22 @@ pub const WEB_FLAGS: &[&str] = &[
     "20000",
 ];
 
+/// The Windows programs on the allowlist (windows.rs translates to them). Each is allowed only
+/// in its exact read-only form (`check_windows`).
+pub const WINDOWS_PROGRAMS: &[&str] = &[
+    "route",
+    "ipconfig",
+    "netstat",
+    "tasklist",
+    "systeminfo",
+    "nslookup",
+    "where",
+    "certutil",
+    "findstr",
+];
+
 /// Always refused as a program, whatever the allowlist says (defence in depth).
-const BLOCKED_PROGRAMS: &[&str] = &[
+pub(crate) const BLOCKED_PROGRAMS: &[&str] = &[
     "rm", "mkfs", "dd", "shutdown", "reboot", "halt", "poweroff", "sudo", "su",
 ];
 /// Always refused anywhere in the command.
@@ -301,12 +315,68 @@ pub fn is_domain(name: &str) -> bool {
         })
 }
 
-/// The built-in scanners take exactly one private target; `portscan` a single address
-/// (`netscan` is the tool for ranges).
-fn check_scan(program: &str, args: &[&str]) -> Result<(), Refusal> {
-    let [target] = args else {
-        return Err(Refusal(format!("{program} takes exactly one target")));
+/// Most ports one `portscan` may try. Even if a firewall silently drops every probe, 1,024
+/// ports at 32 at a time and 1 s each finish in about 32 s, well inside the scan time limit.
+pub const MAX_SCAN_PORTS: usize = 1024;
+
+/// Parse a port list such as `22`, `22,80,443`, `8000-8100` or `1-1024,3306` into ports
+/// (sorted, no duplicates). Only digits, commas and dashes; each port 1–65535; at most
+/// `MAX_SCAN_PORTS` ports in all.
+pub fn parse_ports(spec: &str) -> Result<Vec<u16>, String> {
+    let bad = || {
+        format!(
+            "\"{spec}\" is not a port list: use numbers 1-65535, commas and ranges, e.g. 22,80,8000-8100"
+        )
     };
+    if spec.is_empty()
+        || !spec
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b',' || b == b'-')
+    {
+        return Err(bad());
+    }
+    let mut ports = std::collections::BTreeSet::new();
+    for part in spec.split(',') {
+        let (low, high) = match part.split_once('-') {
+            Some((low, high)) => (low, high),
+            None => (part, part),
+        };
+        let low: u16 = low.parse().map_err(|_| bad())?;
+        let high: u16 = high.parse().map_err(|_| bad())?;
+        if low == 0 || low > high {
+            return Err(bad());
+        }
+        // Count before collecting, so `1-65535` is refused without building a huge set.
+        if ports.len() + usize::from(high - low) + 1 > MAX_SCAN_PORTS {
+            return Err(format!(
+                "\"{spec}\" is more than {MAX_SCAN_PORTS} ports; scan a smaller list or range"
+            ));
+        }
+        ports.extend(low..=high);
+    }
+    Ok(ports.into_iter().collect())
+}
+
+/// The built-in scanners take one private target; `portscan` a single address and optionally a
+/// port list (`netscan` is the tool for ranges).
+fn check_scan(program: &str, args: &[&str]) -> Result<(), Refusal> {
+    let (target, ports) = match (program, args) {
+        (_, [target]) => (target, None),
+        ("portscan", [target, ports]) => (target, Some(ports)),
+        _ => {
+            return Err(Refusal(format!(
+                "{program} takes exactly one target{}",
+                if program == "portscan" {
+                    " and, optionally, a port list"
+                } else {
+                    ""
+                }
+            )));
+        }
+    };
+    if let Some(ports) = ports {
+        parse_ports(ports).map_err(Refusal)?;
+    }
     if program == "portscan" && target.contains('/') {
         return Err(Refusal(
             "portscan takes one address; use \"scan network\" for a range".to_string(),
@@ -321,9 +391,10 @@ fn check_scan(program: &str, args: &[&str]) -> Result<(), Refusal> {
 /// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
-        [domain] if is_domain(domain) => Ok(()),
+        [name] if is_domain(name) || name.parse::<Ipv4Addr>().is_ok() => Ok(()),
         _ => Err(Refusal(
-            "whois may only look up one plain domain name, such as example.com".to_string(),
+            "whois may only look up one plain domain name (example.com) or IPv4 address"
+                .to_string(),
         )),
     }
 }
@@ -365,13 +436,24 @@ pub fn check(
         "lightpanda" => check_lightpanda(args)?,
         "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
-        "route" | "ipconfig" | "netstat" | "tasklist" | "systeminfo" | "nslookup" | "where"
-        | "certutil" | "findstr" => check_windows(program, args)?,
+        p if WINDOWS_PROGRAMS.contains(&p) => check_windows(program, args)?,
         _ => {}
     }
-    // 4. No shell syntax.
-    if let Some(m) = SHELL_METACHARACTERS.iter().find(|m| joined.contains(*m)) {
+    // 4. No shell syntax. One exception: `&` inside the URL that `lightpanda` fetches, where it
+    // separates query parameters (`?a=1&b=2`). No shell ever sees the URL (the program gets it
+    // as one argument), and `check_lightpanda` has already accepted it as one http(s) URL.
+    let url_ampersand = program == "lightpanda";
+    let shell_syntax = |text: &str| {
+        SHELL_METACHARACTERS
+            .iter()
+            .find(|m| text.contains(*m) && !(url_ampersand && **m == "&"))
+            .copied()
+    };
+    if let Some(m) = shell_syntax(&joined) {
         return Err(Refusal(format!("the command contains shell syntax `{m}`")));
+    }
+    if url_ampersand && words[..words.len() - 1].iter().any(|w| w.contains('&')) {
+        return Err(Refusal("the command contains shell syntax `&`".to_string()));
     }
     // 5. Option injection: a value from the request must not be read as an option.
     if let Some((name, value)) = slots.iter().find(|(_, v)| v.starts_with('-')) {
@@ -514,8 +596,16 @@ mod tests {
 
     #[test]
     fn test_lightpanda_url_with_shell_syntax_refused() {
-        let err = refused(&web_command("https://example.com/?a=1&b=2"), &no_slots());
-        assert!(err.contains("shell syntax `&`"), "{err}");
+        // `&` between query parameters is allowed (test_ampersand_only_inside_a_web_url), but
+        // the rest of the shell syntax is not.
+        for url in [
+            "https://example.com/?a=1;b",
+            "https://example.com/$(id)",
+            "https://e.com/`x`",
+        ] {
+            let err = refused(&web_command(url), &no_slots());
+            assert!(err.contains("shell syntax"), "{url}: {err}");
+        }
     }
 
     #[test]
@@ -577,12 +667,59 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_ports() {
+        assert_eq!(parse_ports("22").unwrap(), [22]);
+        assert_eq!(parse_ports("80,22,80").unwrap(), [22, 80]);
+        assert_eq!(parse_ports("8000-8002,22").unwrap(), [22, 8000, 8001, 8002]);
+        assert_eq!(parse_ports("1-1024").unwrap().len(), 1024);
+        for bad in [
+            "", "0", "abc", "22;rm", "-5", "5-", "9-1", "70000", "22,,80",
+        ] {
+            assert!(parse_ports(bad).is_err(), "{bad}");
+        }
+        assert!(
+            parse_ports("1-1025")
+                .unwrap_err()
+                .contains("more than 1024")
+        );
+    }
+
+    #[test]
+    fn test_whois_takes_a_domain_or_ipv4() {
+        assert!(check("whois example.com", &no_slots(), None).is_ok());
+        assert!(check("whois 8.8.8.8", &no_slots(), None).is_ok());
+        assert!(check("whois -h evil.example example.com", &no_slots(), None).is_err());
+        assert!(check("whois 8.8.8.8/24", &no_slots(), None).is_err());
+    }
+
+    /// `&` may join query parameters inside the fetched URL, and nowhere else.
+    #[test]
+    fn test_ampersand_only_inside_a_web_url() {
+        let url = format!(
+            "lightpanda {} https://a.example/?x=1&y=2",
+            WEB_FLAGS.join(" ")
+        );
+        assert!(check(&url, &no_slots(), None).is_ok());
+        assert!(refused("ls &", &no_slots()).contains("shell syntax `&`"));
+        let pipe = format!(
+            "lightpanda {} https://a.example/?x=1|y",
+            WEB_FLAGS.join(" ")
+        );
+        assert!(refused(&pipe, &no_slots()).contains("shell syntax `|`"));
+    }
+
+    #[test]
     fn test_builtin_scan_rules() {
         assert!(check("portscan 192.168.1.10", &no_slots(), None).is_ok());
         assert!(check("portscan localhost", &no_slots(), None).is_ok());
+        assert!(check("portscan 192.168.1.10 22,80,8000-8100", &no_slots(), None).is_ok());
         assert!(check("netscan 192.168.1.0/24", &no_slots(), None).is_ok());
         for (command, why) in [
-            ("portscan 192.168.1.10 192.168.1.11", "exactly one target"),
+            ("portscan 192.168.1.10 192.168.1.11", "not a port list"),
+            ("portscan 192.168.1.10 0-5", "not a port list"),
+            ("portscan 192.168.1.10 1-65535", "more than 1024 ports"),
+            ("portscan 192.168.1.10 22 80", "exactly one target"),
+            ("netscan 192.168.1.0/24 22", "exactly one target"),
             ("portscan", "exactly one target"),
             ("portscan 192.168.1.0/24", "use \"scan network\""),
             ("portscan 8.8.8.8", "public address"),
@@ -672,6 +809,10 @@ mod tests {
             let Some(source) = intent.command else {
                 continue;
             };
+            // `cyore help` is answered by the agent itself and never run.
+            if intent.name == dataset::catalog::ABOUT_CYORE {
+                continue;
+            }
             let template = Template::parse(source).unwrap();
             assert!(
                 ALLOWLIST.contains(&template.program()),

@@ -68,6 +68,8 @@ version = "0.7.0"
 dependencies = [
  "dataset",
  "intent",
+ "libc",
+ "serde_json",
 ]
 
 [[package]]

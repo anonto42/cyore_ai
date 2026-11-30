@@ -11,9 +11,9 @@
 
 use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::memory::{Entry, Memory, Outcome};
 use crate::runner::{Captured, RunOutcome, Runner};
@@ -21,9 +21,10 @@ use crate::safety::check;
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::steps::split_steps;
 use crate::tools::{
-    AgainTool, Decision, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal,
-    QuitTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
+    AgainTool, CdTool, CommandTool, Decision, HelpTool, HistoryTool, Interpreter, LinkTool,
+    ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
+use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
 
 /// A web page takes 5–10 s to load, so web commands get at least this long.
@@ -33,15 +34,93 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 /// Two whois servers, up to 10 s each.
 const WHOIS_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The timeout for a checked program: slow programs get at least their minimum, or more if
-/// `--timeout` is larger. Decided by program, not by tool, so a command repeated with `again`
-/// gets the same time.
-fn timeout_for(program: &str, configured: Duration) -> Duration {
+/// Cloning or pushing a repository can take minutes on a slow link.
+const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
+/// Commands that ran at least this long show `took …` in the next prompt (like starship).
+const SHOW_TOOK_AFTER: Duration = Duration::from_secs(2);
+
+/// The timeout for a checked command: slow programs get at least their minimum, or more if
+/// `--timeout` is larger. Decided by the command, not by tool, so a command repeated with
+/// `again` gets the same time.
+fn timeout_for(program: &str, args: &[String], configured: Duration) -> Duration {
     match program {
         "lightpanda" => configured.max(WEB_TIMEOUT),
         "portscan" | "netscan" => configured.max(SCAN_TIMEOUT),
         "whois" => configured.max(WHOIS_TIMEOUT),
+        "git"
+            if args
+                .first()
+                .is_some_and(|a| ["clone", "fetch", "pull", "push"].contains(&a.as_str())) =>
+        {
+            configured.max(GIT_NETWORK_TIMEOUT)
+        }
         _ => configured,
+    }
+}
+
+/// The request kinds the model knows (from the dataset catalog, so the list is always current),
+/// as an indented, comma-separated block.
+fn request_kinds() -> (usize, String) {
+    use dataset::catalog::{ABOUT_CYORE, INTENTS, UNKNOWN};
+    let kinds: Vec<String> = INTENTS
+        .iter()
+        .filter(|i| i.name != UNKNOWN && i.name != ABOUT_CYORE)
+        .map(|i| i.name.replace('_', " "))
+        .collect();
+    let text = format!(
+        "The {} kinds of requests I know:\n  {}",
+        kinds.len(),
+        kinds.join(", ")
+    );
+    (kinds.len(), text)
+}
+
+/// The help overview: how many tools and request kinds Cyore has, one line per area with
+/// examples, every tool's own line, and the topics for `help <topic>`.
+fn help_text(tool_lines: &[String]) -> String {
+    let (kinds, _) = request_kinds();
+    let tools = tool_lines
+        .iter()
+        .map(|l| format!("  - {l}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "I have {} tools and understand {kinds} kinds of requests.
+  Ask in plain English   show the files in Downloads · how much disk space is left
+  Type a command         ls -la · git status · cd ..
+  Your own network       scan ports localhost · scan network
+  Internet lookups       shodan 1.1.1.1 · whois example.com · web rust language
+  Links                  map Dhaka · dork site:example.com filetype:pdf
+  Shortcuts and memory   teach <phrase> = <command> · history · again
+Every tool:
+{tools}
+Learn more (or ask, e.g. \"how do I scan ports?\"):
+{}
+Join several requests with \"then\" or \";\". Every command is shown and runs only after you answer y.",
+        tool_lines.len(),
+        crate::help::topic_list()
+    )
+}
+
+/// `4s`, `1m 5s`: how long the last request's commands ran.
+fn format_took(took: Duration) -> String {
+    let secs = took.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
+}
+
+/// The folder as the prompt shows it: the home folder becomes `~`.
+fn display_dir(dir: &Path, home: Option<&str>) -> String {
+    match home
+        .filter(|h| !h.is_empty())
+        .and_then(|h| dir.strip_prefix(h).ok())
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => dir.display().to_string(),
     }
 }
 
@@ -66,6 +145,13 @@ pub struct Settings {
     /// Translate Unix commands to Windows programs before checking them (windows.rs). The
     /// program sets this on Windows; tests set it anywhere.
     pub windows: bool,
+    /// The folder commands run in at start; `cd` changes it.
+    pub cwd: PathBuf,
+    /// Use ANSI colour (only at a terminal, and never when `NO_COLOR` is set).
+    pub color: bool,
+    /// Width to wrap text at: `None` asks the terminal before every request (it can be
+    /// resized); `Some(0)` never wraps (piped output, most tests).
+    pub width: Option<usize>,
 }
 
 /// What happened to one request.
@@ -84,6 +170,16 @@ pub struct Agent<'r> {
     settings: Settings,
     /// Problems found while loading, for the program to show once at start.
     warnings: Vec<String>,
+    /// The folder commands run in. Kept here and handed to the runner, rather than changing the
+    /// whole process's folder, so the state is explicit and tests stay independent.
+    cwd: PathBuf,
+    /// The folder before the last `cd`, for `cd -`.
+    previous_dir: Option<PathBuf>,
+    /// How long the commands of the current request ran (not counting the time spent answering
+    /// `y`), for `took …` in the next prompt.
+    took: Duration,
+    /// The help text, also the answer to "what can you do?".
+    help: String,
 }
 
 impl<'r> Agent<'r> {
@@ -111,33 +207,211 @@ impl<'r> Agent<'r> {
                 store: store.clone(),
             }),
             Box::new(ShortcutTool { store }),
-            // Explicit prefixes ("scan ports …", "web …"), so they go before the model, which
-            // claims everything. None of them claims a sentence from the dataset (tested).
+            // Explicit prefixes ("cd …", "scan ports …", "web …"), so they go before the model,
+            // which claims everything. None of them claims a sentence from the dataset (tested).
+            Box::new(CdTool),
             Box::new(ScanTool),
             Box::new(ShodanTool),
             Box::new(WhoisTool),
             Box::new(LinkTool::map()),
             Box::new(LinkTool::dork()),
             Box::new(WebTool),
+            // A typed command (`ls -la`, `git log`) skips the model, which would rewrite it into
+            // one of its templates. Only claims steps that read like a command (tested).
+            Box::new(CommandTool),
             Box::new(ModelTool { interpreter }),
         ];
         let mut lines = vec!["help: show this list".to_string()];
         lines.extend(tools.iter().map(|t| t.help().to_string()));
-        let text = format!(
-            "Things I understand:\n{}\nJoin several requests with \"then\" or \";\". Every command is shown and needs your \"y\" before it runs.",
-            lines
-                .iter()
-                .map(|l| format!("  - {l}"))
-                .collect::<Vec<_>>()
-                .join("\n")
+        let text = help_text(&lines);
+        tools.insert(
+            0,
+            Box::new(HelpTool {
+                text: text.clone(),
+                kinds: request_kinds().1,
+            }),
         );
-        tools.insert(0, Box::new(HelpTool { text }));
         Agent {
             tools,
             runner,
             memory: Memory::default(),
+            cwd: settings.cwd.clone(),
             settings,
             warnings,
+            previous_dir: None,
+            took: Duration::ZERO,
+            help: text,
+        }
+    }
+
+    /// The folder commands run in.
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// The welcome box shown once at an interactive start.
+    pub fn banner(&self, brain: &str) -> String {
+        let mut lines = vec![
+            "Type plain English or a command.".to_string(),
+            String::new(),
+            format!("brain: {brain}"),
+            format!(
+                "cwd:   {}",
+                display_dir(&self.cwd, self.settings.home.as_deref())
+            ),
+        ];
+        if self.settings.dry_run {
+            lines.push("dry run: nothing will be executed".to_string());
+        }
+        lines.push(String::new());
+        lines.push("Nothing runs until you answer y.".to_string());
+        self.style().banner(
+            &format!("Cyore v{}", env!("CARGO_PKG_VERSION")),
+            &lines,
+            self.box_width(),
+        )
+    }
+
+    fn style(&self) -> Style {
+        Style {
+            color: self.settings.color,
+            width: self.width(),
+        }
+    }
+
+    /// Columns to wrap at: the setting, or the terminal's width right now (so resizing the
+    /// window works). 0 means never wrap.
+    fn width(&self) -> usize {
+        self.settings.width.unwrap_or_else(terminal_width)
+    }
+
+    /// Columns for the input box's rules, which always need a width.
+    fn box_width(&self) -> usize {
+        match self.width() {
+            0 => 80,
+            w => w,
+        }
+    }
+
+    /// The status line under the input box: where you are and how long the last request's
+    /// commands ran, like the footer of an agent's input box.
+    fn status_line(&self) -> String {
+        let style = self.style();
+        let mut parts = vec![
+            style.accent("cyore"),
+            display_dir(&self.cwd, self.settings.home.as_deref()),
+        ];
+        if self.took >= SHOW_TOOK_AFTER {
+            parts.push(format!("took {}", format_took(self.took)));
+        }
+        if self.settings.dry_run {
+            parts.push("dry run".to_string());
+        }
+        parts.push("help · quit".to_string());
+        format!("  {}", style.dim(&parts.join(" · ")))
+    }
+
+    /// Read one request at a terminal, agent style:
+    ///
+    /// ```text
+    /// ──────────────────────
+    /// > _                      ← you type here
+    /// ──────────────────────
+    ///   cyore · ~/Code · help · quit
+    /// ```
+    ///
+    /// The whole box is drawn first, then the cursor moves back up to the `> ` line (ANSI
+    /// "cursor up"). After Enter, the box is wiped (from its top line to the end of the screen)
+    /// and replaced by a plain `> request` line, so the transcript stays clean. Returns None at
+    /// the end of input.
+    fn read_boxed(
+        &self,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<Option<String>> {
+        let style = self.style();
+        let width = self.box_width();
+        let rule = style.rule(width);
+        write!(
+            out,
+            "\n{rule}\n{} \n{rule}\n{}\x1b[2A\r\x1b[2C",
+            style.bold(">"),
+            self.status_line()
+        )?;
+        out.flush()?;
+        let mut line = String::new();
+        if input.read_line(&mut line)? == 0 {
+            // Ctrl-D: leave the box below and start a fresh line.
+            writeln!(out, "\x1b[2B")?;
+            return Ok(None);
+        }
+        let line = line.trim().to_string();
+        // After Enter the cursor sits on the bottom rule; the top rule is the input's rows + 1 up.
+        let up = input_rows(&line, width) + 1;
+        write!(out, "\x1b[{up}A\r\x1b[J")?;
+        if !line.is_empty() {
+            writeln!(out, "{} {}", style.bold(">"), style.bold(&line))?;
+        }
+        Ok(Some(line))
+    }
+
+    /// `cd`: resolve `target` against the current folder and switch to it if it is a folder.
+    /// Returns false (and says why) if it is not, so the rest of the request is skipped.
+    fn change_dir(&mut self, target: &str, out: &mut dyn Write) -> io::Result<bool> {
+        let home = self.settings.home.as_deref().filter(|h| !h.is_empty());
+        let wanted = if target == "-" {
+            match &self.previous_dir {
+                Some(previous) => previous.clone(),
+                None => {
+                    writeln!(
+                        out,
+                        "{}",
+                        self.style().error("cd: there is no previous folder yet.")
+                    )?;
+                    return Ok(false);
+                }
+            }
+        } else if target == "~" || target.starts_with("~/") {
+            let Some(home) = home else {
+                writeln!(
+                    out,
+                    "{}",
+                    self.style()
+                        .error("cd: I don't know your home folder (HOME is not set).")
+                )?;
+                return Ok(false);
+            };
+            PathBuf::from(home).join(target.trim_start_matches('~').trim_start_matches('/'))
+        } else {
+            // An absolute target replaces the current folder; a relative one is joined to it.
+            self.cwd.join(target)
+        };
+        // canonicalize resolves `..`, `.` and symbolic links, and fails if the path is missing.
+        match std::fs::canonicalize(&wanted) {
+            Ok(dir) if dir.is_dir() => {
+                if target == "-" {
+                    // Like a shell, say where `cd -` went, since you did not type it.
+                    writeln!(out, "{}", self.style().say(&display_dir(&dir, home)))?;
+                }
+                self.previous_dir = Some(std::mem::replace(&mut self.cwd, dir));
+                Ok(true)
+            }
+            Ok(_) => {
+                writeln!(
+                    out,
+                    "{}",
+                    self.style().error(&format!("cd: not a folder: {target}"))
+                )?;
+                Ok(false)
+            }
+            Err(_) => {
+                writeln!(
+                    out,
+                    "{}",
+                    self.style().error(&format!("cd: no such folder: {target}"))
+                )?;
+                Ok(false)
+            }
         }
     }
 
@@ -158,22 +432,22 @@ impl<'r> Agent<'r> {
         prompt: bool,
     ) -> io::Result<()> {
         loop {
-            if prompt {
-                write!(out, "cyore> ")?;
-                out.flush()?;
-            }
-            let mut line = String::new();
-            if input.read_line(&mut line)? == 0 {
-                if prompt {
-                    writeln!(out)?;
+            let line = if prompt {
+                match self.read_boxed(input, out)? {
+                    Some(line) => line,
+                    None => return Ok(()),
                 }
-                return Ok(());
-            }
-            let line = line.trim();
+            } else {
+                let mut line = String::new();
+                if input.read_line(&mut line)? == 0 {
+                    return Ok(());
+                }
+                line.trim().to_string()
+            };
             if line.is_empty() {
                 continue;
             }
-            if self.handle(line, input, out)?.quit {
+            if self.handle(&line, input, out)?.quit {
                 return Ok(());
             }
         }
@@ -188,31 +462,41 @@ impl<'r> Agent<'r> {
         out: &mut dyn Write,
     ) -> io::Result<RequestReport> {
         let mut report = RequestReport::default();
+        self.took = Duration::ZERO;
         let steps = split_steps(request);
         for (i, step) in steps.iter().enumerate() {
             if steps.len() > 1 {
-                writeln!(out, "Step {}/{}: {step}", i + 1, steps.len())?;
+                let header = format!("▸ Step {}/{}: {step}", i + 1, steps.len());
+                writeln!(out, "{}", self.style().dim(&header))?;
             }
-            match self.decide(step) {
-                Decision::Say(text) => writeln!(out, "{text}")?,
+            let ok = match self.decide(step) {
+                Decision::Say(text) => {
+                    writeln!(out, "{}", self.style().say(&text))?;
+                    true
+                }
                 Decision::Quit => {
                     report.quit = true;
                     return Ok(report);
                 }
-                Decision::Propose(proposal) => {
-                    let ok = self.act(&proposal, input, out)?;
-                    if !ok {
-                        report.failed = true;
-                        let remaining = steps.len() - i - 1;
-                        if remaining > 0 {
-                            writeln!(
-                                out,
-                                "Skipped the remaining {remaining} step(s) because this one did not succeed."
-                            )?;
-                        }
-                        break;
-                    }
+                // `cd` runs no program, so there is nothing to confirm; a missing folder still
+                // stops the rest (`cd build then ls` must not list the wrong folder).
+                Decision::ChangeDir(target) => self.change_dir(&target, out)?,
+                Decision::Help => {
+                    writeln!(out, "{}", self.style().say(&self.help))?;
+                    true
                 }
+                Decision::Propose(proposal) => self.act(&proposal, input, out)?,
+            };
+            if !ok {
+                report.failed = true;
+                let remaining = steps.len() - i - 1;
+                if remaining > 0 {
+                    let note = format!(
+                        "Skipped the remaining {remaining} step(s) because this one did not succeed."
+                    );
+                    writeln!(out, "{}", self.style().dim(&note))?;
+                }
+                break;
             }
         }
         Ok(report)
@@ -242,11 +526,11 @@ impl<'r> Agent<'r> {
                 Translation::Same => (proposal.command.clone(), None),
                 Translation::To(command, note) => (command, note),
                 Translation::Unavailable => {
-                    writeln!(
-                        out,
+                    let text = format!(
                         "`{}` is not available on Windows (it needs a Unix tool or a shell).",
                         crate::quoting::display(&proposal.command)
-                    )?;
+                    );
+                    writeln!(out, "{}", self.style().error(&text))?;
                     return Ok(false);
                 }
             }
@@ -256,30 +540,41 @@ impl<'r> Agent<'r> {
         let checked = match check(&command, &proposal.slots, self.settings.home.as_deref()) {
             Ok(checked) => checked,
             Err(refusal) => {
-                writeln!(
-                    out,
+                let text = format!(
                     "Refused `{}`: {refusal}.",
                     crate::quoting::display(&command)
-                )?;
+                );
+                writeln!(out, "{}", self.style().error(&text))?;
                 return Ok(false);
             }
         };
-        match note {
-            Some(note) => writeln!(out, "  $ {checked}        ({}; {note})", proposal.why)?,
-            None => writeln!(out, "  $ {checked}        ({})", proposal.why)?,
-        }
+        let style = self.style();
+        let why = match note {
+            Some(note) => format!("{}; {note}", proposal.why),
+            None => proposal.why.clone(),
+        };
+        writeln!(out, "{}", style.proposal(&checked.to_string(), &why))?;
 
         let (outcome, ok) = if self.settings.dry_run {
-            writeln!(out, "Dry run: not running it.")?;
+            writeln!(
+                out,
+                "{}",
+                style.dim(&style.output("Dry run: not running it."))
+            )?;
             (Outcome::DryRun, true)
-        } else if !confirm(input, out)? {
-            writeln!(out, "Skipped.")?;
+        } else if !confirm(style, input, out)? {
+            writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
             // Declining is the user's choice, not a failure: later steps still run.
             (Outcome::Declined, true)
         } else {
-            let timeout = timeout_for(checked.program(), self.settings.timeout);
-            let result = self.runner.run(&checked, timeout);
-            observe(&result, checked.program(), timeout, out)?;
+            let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
+            let started = Instant::now();
+            let result = self.runner.run(&checked, &self.cwd, timeout);
+            self.took += started.elapsed();
+            // Web pages and Shodan answers are made readable (webtext.rs); only what is shown
+            // changes, never what ran.
+            let result = crate::webtext::present(checked.program(), checked.args(), result);
+            observe(style, &result, checked.program(), timeout, out)?;
             let outcome = match &result {
                 RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
                 RunOutcome::TimedOut { .. } => Outcome::TimedOut,
@@ -297,8 +592,8 @@ impl<'r> Agent<'r> {
 }
 
 /// Ask "Run this? (y/n)". Only `y`/`yes` (any case) counts; end of input means no.
-fn confirm(input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
-    write!(out, "Run this? (y/n) ")?;
+fn confirm(style: Style, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
+    write!(out, "  {} ", style.bold("Run this? (y/n)"))?;
     out.flush()?;
     let mut answer = String::new();
     if input.read_line(&mut answer)? == 0 {
@@ -308,19 +603,33 @@ fn confirm(input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
     Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
-fn show(captured: &Captured, out: &mut dyn Write) -> io::Result<()> {
-    write!(out, "{}", captured.text)?;
+/// One stream's text, plus a note if it was shortened.
+fn shown(captured: &Captured) -> String {
+    let mut text = captured.text.clone();
     if captured.omitted_lines > 0 {
-        writeln!(out, "… {} more line(s) not shown", captured.omitted_lines)?;
+        text.push_str(&format!(
+            "… {} more line(s) not shown\n",
+            captured.omitted_lines
+        ));
     }
     if captured.truncated_bytes {
-        writeln!(out, "… output was too long and was cut")?;
+        text.push_str("… output was too long and was cut\n");
+    }
+    text
+}
+
+/// Show what a command printed (stdout, then stderr) under `⎿`, if anything.
+fn show(style: Style, stdout: &Captured, stderr: &Captured, out: &mut dyn Write) -> io::Result<()> {
+    let text = shown(stdout) + &shown(stderr);
+    if !text.trim().is_empty() {
+        writeln!(out, "{}", style.output(&text))?;
     }
     Ok(())
 }
 
 /// Observe: show what the command printed and how it ended.
 fn observe(
+    style: Style,
     result: &RunOutcome,
     program: &str,
     timeout: Duration,
@@ -332,8 +641,7 @@ fn observe(
             stdout,
             stderr,
         } => {
-            show(stdout, out)?;
-            show(stderr, out)?;
+            show(style, stdout, stderr, out)?;
             // A silent success is worth saying out loud: e.g. Lightpanda prints nothing when a
             // site's robots.txt refuses the page.
             let silent = stdout.text.is_empty() && stderr.text.is_empty();
@@ -341,27 +649,33 @@ fn observe(
                 // Lightpanda also exits 0 with no output when the site never answered.
                 Some(0) if silent && program == "lightpanda" => writeln!(
                     out,
-                    "[done: no output]\nThe page was empty: the site may not have answered in time. Try again with \"again\"."
+                    "{}\n{}",
+                    style.status(true, "done: no output"),
+                    style.say("The page was empty: the site may not have answered in time. Try again with \"again\".")
                 ),
-                Some(0) if silent => writeln!(out, "[done: no output]"),
-                Some(0) => writeln!(out, "[done]"),
-                Some(code) => writeln!(out, "[failed: exit status {code}]"),
-                None => writeln!(out, "[failed: ended by a signal]"),
+                Some(0) if silent => writeln!(out, "{}", style.status(true, "done: no output")),
+                Some(0) => writeln!(out, "{}", style.status(true, "done")),
+                Some(code) => writeln!(
+                    out,
+                    "{}",
+                    style.status(false, &format!("failed: exit status {code}"))
+                ),
+                None => writeln!(out, "{}", style.status(false, "failed: ended by a signal")),
             }
         }
         RunOutcome::TimedOut { stdout, stderr } => {
-            show(stdout, out)?;
-            show(stderr, out)?;
-            writeln!(
-                out,
-                "[stopped: still running after {} s]",
-                timeout.as_secs()
-            )
+            show(style, stdout, stderr, out)?;
+            let text = format!("stopped: still running after {} s", timeout.as_secs());
+            writeln!(out, "{}", style.status(false, &text))
         }
         RunOutcome::FailedToStart(message) => {
-            writeln!(out, "[failed: {message}]")?;
+            writeln!(
+                out,
+                "{}",
+                style.status(false, &format!("failed: {message}"))
+            )?;
             match install_hint(program) {
-                Some(hint) => writeln!(out, "{hint}"),
+                Some(hint) => writeln!(out, "{}", style.say(hint)),
                 None => Ok(()),
             }
         }
@@ -428,6 +742,10 @@ mod tests {
             prediction("disk_space", 0.99, Some("df -h"), &[], None),
         );
         m.insert(
+            "what can you do".into(),
+            prediction("about_cyore", 0.99, Some("cyore help"), &[], None),
+        );
+        m.insert(
             "where am i".into(),
             prediction("current_dir", 0.9, Some("pwd"), &[], None),
         );
@@ -460,14 +778,17 @@ mod tests {
     struct RecordingRunner {
         ran: RefCell<Vec<String>>,
         timeouts: RefCell<Vec<Duration>>,
+        /// The folder each command ran in.
+        dirs: RefCell<Vec<PathBuf>>,
         failing: Vec<&'static str>,
         missing: Vec<&'static str>,
         silent: bool,
     }
 
     impl Runner for RecordingRunner {
-        fn run(&self, command: &CheckedCommand, timeout: Duration) -> RunOutcome {
+        fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome {
             self.ran.borrow_mut().push(command.to_string());
+            self.dirs.borrow_mut().push(cwd.to_path_buf());
             self.timeouts.borrow_mut().push(timeout);
             if self.missing.contains(&command.program()) {
                 return RunOutcome::FailedToStart(format!(
@@ -502,7 +823,171 @@ mod tests {
             home: Some("/home/u".into()),
             shortcuts_file: None,
             windows: false,
+            cwd: PathBuf::from("/home/u"),
+            color: false,
+            width: Some(0),
         }
+    }
+
+    /// A fresh folder tree for `cd` tests: `<root>/src` and `<root>/My Files`, with `home` set
+    /// to the root so `cd ~` works. Returns the settings and the (canonical) root.
+    fn folder_settings() -> (Settings, PathBuf) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "cyore-cd-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("My Files")).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let mut s = settings(false);
+        s.home = Some(root.display().to_string());
+        s.cwd = root.clone();
+        (s, root)
+    }
+
+    fn folder_session(runner: &RecordingRunner, input: &str) -> (String, PathBuf) {
+        let (settings, root) = folder_settings();
+        let mut agent = Agent::new(Box::new(model()), runner, settings);
+        let mut out = Vec::new();
+        agent
+            .run_interactive(&mut input.as_bytes(), &mut out, false)
+            .unwrap();
+        (String::from_utf8(out).unwrap(), root)
+    }
+
+    #[test]
+    fn test_cd_then_command_runs_in_that_folder() {
+        let runner = RecordingRunner::default();
+        let (out, root) = folder_session(&runner, "cd src then pwd\ny\n");
+        // `cd` asks nothing; only `pwd` needs the y.
+        assert_eq!(out.matches("Run this?").count(), 1, "{out}");
+        assert_eq!(*runner.ran.borrow(), ["pwd"]);
+        assert_eq!(*runner.dirs.borrow(), [root.join("src")]);
+    }
+
+    #[test]
+    fn test_cd_variants() {
+        let runner = RecordingRunner::default();
+        let input = "cd \"My Files\"\npwd\ny\ncd ..\npwd\ny\ncd -\ncd ~/src\npwd\ny\ncd\npwd\ny\n";
+        let (out, root) = folder_session(&runner, input);
+        assert_eq!(
+            *runner.dirs.borrow(),
+            [
+                root.join("My Files"),
+                root.clone(),
+                root.join("src"),
+                root.clone()
+            ]
+        );
+        // `cd -` says where it went.
+        assert!(out.contains("~/My Files\n"), "{out}");
+    }
+
+    #[test]
+    fn test_cd_to_a_missing_folder_stops_the_rest() {
+        let runner = RecordingRunner::default();
+        let (out, _) = folder_session(&runner, "cd nowhere then pwd\ncd -\n");
+        assert!(out.contains("cd: no such folder: nowhere"), "{out}");
+        assert!(out.contains("Skipped the remaining 1 step(s)"), "{out}");
+        assert!(out.contains("no previous folder"), "{out}");
+        assert!(runner.ran.borrow().is_empty());
+    }
+
+    #[test]
+    fn test_typed_command_runs_as_typed_after_yes() {
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(
+            &runner,
+            false,
+            "git log --oneline -5\nn\nls -la ~/notes\ny\n",
+        );
+        assert!(
+            out.contains("● git log --oneline -5  (typed command)"),
+            "{out}"
+        );
+        assert!(out.contains("Skipped."), "{out}");
+        // `~` is expanded by the safety check as always.
+        assert_eq!(ran, ["ls -la /home/u/notes"]);
+    }
+
+    #[test]
+    fn test_typed_blocked_and_shell_commands_are_refused() {
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(&runner, false, "rm -rf build\nls | cat\nsudo ls\n");
+        assert!(out.contains("`rm` is blocked"), "{out}");
+        assert!(out.contains("shell syntax `|`"), "{out}");
+        assert!(out.contains("`sudo` is blocked"), "{out}");
+        assert!(!out.contains("Run this?"), "{out}");
+        assert!(ran.is_empty());
+    }
+
+    #[test]
+    fn test_git_network_commands_get_a_long_timeout() {
+        let runner = RecordingRunner::default();
+        session(
+            &runner,
+            false,
+            "git clone https://example.com/repo.git\ny\ngit status\ny\n",
+        );
+        assert_eq!(
+            *runner.timeouts.borrow(),
+            [GIT_NETWORK_TIMEOUT, Duration::from_secs(10)]
+        );
+    }
+
+    #[test]
+    fn test_input_box_and_status_line() {
+        let runner = RecordingRunner::default();
+        let mut s = settings(false);
+        s.cwd = PathBuf::from("/home/u/Code");
+        s.width = Some(40);
+        let mut agent = Agent::new(Box::new(model()), &runner, s);
+        let mut out = Vec::new();
+        agent
+            .run_interactive(&mut "help\nquit\n".as_bytes(), &mut out, true)
+            .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let rule = "─".repeat(40);
+        // The box: a rule, `> `, a rule, the status line, then the cursor goes back up.
+        assert!(
+            out.starts_with(&format!(
+                "\n{rule}\n> \n{rule}\n  cyore · ~/Code · help · quit\x1b[2A"
+            )),
+            "{out:?}"
+        );
+        // After Enter the box is wiped and the request is echoed as `> help`.
+        assert!(out.contains("\x1b[2A\r\x1b[J> help\n● I have "), "{out:?}");
+        assert!(!out.contains("\x1b[1m"), "no colour when color is off");
+    }
+
+    #[test]
+    fn test_banner() {
+        let runner = RecordingRunner::default();
+        let agent = Agent::new(Box::new(model()), &runner, settings(true));
+        let banner = agent.banner("joint model");
+        assert!(banner.starts_with("╭"), "{banner}");
+        assert!(banner.contains("✻ Cyore v"), "{banner}");
+        assert!(banner.contains("cwd:   ~"), "{banner}");
+        assert!(banner.contains("dry run"), "{banner}");
+    }
+
+    #[test]
+    fn test_prompt_helpers() {
+        assert_eq!(display_dir(Path::new("/home/u"), Some("/home/u")), "~");
+        assert_eq!(
+            display_dir(Path::new("/home/u/a/b"), Some("/home/u")),
+            "~/a/b"
+        );
+        assert_eq!(
+            display_dir(Path::new("/home/user2"), Some("/home/u")),
+            "/home/user2"
+        );
+        assert_eq!(display_dir(Path::new("/tmp"), None), "/tmp");
+        assert_eq!(format_took(Duration::from_millis(4200)), "4s");
+        assert_eq!(format_took(Duration::from_secs(65)), "1m 5s");
     }
 
     /// Run a whole interactive session; returns (transcript, commands that ran).
@@ -521,7 +1006,7 @@ mod tests {
         let (text, ran) = session(&runner, false, "show files\ny\n");
         assert_eq!(ran, ["ls -la"]);
         // Shown before the question, and the question before the output.
-        let shown = text.find("$ ls -la").unwrap();
+        let shown = text.find("● ls -la").unwrap();
         let asked = text.find("Run this? (y/n)").unwrap();
         let output = text.find("output of ls -la").unwrap();
         assert!(shown < asked && asked < output, "{text}");
@@ -643,6 +1128,35 @@ mod tests {
         ] {
             assert!(text.contains(&format!("- {word}")), "{text}");
         }
+        // The counts and the request kinds come from the tool list and the catalog.
+        assert!(
+            text.contains("I have ") && text.contains(" tools and understand "),
+            "{text}"
+        );
+        assert!(text.contains("help scan"), "{text}");
+        // The request kinds come from the catalog, in `help requests`.
+        let (requests, _) = session(&runner, false, "help requests\n");
+        assert!(requests.contains("list files, list by size"), "{requests}");
+        assert!(
+            !text.contains("about cyore") && !text.contains("unknown"),
+            "{text}"
+        );
+    }
+
+    /// "what can you do?" is answered with the help, and nothing is proposed or run.
+    #[test]
+    fn test_about_cyore_shows_help() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, false, "what can you do\n");
+        assert!(
+            text.contains("I have ") && text.contains("help scan"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Run this?") && !text.contains("cyore help"),
+            "{text}"
+        );
+        assert!(ran.is_empty());
     }
 
     #[test]
@@ -674,7 +1188,7 @@ mod tests {
         let (text, ran) = session(&runner, true, "web rust programming language\n");
         assert!(ran.is_empty());
         assert!(
-            text.contains("$ lightpanda fetch --obey-robots")
+            text.contains("● lightpanda fetch --obey-robots")
                 && text.contains("Special:Search?search=rust+programming+language"),
             "{text}"
         );
@@ -703,11 +1217,11 @@ mod tests {
     #[test]
     fn test_web_timeout_respects_a_larger_setting_and_again() {
         assert_eq!(
-            timeout_for("lightpanda", Duration::from_secs(60)),
+            timeout_for("lightpanda", &[], Duration::from_secs(60)),
             Duration::from_secs(60)
         );
         assert_eq!(
-            timeout_for("ls", Duration::from_secs(10)),
+            timeout_for("ls", &[], Duration::from_secs(10)),
             Duration::from_secs(10)
         );
         // `again` replays the stored command and still gets the web timeout.
@@ -738,7 +1252,7 @@ mod tests {
             ..Default::default()
         };
         let (text, _) = session(&runner, false, "web rust\ny\nshow files\ny\n");
-        assert_eq!(text.matches("[done: no output]").count(), 2, "{text}");
+        assert_eq!(text.matches("✓ done: no output").count(), 2, "{text}");
         // The retry hint is only for web commands.
         assert_eq!(text.matches("Try again").count(), 1, "{text}");
     }
@@ -768,16 +1282,16 @@ mod tests {
             [Duration::from_secs(120)]
         );
         assert_eq!(
-            timeout_for("netscan", Duration::from_secs(300)),
+            timeout_for("netscan", &[], Duration::from_secs(300)),
             Duration::from_secs(300)
         );
         assert_eq!(
-            timeout_for("whois", Duration::from_secs(10)),
+            timeout_for("whois", &[], Duration::from_secs(10)),
             Duration::from_secs(30)
         );
         // nmap is no longer special (it is not even allowed).
         assert_eq!(
-            timeout_for("nmap", Duration::from_secs(10)),
+            timeout_for("nmap", &[], Duration::from_secs(10)),
             Duration::from_secs(10)
         );
     }
@@ -818,7 +1332,7 @@ mod tests {
             .handle("scan src for TODO", &mut "".as_bytes(), &mut out)
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("$ grep -rn TODO src"), "{text}");
+        assert!(text.contains("● grep -rn TODO src"), "{text}");
     }
 
     #[test]
@@ -910,7 +1424,7 @@ mod tests {
             )
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("$ ls -la \"My Files\""), "{text}");
+        assert!(text.contains("● ls -la \"My Files\""), "{text}");
         assert_eq!(runner.ran.borrow().as_slice(), ["ls -la \"My Files\""]);
 
         // A quoted value the command does not use: nothing is proposed.

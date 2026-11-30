@@ -9,9 +9,9 @@ Last updated: 2026-11-29
 | 1 | XOR network in pure Rust (`xor/`) | Done — converges to MSE ≈ 3e-5 in 20k epochs, seed 42 |
 | 1 | MNIST digit recogniser (`mnist/`) | Done — 97.96% test accuracy after 10 epochs (defaults, seed 42), ≈6 s/epoch release on a 12-thread laptop, peak RAM ≈430 MB |
 | 1 | Survey architectures (dense, CNN, RNN, transformer) | Next (study, no code) |
-| 2 | Command dataset generator (`dataset/`) | Done — 51 intents, 7,650 train / 267 dev / 162 test examples (hand-written held-out sets), seed 42 |
-| 2 | Burn intent + slot model (`intent/`) | Built; test intent 63.6% / command 59.9% (target 70% / 60%): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
-| 2 | Tiny seq2seq transformer (`add-seq2seq-transformer`) | Built — test intent 71.6% / command 68.5% (seed 42, one look), dev level with joint; not in cyore yet |
+| 2 | Command dataset generator (`dataset/`) | Done — 52 intents (50 commands + `about_cyore` + `unknown`), 7,950 train / 377 dev / 166 test examples (hand-written held-out sets), seed 42 |
+| 2 | Burn intent + slot model (`intent/`) | Built; test intent 64.5% / command 60.2% (target 70% / 60%, add-model-knowledge): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
+| 2 | Tiny seq2seq transformer (`add-seq2seq-transformer`) | Built — test intent 71.1% / command 67.5% (seed 42, add-model-knowledge), dev level with joint; `cyore --brain transformer` |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
 | 3 | Recon tools (`add-recon-tools`, `native-recon-tools`) | Done — `scan ports|network` and `whois` built in (std only, +30,008 bytes `dist`: 2,600,512 → 2,630,520), loopback/private IPv4 only; link-only `map`/`dork` |
 | 3 | Web tool (`add-web-tool`) | Done — `web <words>` (Wikipedia) and `web open <url>` via Lightpanda 1.0.3; +7 KB to `dist` cyore (2,583,576 → 2,590,920 bytes); Wikipedia search ~1.3 s |
@@ -203,6 +203,44 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
 - `dist` cyore with both brains: 3,102,232 bytes (2.96 MiB); peak RSS 10.8 (joint) / 10.9 MiB
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
+
+## Tool help and edge cases (add-tool-help, 2026-11-30)
+
+- Owner asked how scan/shodan/web work and for them to handle every edge, plus a responsive UI.
+- Sweep found: scan forms/port lists/auto network missing; `.uk` whois wrong (IANA names no
+  server); IP whois refused; Shodan raw JSON and 404 = failure; raw Markdown pages; `web open`
+  needed https, `&` refused. All fixed (see the proposal), live-checked against 1.1.1.1,
+  1.2.3.4, 8.8.8.8, bbc.co.uk, Wikipedia, localhost.
+- `help <topic>` (13 topics) + question detection, guarded by a test over dataset phrasings + dev.
+- Text wraps to the terminal width (per request); piped output never wraps. 142 agent tests.
+
+## Model knowledge (add-model-knowledge, 2026-11-30)
+
+- Owner asked for: questions about Cyore, easy phrasings it missed, more "I don't know".
+- `about_cyore` intent (label `cyore help`, agent shows help with counts); its 4 test + 6 dev
+  sentences written before its phrasings; "who are you" moved from `unknown` (grammar + dev).
+- `list_files`: optional `the`, `my`, separate bare line (dev: "show my files"; probe: "list
+  files" was read as list_by_time because the bare form only began list_by_time sentences).
+- `unknown`: 9 look-alike lines; generator gives it 2× `--per-intent` (`UNKNOWN_FACTOR`).
+- Dev (joint f32): intent 93.5 → 93.9, command 90.3 → 91.0, unknown P/R 100/86.4 → 89.5/81.0
+  (set changed: one unknown sentence moved). Coverage at 0.7: 87.9% → 84.1% (less confident).
+  Dev (transformer): 93.5 → 93.9 / 90.6 → 89.9, unknown 100/86.4 → 94.4/81.0.
+- Dev misses kept as misses (no near-copies): "list everything you can do" (transformer →
+  list_files 0.96), "open firefox" (transformer → find_process 0.73), "hi there" → about_cyore.
+  Probes still wrong: "how many comands i have" (typo, OOV → cpu_count; joint 0.61 not sure,
+  transformer 0.99), "how many friends do i have" (transformer → cpu_count 0.97).
+- Final test (seventh look; one look per model, at the end, 166 sentences incl. 4 new): joint f32
+  64.5% / 60.2% (int8 63.9 / 59.6), unknown P/R 46.7/58.3; transformer 71.1% / 67.5%, unknown
+  P/R 60.0/50.0. Not comparable 1:1 with 63.6/59.9 and 71.6/68.5 (set grew from 162).
+- `dist` cyore 3,215,840 bytes.
+
+## Shell mode (add-shell-mode, 2026-11-30)
+
+- Agent-style screen (`ui.rs`, owner chose inline Claude Code/Codex look over full-screen TUI:
+  banner, input box + status line, `●`/`⎿`/`✓`/`✗`; width via `libc` TIOCGWINSZ), `cd` (agent keeps
+  `cwd`, `Runner::run` takes it), typed commands (`CommandTool`: first word allowlisted/blocked,
+  no English words; catalog test: never a different program than the dataset's). Owner chose:
+  typed commands still need `y`; git network commands allowed (300 s timeout). 117 agent tests.
 
 ## Agent features round (2026-11-30)
 

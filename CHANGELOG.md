@@ -5,6 +5,45 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- An agent-style screen for `cyore`, like Claude Code / Codex: a welcome box, an input box
+  with a status line (folder, `took 4s` after slow commands), `● command`, output under `⎿`, and
+  `✓ done` / `✗ failed`. `cd` (`..`, `~`, `-`, quoted names) changes the folder commands run in, with
+  no `y` because it runs nothing. A typed command such as `ls -la` or `git log --oneline -5` skips
+  the model and is proposed exactly as typed, still checked and confirmed. A typed blocked
+  program (`rm …`) or a program path (`./x`) is refused by name instead of being guessed at.
+- `git clone|fetch|pull|push` get at least 300 s instead of the 10 s default.
+
+- Cyore answers questions about itself: "what can you do?", "how many tools do you have?" or
+  "who are you?" show its help, which now starts with "I have 16 tools and understand 50 kinds
+  of requests" and lists them. New dataset intent `about_cyore`.
+- The out-of-scope set has look-alikes of real commands ("how many friends do I have", "make a
+  website", "copy this file") and twice as many training examples.
+
+- `help <topic>` (tools, requests, commands, scan, shodan, web, whois, map, dork, shortcuts,
+  history, brains, safety) explains each feature: what it does, how it works, which program does
+  the work, examples, limits and what to do when it fails. Questions such as "how do I scan
+  ports?" open the topic. `help` is now a short overview.
+- Scan: port lists (`scan ports 192.168.1.10 22,80,8000-8100`, `scan 192.168.1.10:22`, up to
+  1,024 ports), more forms (`scan port`, `scan localhost`, `portscan`, `netscan`), and `scan
+  network` / "scan my network" find your own /24 automatically. `nmap …` explains the built-in.
+- `whois` takes IP addresses (`whois 8.8.8.8`) and links or `www.` names.
+- Shodan answers are shown as a summary; web pages as clean text without link targets.
+- The screen wraps text to the terminal width (measured before every request).
+
+### Changed
+- Models retrained (seed 42). "list files", "show files" and "show my files" now mean `ls -la`
+  (the default brain is still unsure about "show me the files"; `--brain transformer` is not).
+  Test: joint 64.5% intent / 60.2% command, transformer 71.1% / 67.5% (166 sentences, 4 new).
+
+### Fixed
+- `whois` for domains whose registry IANA does not name (e.g. `.uk`) showed IANA's record for
+  the top-level domain instead of the domain; the registry's terms of use are now cut.
+- Shodan "no information" was reported as a failure (exit status 22).
+- `web open example.com` needed `https://`; URLs with `&` between parameters were refused.
+- One-shot requests keep their own options: `cyore git log --oneline` and `cyore ls -h` no longer
+  stop at `--oneline` or show the help.
+
 ## [0.7.0] - 2026-11-30
 
 A second brain (the tiny seq2seq transformer, `--brain transformer`), user shortcuts, values

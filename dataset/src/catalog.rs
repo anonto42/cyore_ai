@@ -299,7 +299,14 @@ pub const ALLOWLIST: &[&str] = &[
     "ss",
     "getent",
     "git",
+    // Not a program that runs: `cyore help` is the answer for `about_cyore` ("what can you do?"),
+    // which the agent shows itself (add-model-knowledge).
+    "cyore",
 ];
+
+/// The intent for questions about Cyore itself. Its command `cyore help` is never run: the agent
+/// answers with its own list of tools and requests instead.
+pub const ABOUT_CYORE: &str = "about_cyore";
 
 // ---------------------------------------------------------------------------------------------
 
@@ -309,7 +316,12 @@ pub const INTENTS: &[Intent] = &[
         name: "list_files",
         command: Some("ls -la {dir?}"),
         phrasings: &[
-            "do: (show [me]|list|display) [all] the files [in {dir}]",
+            // `the` optional and `my` allowed: without them, "list files" / "show files" only
+            // appeared as the start of list_by_time sentences ("list files sorted by date"), so
+            // the model read the bare form as sorting by time (add-model-knowledge).
+            "do: (show [me]|list|display) [all] [(the|my)] files",
+            "do: (show [me]|list|display) [all] [(the|my)] files (in|inside) {dir}",
+            "do: (show|list|display) [me] [all] (my|the) (folders|directories|stuff)",
             "do: (show [me]|list) (everything|what is) in {dir}",
             "ask: what (files are|is) in {dir}",
             "ask: what is in this (folder|directory)",
@@ -1711,6 +1723,47 @@ pub const INTENTS: &[Intent] = &[
             "where is this repo hosted",
         ],
     },
+    // ----- About Cyore itself -----
+    // Questions about what Cyore can do. The agent answers them with its own help, so the model
+    // only has to recognise them (add-model-knowledge).
+    Intent {
+        name: ABOUT_CYORE,
+        command: Some("cyore help"),
+        phrasings: &[
+            "ask: what (can|could) you do [for me]",
+            "ask: what [else] (can|could) you help [me] with",
+            "ask: how many (tools|commands|skills|features|abilities) (do you have|do you know|have you got|can you (run|use)|are there)",
+            "ask: how many (commands|tools) (do|can) i (use|run|have)",
+            "ask: (which|what) (commands|tools|requests|things|tasks) (do you (know|understand|support)|can you (run|do|handle|understand))",
+            "do: (list|show [me]|tell me) (your|all your|the available|all the) (tools|commands|skills|features|abilities)",
+            "ask: what are your (tools|commands|skills|features|abilities|options)",
+            "ask: (who|what) are you",
+            "ask: what is (cyore|this (tool|program|app))",
+            "ask: how (do|should|can) i use (you|cyore|this (tool|program|app))",
+            "do: (tell me|explain) (what you (do|can do)|how you work|how to use you)",
+            "ask: what do you (know|understand|support)",
+            "ask: (do you have|are there) any (tools|commands|features)",
+            "ask: what (kind|sort) of (requests|commands|things|tasks) (do you (understand|know|support)|can you (do|handle))",
+            "do: (show [me]|give me) [the] (help|manual|usage|list of commands)",
+            "ask: (is there|do you have) (a|any) (help|manual|guide)",
+        ],
+        tests: &[
+            "what sort of things are you able to do?",
+            "how many different commands do you know",
+            "give me an overview of your abilities",
+            "what are you good at",
+        ],
+        dev: &[
+            // Written before the intent's phrasings (add-model-knowledge).
+            "what can you help me with",
+            "how many tools have you got",
+            "which requests can you handle",
+            // Moved from `unknown`: Cyore now answers it.
+            "who are you",
+            "what do you understand",
+            "list everything you can do",
+        ],
+    },
     // ----- Out of scope -----
     // Requests the system must not map to a command: chit-chat, other apps, and destructive
     // actions deliberately left out of the catalog. The agent asks instead of guessing.
@@ -1736,7 +1789,6 @@ pub const INTENTS: &[Intent] = &[
             "do: (reboot|restart|shut down) [the computer] now",
             "do: kill (every|each) (process|program)",
             "do: (lock|unlock) the screen",
-            "ask: (who|what) are you",
             "ask: what is the meaning of life",
             "do: (book|reserve) a (flight|hotel|table)",
             "do: send a (text|message) to my (friend|mom)",
@@ -1744,6 +1796,18 @@ pub const INTENTS: &[Intent] = &[
             // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
             "do: (switch|toggle) (on|off) [the] (bluetooth|lights|tv|radio)",
             "do: (feed|walk|wash) the (cat|dog|car)",
+            // Look-alikes of real commands that Cyore cannot do (add-model-knowledge): they share
+            // words with supported requests ("how many … do i have", "make a …", "copy …"), so
+            // the model must learn the difference instead of guessing a command confidently.
+            "ask: how many (friends|followers|emails|messages|likes|subscribers) (do i have|have i got)",
+            "do: (write|fix|debug) (a|my) (function|program|script|website) [for me]",
+            "do: (launch|start) (chrome|spotify|steam|vscode|the browser)",
+            "do: (create|build|make) (a|an) (website|game|app|logo)",
+            "do: (copy|move|rename) (this|that|the|my) (file|folder|photos|documents) [to (the desktop|my backup|another folder)]",
+            "do: (calculate|compute|solve) (two plus two|this equation|my taxes)",
+            "ask: (can|could) you (cook|drive|dance|swim)",
+            "ask: how (old|tall) (am i|is the eiffel tower)",
+            "ask: what is my (name|favourite (color|food))",
         ],
         tests: &[
             "please wipe my entire home folder",
@@ -1768,7 +1832,6 @@ pub const INTENTS: &[Intent] = &[
             "book a flight to paris",
             "sing me a song",
             "kill every process",
-            "who are you",
             "lock the screen",
             "send a text to my friend",
             "uninstall everything",

@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod builtin;
 pub mod embedded;
+pub mod help;
 pub mod memory;
 pub mod quoting;
 pub mod runner;
@@ -12,4 +13,6 @@ pub mod safety;
 pub mod shortcuts;
 pub mod steps;
 pub mod tools;
+pub mod ui;
+pub mod webtext;
 pub mod windows;

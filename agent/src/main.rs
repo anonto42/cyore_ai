@@ -18,7 +18,7 @@ Cyore: plain English in, terminal commands out. Nothing runs until you answer \"
 
 Usage:
   cyore [OPTIONS]              interactive: type requests, `help` for tools, `quit` to leave
-  cyore [OPTIONS] <request...> one request, then exit
+  cyore [OPTIONS] <request...> one request, then exit (options go before the request)
 
 Options:
   --brain NAME       Which of Cyore's own models reads requests: joint (default) or
@@ -64,6 +64,12 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        // Once the request has started, every word belongs to it, so a typed command keeps
+        // its own options: `cyore git log --oneline`, `cyore ls -h`.
+        if !o.request.is_empty() {
+            o.request.push(arg.to_string());
+            continue;
+        }
         match arg.as_str() {
             "--help" | "-h" => return Ok(None),
             "--dry-run" => o.dry_run = true,
@@ -176,6 +182,18 @@ fn main() -> ExitCode {
         home: std::env::var("HOME").ok(),
         shortcuts_file: options.shortcuts.clone().or_else(default_shortcuts_file),
         windows: cfg!(windows),
+        // `cd` starts from where cyore was started; "." if that folder is gone.
+        cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        // Colour only for a person at a terminal, and never when NO_COLOR is set (no-color.org).
+        color: io::stdout().is_terminal()
+            && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+        // At a terminal, wrap to its width, asked again before every request (it can be
+        // resized). Piped output is never wrapped, so other programs get whole lines.
+        width: if io::stdout().is_terminal() {
+            None
+        } else {
+            Some(0)
+        },
     };
     let mut agent = Agent::new(interpreter, &runner, settings);
     for warning in agent.warnings() {
@@ -188,16 +206,7 @@ fn main() -> ExitCode {
     let result = if options.request.is_empty() {
         let interactive = io::stdin().is_terminal();
         if interactive {
-            let _ = writeln!(
-                out,
-                "Cyore: tell me what you want to do (`help` for tools, `quit` to leave). Using the {}.{}",
-                embedded::describe(&source, brain),
-                if options.dry_run {
-                    " Dry run: nothing will be executed."
-                } else {
-                    ""
-                }
-            );
+            let _ = write!(out, "{}", agent.banner(&embedded::describe(&source, brain)));
         }
         agent
             .run_interactive(&mut input, &mut out, interactive)
