@@ -89,7 +89,7 @@ The project grows in four stages. It starts with a neural network written by han
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, 4.3 MiB binary, 10.9 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
 | 3 | Recon tools: scans, whois, map and dork links | `agent/` | ✅ Done: port scan, device discovery and whois built in (std only, +29 KB, no nmap needed); scans limited to loopback/private networks; map/dork print links only |
-| 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.96 MiB (both brains) (ARM64 2.06 MiB), int8 model 101 KB, 10.9 MiB peak RAM, 6 ms per request |
+| 4 | int8 quantisation, embedded weights, cross-compile | `intent/`, `agent/` | ✅ Done: one-file `cyore` 2.96 MiB (both brains) (ARM64 2.44 MiB), int8 model 101 KB, 10.9 MiB peak RAM, 6 ms per request |
 
 ---
 

@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
+A second brain (the tiny seq2seq transformer, `--brain transformer`), user shortcuts, values
+with spaces, a passive Shodan lookup, and Windows command translation. Also everything listed
+under 0.6.0, which was tagged but never published because its Windows tests failed (fixed
+below). The joint model's 70% test intent target is still open (63.6%); the transformer
+reaches 71.6% on test in one look, to be confirmed.
+
 ### Added
 - `cyore --brain transformer` uses the tiny seq2seq transformer instead of the default joint
   model. Both are built into the single file (now 2.96 MiB); `make release` and the release
@@ -13,7 +21,7 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   `predict-seq2seq`, `quantize-seq2seq`): an encoder–decoder (64-wide, 4 heads, 2+2 layers) that
   writes the command template token by token, with slot values filled by a tagging head. On the
   test set (one look) it reaches intent 71.6% and command 68.5%, against the joint model's
-  63.6% / 59.9%; development scores are level. Not yet used by `cyore`.
+  63.6% / 59.9%; development scores are level. `cyore` uses it with `--brain transformer`.
 - `teach <phrase> = <command>`, `forget` and `shortcuts`: your own shortcuts, saved in
   `~/.config/cyore/shortcuts.txt`, accepted only if the safety check passes and re-checked on
   every use.
@@ -30,6 +38,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   about 2 s and so shows as "filtered"; this stopped the v0.6.0 release from publishing.
 
 ## [0.6.0] - 2026-11-30
+
+Tagged but not published: the release build's Windows tests failed. Its contents ship in 0.7.0.
 
 New agent tools, port scanning and whois built into `cyore`, and three rounds of model work.
 The model's 70% test intent target is still open (63.6%).
@@ -111,7 +121,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/anonto42/cyore_ai/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/anonto42/cyore_ai/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/anonto42/cyore_ai/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/anonto42/cyore_ai/releases/tag/v0.5.0
