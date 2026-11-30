@@ -39,7 +39,7 @@ pub trait Tool {
 }
 
 /// Is the step exactly one of `words` (case-insensitive), with or without trailing `?!.`?
-fn is_word(step: &str, words: &[&str]) -> bool {
+pub(crate) fn is_word(step: &str, words: &[&str]) -> bool {
     let raw = step.trim();
     let bare = raw.trim_end_matches(['?', '!', '.']);
     words
@@ -86,7 +86,10 @@ impl Tool for HistoryTool {
         let lines: Vec<String> = memory
             .entries()
             .enumerate()
-            .map(|(i, e)| format!("{:>3}. {}   ({})", i + 1, e.command, e.outcome))
+            .map(|(i, e)| {
+                let command = crate::quoting::display(&e.command);
+                format!("{:>3}. {command}   ({})", i + 1, e.outcome)
+            })
             .collect();
         Decision::Say(lines.join("\n"))
     }
@@ -156,7 +159,7 @@ pub fn encode_query(words: &str) -> String {
 }
 
 /// If `step` starts with `prefix` (any case) followed by a space or the end, the rest, trimmed.
-fn after_prefix<'s>(step: &'s str, prefix: &str) -> Option<&'s str> {
+pub(crate) fn after_prefix<'s>(step: &'s str, prefix: &str) -> Option<&'s str> {
     let head = step.get(..prefix.len())?;
     let rest = &step[prefix.len()..];
     let at_word_end = rest.is_empty() || rest.starts_with(char::is_whitespace);
@@ -370,6 +373,59 @@ impl Tool for LinkTool {
     }
 }
 
+/// `shodan <ip>`: what Shodan's own scans already know about a public address, from its free,
+/// keyless InternetDB (add-shodan-internetdb). Passive: Cyore asks Shodan and never contacts the
+/// address. The command is a normal Lightpanda fetch with the fixed safe flags.
+pub struct ShodanTool;
+
+const INTERNETDB: &str = "https://internetdb.shodan.io/";
+
+/// Why InternetDB cannot help with `ip`, if it cannot: it only knows public addresses.
+fn not_public(ip: std::net::Ipv4Addr) -> Option<&'static str> {
+    if ip.is_private() || ip.is_loopback() || ip.is_link_local() {
+        Some("it is on a private or local network; use \"scan ports\" for your own machines")
+    } else if ip.is_multicast() || ip.is_broadcast() || ip.is_unspecified() || ip.is_documentation()
+    {
+        Some("it is a special address that no internet host uses")
+    } else {
+        None
+    }
+}
+
+impl Tool for ShodanTool {
+    fn name(&self) -> &str {
+        "shodan"
+    }
+    fn help(&self) -> &str {
+        "shodan <public ip>: what Shodan already knows about an address (passive, needs Lightpanda)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), "shodan").is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let target = after_prefix(step.trim(), "shodan").unwrap_or_default();
+        if target.is_empty() || target.contains(char::is_whitespace) {
+            return Decision::Say(
+                "Usage: \"shodan <public ip>\", e.g. shodan 1.1.1.1. Find a site's address with \"dns example.com\"."
+                    .to_string(),
+            );
+        }
+        let Ok(ip) = target.parse::<std::net::Ipv4Addr>() else {
+            return Decision::Say(format!(
+                "\"{target}\" is not an IPv4 address. Look it up first with \"dns {target}\", then use shodan on the address."
+            ));
+        };
+        if let Some(why) = not_public(ip) {
+            return Decision::Say(format!("Shodan has nothing on {ip}: {why}."));
+        }
+        Decision::Propose(Proposal {
+            command: format!("lightpanda {} {INTERNETDB}{ip}", WEB_FLAGS.join(" ")),
+            slots: BTreeMap::new(),
+            why: format!("Shodan InternetDB: passive lookup, {ip} itself is not contacted"),
+        })
+    }
+}
+
 /// Anything that turns a request into a prediction. The real one wraps the trained model;
 /// tests use a lookup table.
 pub trait Interpreter {
@@ -404,13 +460,30 @@ impl Tool for ModelTool {
         true
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
-        let p = self.interpreter.interpret(step);
+        // Quoted values ("My Files") become one-word stand-ins for the model (quoting.rs).
+        let quoted = match crate::quoting::extract(step) {
+            Ok(quoted) => quoted,
+            Err(e) => return Decision::Say(format!("I can't read that: {e}.")),
+        };
+        let p = self.interpreter.interpret(&quoted.text);
         match (&p.command, p.reason.as_deref()) {
-            (Some(command), _) => Decision::Propose(Proposal {
-                command: command.clone(),
-                slots: p.slots.clone(),
-                why: format!("{}, confidence {:.2}", p.intent, p.confidence),
-            }),
+            (Some(command), _) => {
+                let (command, slots, unused) =
+                    crate::quoting::restore(command, &p.slots, &quoted.values);
+                // Never drop a quoted value silently: the command would act on the wrong thing.
+                if !unused.is_empty() {
+                    let names: Vec<String> = unused.iter().map(|v| format!("\"{v}\"")).collect();
+                    return Decision::Say(format!(
+                        "I couldn't fit {} into a command for that. Try rephrasing, e.g. show the files in \"My Files\".",
+                        names.join(", ")
+                    ));
+                }
+                Decision::Propose(Proposal {
+                    command,
+                    slots,
+                    why: format!("{}, confidence {:.2}", p.intent, p.confidence),
+                })
+            }
             (None, Some(reason)) if reason.starts_with("not sure") => {
                 let guesses: Vec<String> = p
                     .top
@@ -628,6 +701,26 @@ mod tests {
     }
 
     #[test]
+    fn test_shodan() {
+        let p = proposal_of(&ShodanTool, "shodan 1.1.1.1");
+        assert_eq!(
+            p.command,
+            format!(
+                "lightpanda {} https://internetdb.shodan.io/1.1.1.1",
+                WEB_FLAGS.join(" ")
+            )
+        );
+        assert!(p.why.contains("passive"));
+        assert!(check(&p.command, &p.slots, None).is_ok());
+        assert!(text_of(&ShodanTool, "shodan 192.168.1.10").contains("scan ports"));
+        assert!(text_of(&ShodanTool, "shodan 127.0.0.1").contains("private or local"));
+        assert!(text_of(&ShodanTool, "shodan 224.0.0.1").contains("special address"));
+        assert!(text_of(&ShodanTool, "shodan example.com").contains("dns example.com"));
+        assert!(text_of(&ShodanTool, "shodan").starts_with("Usage:"));
+        assert!(!ShodanTool.claims("shodanish thing"));
+    }
+
+    #[test]
     fn test_link_tools_print_links_only() {
         let text = text_of(&LinkTool::map(), "map Dhaka");
         assert!(
@@ -653,7 +746,15 @@ mod tests {
         use dataset::catalog::{INTENTS, POOLS};
         use dataset::grammar::expand;
 
+        use crate::shortcuts::{ListShortcutsTool, ShortcutStore, TeachTool};
+        let store = std::rc::Rc::new(std::cell::RefCell::new(ShortcutStore::load(None, false).0));
         let tools: Vec<Box<dyn Tool>> = vec![
+            Box::new(TeachTool {
+                store: store.clone(),
+                home: None,
+            }),
+            Box::new(ListShortcutsTool { store }),
+            Box::new(ShodanTool),
             Box::new(ScanTool),
             Box::new(WhoisTool),
             Box::new(LinkTool::map()),

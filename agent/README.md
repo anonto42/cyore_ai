@@ -200,6 +200,7 @@ https://www.openstreetmap.org/search?query=Dhaka
 | `whois <domain>` | built-in `whois`: asks `whois.iana.org`, then the registry it names (≈ 1 s) | one plain domain name |
 | `map <place>` | prints an OpenStreetMap search link | fetches nothing |
 | `dork <query>` | prints a Google search link (`site:`, `filetype:`, …) | fetches nothing |
+| `shodan <public ip>` | Shodan **InternetDB**: what Shodan's own scans already know (ports, hostnames, known vulnerabilities); passive, the address is not contacted; needs Lightpanda | public IPv4 only |
 | `dns <host>` | already handled by the model: `getent hosts <host>` | |
 
 - **Why only private networks?** Scanning machines you do not own can be illegal, and Cyore
@@ -213,14 +214,62 @@ https://www.openstreetmap.org/search?query=Dhaka
   connects → *open*; the host answers "refused" → *closed*; silence → *filtered*. `netscan`
   counts a device as up if any probe port connects *or* is refused (no ping without root), so
   a device that drops every probe is missed, as with unprivileged `nmap -sn`. No service
-  versions or OS detection.
+  versions or OS detection. On Windows a refusal arrives only after about 2 s of retries,
+  longer than the scanners wait, so closed ports show as *filtered* and `scan network` can miss
+  devices that only refuse.
 - **How whois works** (RFC 3912): connect to TCP port 43, send the domain and `\r\n`, read until
   the server closes. IANA's answer names the registry for the top-level domain (`refer:`),
   which Cyore follows only if it is a plain domain name.
 - **Why not bundle nmap?** 4.5 MB plus nine shared libraries (it would break the single small
   static binary), and its licence restricts redistribution inside other software.
-- Shodan and Hunter.io are not included: they need API keys, and Hunter.io returns people's
-  e-mail addresses.
+- **Shodan** uses its free, keyless InternetDB (`https://internetdb.shodan.io/<ip>`) through the
+  normal checked `lightpanda fetch`, so no API key and no new program. **Hunter.io** is not
+  included: it finds people's e-mail addresses (personal data) and needs a key, which conflicts
+  with the privacy rules.
+
+## Your shortcuts (`teach`)
+
+```text
+cyore> teach deploy site = git push origin main
+Saved: "deploy site" → `git push origin main`. Type the phrase to use it (you still confirm with y).
+cyore> deploy site
+  $ git push origin main        (your shortcut "deploy site")
+Run this? (y/n)
+cyore> teach clean up = rm -rf build
+Not saved: `rm` is blocked: it can destroy data or stop the system.
+```
+
+- `teach <phrase> = <command>`, `forget <phrase>`, `shortcuts` (list). A saved phrase must be the
+  whole request (any case; trailing `?!.` ignored).
+- A command is saved only if the safety check accepts it, and it is checked again every time it
+  is used, so editing the file by hand cannot get past the rules. Phrases that would hide a
+  built-in (`help`, `quit`, …) or a tool prefix (`web`, `scan ports`, …) are refused.
+- Saved in `$XDG_CONFIG_HOME/cyore/shortcuts.txt` (usually `~/.config/cyore/shortcuts.txt`),
+  one `phrase = command` per line; `--shortcuts FILE` picks another file. In `--dry-run` nothing
+  is saved.
+
+## Values with spaces
+
+Put a value with spaces in quotes: `how big is "Project X"` → `du -sh "Project X"`.
+Before the model sees the request, each quoted value becomes a one-word stand-in of the same
+shape (path, file name or word); afterwards the real value goes back in as **one** argument
+(`du` receives `Project X`). If the model's command does not use a quoted value, Cyore proposes
+nothing rather than act on the wrong thing. Quotes open at the start of a word and close at the
+end of one, so the apostrophe in "what's" is not a quote.
+
+## Windows
+
+On Windows the agent translates a proposed Unix command to the Windows program that does the
+same job, before the safety check, so you see and confirm the Windows command:
+`ip addr` → `ipconfig /all`, `ip route` → `route print`, `ss -tuln` → `netstat -an`, `ps aux` →
+`tasklist`, `pgrep -a X` → `tasklist /fi "IMAGENAME eq X*"`, `ping -c 4 H` → `ping -n 4 H`,
+`getent hosts H` → `nslookup H`, `which P` → `where P`, `uname -a` → `systeminfo`,
+`sha256sum F` → `certutil -hashfile F SHA256`, `grep -rn T D` → `findstr /s /n T D\*`;
+`hostname`, `whoami` and `git` are unchanged. Commands that only exist as `cmd` built-ins
+(`dir`, `type`, `date`, …) would need a shell, so Cyore says they are not available on Windows.
+Each Windows program is allowed only in exactly these read-only forms (`ipconfig /release`,
+`route delete` or `certutil -urlcache` are refused). Tested in Windows mode on Linux; not run on a
+real Windows machine here.
 
 ## One file (Stage 4)
 
@@ -256,7 +305,8 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
   (list_files 0.69, just under the 0.7 threshold), while "show me the files" gets `ls -la`. Cyore then asks you to
   rephrase instead of guessing, which is the threshold doing its job. The fix belongs in the
   dataset's grammar, not here.
-- Slot values are single words, so paths with spaces cannot be expressed yet.
+- Values with spaces need quotes, and a quoted value cannot contain `;` or the separate word
+  `then` (requests are split into steps there first).
 - Web search covers English Wikipedia only, and `web open` refuses URLs containing `&` (it is
   shell syntax to the safety check). Page text is shown as Lightpanda prints it, not summarised.
 - If a site does not answer within 20 s, Lightpanda exits 0 with no output; Cyore then says the

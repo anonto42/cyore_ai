@@ -9,17 +9,22 @@
 // process runner (`Runner`), so every rule here is unit-tested without a terminal, a trained
 // model, or real processes.
 
+use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::memory::{Entry, Memory, Outcome};
 use crate::runner::{Captured, RunOutcome, Runner};
 use crate::safety::check;
+use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, Decision, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal,
-    QuitTool, ScanTool, Tool, WebTool, WhoisTool,
+    QuitTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
+use crate::windows::{Translation, translate};
 
 /// A web page takes 5–10 s to load, so web commands get at least this long.
 const WEB_TIMEOUT: Duration = Duration::from_secs(30);
@@ -56,6 +61,11 @@ pub struct Settings {
     pub dry_run: bool,
     /// Home directory for `~` expansion.
     pub home: Option<String>,
+    /// Where user shortcuts are saved; `None` keeps them in memory only.
+    pub shortcuts_file: Option<PathBuf>,
+    /// Translate Unix commands to Windows programs before checking them (windows.rs). The
+    /// program sets this on Windows; tests set it anywhere.
+    pub windows: bool,
 }
 
 /// What happened to one request.
@@ -72,6 +82,8 @@ pub struct Agent<'r> {
     runner: &'r dyn Runner,
     memory: Memory,
     settings: Settings,
+    /// Problems found while loading, for the program to show once at start.
+    warnings: Vec<String>,
 }
 
 impl<'r> Agent<'r> {
@@ -80,14 +92,29 @@ impl<'r> Agent<'r> {
         runner: &'r dyn Runner,
         settings: Settings,
     ) -> Self {
+        // Shortcuts: saved to disk unless this is a dry run.
+        let (store, warnings) =
+            ShortcutStore::load(settings.shortcuts_file.clone(), !settings.dry_run);
+        let store = Rc::new(RefCell::new(store));
         // Order matters: built-ins claim exact words first, the model takes everything else.
         let mut tools: Vec<Box<dyn Tool>> = vec![
             Box::new(HistoryTool),
             Box::new(AgainTool),
             Box::new(QuitTool),
+            // Shortcut phrases can never shadow the tools above or the prefixes below: `teach`
+            // refuses such phrases.
+            Box::new(TeachTool {
+                store: store.clone(),
+                home: settings.home.clone(),
+            }),
+            Box::new(ListShortcutsTool {
+                store: store.clone(),
+            }),
+            Box::new(ShortcutTool { store }),
             // Explicit prefixes ("scan ports …", "web …"), so they go before the model, which
             // claims everything. None of them claims a sentence from the dataset (tested).
             Box::new(ScanTool),
+            Box::new(ShodanTool),
             Box::new(WhoisTool),
             Box::new(LinkTool::map()),
             Box::new(LinkTool::dork()),
@@ -110,7 +137,13 @@ impl<'r> Agent<'r> {
             runner,
             memory: Memory::default(),
             settings,
+            warnings,
         }
+    }
+
+    /// Problems found at start (e.g. unreadable shortcut lines).
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     pub fn memory(&self) -> &Memory {
@@ -202,18 +235,39 @@ impl<'r> Agent<'r> {
         input: &mut dyn BufRead,
         out: &mut dyn Write,
     ) -> io::Result<bool> {
-        let checked = match check(
-            &proposal.command,
-            &proposal.slots,
-            self.settings.home.as_deref(),
-        ) {
+        // On Windows, use the Windows program that does the same job. Translating *before* the
+        // check means the Windows command is what gets checked, shown and run.
+        let (command, note) = if self.settings.windows {
+            match translate(&proposal.command) {
+                Translation::Same => (proposal.command.clone(), None),
+                Translation::To(command, note) => (command, note),
+                Translation::Unavailable => {
+                    writeln!(
+                        out,
+                        "`{}` is not available on Windows (it needs a Unix tool or a shell).",
+                        crate::quoting::display(&proposal.command)
+                    )?;
+                    return Ok(false);
+                }
+            }
+        } else {
+            (proposal.command.clone(), None)
+        };
+        let checked = match check(&command, &proposal.slots, self.settings.home.as_deref()) {
             Ok(checked) => checked,
             Err(refusal) => {
-                writeln!(out, "Refused `{}`: {refusal}.", proposal.command)?;
+                writeln!(
+                    out,
+                    "Refused `{}`: {refusal}.",
+                    crate::quoting::display(&command)
+                )?;
                 return Ok(false);
             }
         };
-        writeln!(out, "  $ {checked}        ({})", proposal.why)?;
+        match note {
+            Some(note) => writeln!(out, "  $ {checked}        ({}; {note})", proposal.why)?,
+            None => writeln!(out, "  $ {checked}        ({})", proposal.why)?,
+        }
 
         let (outcome, ok) = if self.settings.dry_run {
             writeln!(out, "Dry run: not running it.")?;
@@ -446,6 +500,8 @@ mod tests {
             timeout: Duration::from_secs(10),
             dry_run,
             home: Some("/home/u".into()),
+            shortcuts_file: None,
+            windows: false,
         }
     }
 
@@ -573,7 +629,17 @@ mod tests {
         let runner = RecordingRunner::default();
         let (text, _) = session(&runner, false, "help\n");
         for word in [
-            "help", "history", "again", "quit", "web", "scan", "whois", "map", "dork",
+            "help",
+            "history",
+            "again",
+            "quit",
+            "web",
+            "scan",
+            "whois",
+            "map",
+            "dork",
+            "teach",
+            "shortcuts",
         ] {
             assert!(text.contains(&format!("- {word}")), "{text}");
         }
@@ -773,5 +839,134 @@ mod tests {
             assert_eq!(install_hint(program), None, "{program}");
         }
         assert!(install_hint("lightpanda").is_some());
+    }
+
+    #[test]
+    fn test_teach_then_use_needs_yes() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(
+            &runner,
+            false,
+            "teach deploy site = git push origin main\nDeploy site!\nn\ndeploy site\ny\nshortcuts\n",
+        );
+        assert!(text.contains("Learned for this session"), "{text}");
+        assert_eq!(ran, ["git push origin main"]);
+        assert_eq!(text.matches("Run this?").count(), 2);
+        assert!(text.contains("(your shortcut \"deploy site\")"), "{text}");
+        assert!(
+            text.contains("deploy site  →  git push origin main"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_hand_edited_shortcut_still_checked() {
+        let file = crate::shortcuts::tests::temp_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "wipe = rm -rf /\nbroken line\n").unwrap();
+        let runner = RecordingRunner::default();
+        let mut settings = settings(false);
+        settings.shortcuts_file = Some(file);
+        let mut agent = Agent::new(Box::new(model()), &runner, settings);
+        assert_eq!(agent.warnings().len(), 1);
+        let mut out = Vec::new();
+        agent
+            .run_interactive(&mut "wipe\ny\n".as_bytes(), &mut out, false)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("Refused") && text.contains("blocked"),
+            "{text}"
+        );
+        assert!(runner.ran.borrow().is_empty());
+        assert!(!text.contains("Run this?"));
+    }
+
+    #[test]
+    fn test_quoted_value_is_one_argument() {
+        let mut m = model().0;
+        m.insert(
+            "show the files in cyoreq0".into(),
+            prediction(
+                "list_files",
+                0.95,
+                Some("ls -la cyoreq0"),
+                &[("dir", "cyoreq0")],
+                None,
+            ),
+        );
+        m.insert(
+            "show the files here cyoreq0".into(),
+            prediction("list_files", 0.95, Some("ls -la"), &[], None),
+        );
+        let runner = RecordingRunner::default();
+        let mut agent = Agent::new(Box::new(FakeModel(m)), &runner, settings(false));
+        let mut out = Vec::new();
+        agent
+            .handle(
+                "show the files in \"My Files\"",
+                &mut "y\n".as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("$ ls -la \"My Files\""), "{text}");
+        assert_eq!(runner.ran.borrow().as_slice(), ["ls -la \"My Files\""]);
+
+        // A quoted value the command does not use: nothing is proposed.
+        let mut out = Vec::new();
+        agent
+            .handle(
+                "show the files here \"Old Stuff\"",
+                &mut "y\n".as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("couldn't fit \"Old Stuff\""), "{text}");
+        assert_eq!(runner.ran.borrow().len(), 1);
+
+        // Unclosed quote.
+        let mut out = Vec::new();
+        agent
+            .handle("list \"My Files", &mut "".as_bytes(), &mut out)
+            .unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("not closed"));
+    }
+
+    #[test]
+    fn test_windows_translation() {
+        let mut m = model().0;
+        m.insert(
+            "my ip".into(),
+            prediction("ip_addresses", 0.99, Some("ip addr"), &[], None),
+        );
+        m.insert(
+            "top cpu".into(),
+            prediction("top_cpu", 0.99, Some("ps aux --sort=-%cpu"), &[], None),
+        );
+        let runner = RecordingRunner::default();
+        let mut settings = settings(false);
+        settings.windows = true;
+        let mut agent = Agent::new(Box::new(FakeModel(m)), &runner, settings);
+        let mut out = Vec::new();
+        agent
+            .run_interactive(
+                &mut "my ip\ny\ntop cpu\ny\ndisk space\ny\n".as_bytes(),
+                &mut out,
+                false,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(
+            runner.ran.borrow().as_slice(),
+            ["ipconfig /all", "tasklist"]
+        );
+        assert!(text.contains("Windows: not sorted"), "{text}");
+        assert!(
+            text.contains("`df -h` is not available on Windows"),
+            "{text}"
+        );
+        assert_eq!(text.matches("Run this?").count(), 2);
     }
 }

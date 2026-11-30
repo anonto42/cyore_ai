@@ -11,6 +11,20 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   writes the command template token by token, with slot values filled by a tagging head. On the
   test set (one look) it reaches intent 71.6% and command 68.5%, against the joint model's
   63.6% / 59.9%; development scores are level. Not yet used by `cyore`.
+- `teach <phrase> = <command>`, `forget` and `shortcuts`: your own shortcuts, saved in
+  `~/.config/cyore/shortcuts.txt`, accepted only if the safety check passes and re-checked on
+  every use.
+- Values with spaces in quotes (`how big is "Project X"` → `du -sh "Project X"`), passed as one
+  argument; a quoted value the command does not use stops the proposal.
+- `shodan <public ip>`: a passive lookup in Shodan's free InternetDB (open ports, hostnames,
+  known vulnerabilities), through the checked Lightpanda fetch.
+- Windows: Unix commands are translated to Windows programs (`ipconfig /all`, `tasklist`,
+  `route print`, `netstat -an`, `nslookup`, `where`, `systeminfo`, `certutil`, `findstr`), each
+  allowed only in its read-only form; commands without an equivalent say so.
+
+### Fixed
+- The built-in port scanner's tests failed on Windows, where a closed port is refused only after
+  about 2 s and so shows as "filtered"; this stopped the v0.6.0 release from publishing.
 
 ## [0.6.0] - 2026-11-30
 

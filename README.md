@@ -59,7 +59,10 @@ The project grows in four stages. It starts with a neural network written by han
 - **Safety Layer**: An allowlist of permitted commands, a blocklist (`rm -rf /`, `mkfs`, `dd`, `shutdown`), timeouts, and a confidence threshold. If the model is unsure, it asks you instead of guessing.
 - **Multi-Step Tasks**: A loop for multi-step tasks, simple memory of recent commands, and a `Tool` trait so new tools are easy to add.
 - **Web Tool**: `web <words>` searches Wikipedia and `web open <url>` reads a page, through the optional [Lightpanda](https://lightpanda.io/) headless browser. It obeys robots.txt, blocks private networks, and is confirmed like every other command.
-- **Recon Tools**: `scan ports <address>` / `scan network <range>` (built-in port scan and device discovery, own machine and private networks only), built-in `whois <domain>`, and link-only `map <place>` (OpenStreetMap) and `dork <query>` (Google operators).
+- **Recon Tools**: `scan ports <address>` / `scan network <range>` (built-in port scan and device discovery, own machine and private networks only), built-in `whois <domain>`, `shodan <public ip>` (passive Shodan InternetDB lookup), and link-only `map <place>` (OpenStreetMap) and `dork <query>` (Google operators).
+- **Your Shortcuts**: `teach deploy site = git push origin main` saves your own phrase → command shortcuts, still checked and confirmed.
+- **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
+- **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
 
 ### Stage 4: Package for Minimal Resource Use

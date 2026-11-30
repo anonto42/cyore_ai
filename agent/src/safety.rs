@@ -51,7 +51,60 @@ pub const ALLOWLIST: &[&str] = &[
     "git",
     // Only with the exact arguments in `WEB_FLAGS` + one http(s) URL; see `check_lightpanda`.
     "lightpanda",
+    // Windows equivalents (windows.rs), each only in its exact read-only form; see
+    // `check_windows`. Several can change things in other forms (`ipconfig /release`).
+    "route",
+    "ipconfig",
+    "netstat",
+    "tasklist",
+    "systeminfo",
+    "nslookup",
+    "where",
+    "certutil",
+    "findstr",
 ];
+
+/// A plain name (process, program or file pattern part): letters, digits, `.`, `_`, `-`, not
+/// starting with `-` or `/` (Windows programs read `/x` as an option).
+fn is_plain_name(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with(['-', '/'])
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The Windows programs, in exactly the read-only forms `windows::translate` writes.
+fn check_windows(program: &str, args: &[&str]) -> Result<(), Refusal> {
+    let not_option = |s: &str| !s.is_empty() && !s.starts_with(['-', '/']);
+    let ok = match (program, args) {
+        ("route", ["print"]) => true,
+        ("ipconfig", ["/all"]) => true,
+        ("netstat", ["-an"]) => true,
+        ("tasklist", []) => true,
+        ("tasklist", ["/fi", filter]) => filter
+            .strip_prefix(&format!("IMAGENAME{ARG_SPACE}eq{ARG_SPACE}"))
+            .and_then(|name| name.strip_suffix('*'))
+            .is_some_and(is_plain_name),
+        ("systeminfo", []) => true,
+        ("nslookup", [host]) => is_domain(host) || host.parse::<Ipv4Addr>().is_ok(),
+        ("where", [name]) => is_plain_name(name),
+        ("certutil", ["-hashfile", file, "SHA256"]) => not_option(file),
+        ("findstr", ["/s", "/n", text, pattern]) => not_option(text) && not_option(pattern),
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(Refusal(format!(
+            "{program} may only run in its read-only form that Cyore writes for Windows"
+        )))
+    }
+}
+
+/// Written in a command string for a space *inside* one argument (a quoted value such as
+/// `"My Files"`; see quoting.rs). `check` splits on whitespace first and only then turns it back
+/// into a space, so the value stays one argument. A private-use character: never typed by users.
+pub const ARG_SPACE: char = '\u{E000}';
 
 /// Programs Cyore implements itself (`agent/src/builtin/`). They are checked like any program,
 /// with an argument rule each, and the runner runs them in-process instead of starting one.
@@ -144,7 +197,12 @@ impl fmt::Display for CheckedCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.program)?;
         for arg in &self.args {
-            write!(f, " {arg}")?;
+            // An argument with a space (from a quoted value) is shown quoted, as typed.
+            if arg.contains(' ') {
+                write!(f, " \"{arg}\"")?;
+            } else {
+                write!(f, " {arg}")?;
+            }
         }
         Ok(())
     }
@@ -307,6 +365,8 @@ pub fn check(
         "lightpanda" => check_lightpanda(args)?,
         "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
+        "route" | "ipconfig" | "netstat" | "tasklist" | "systeminfo" | "nslookup" | "where"
+        | "certutil" | "findstr" => check_windows(program, args)?,
         _ => {}
     }
     // 4. No shell syntax.
@@ -320,9 +380,11 @@ pub fn check(
         )));
     }
     // 6. Expand ~ in the arguments.
+    // 7. Turn the in-argument space marker back into spaces (after splitting, so each quoted
+    // value stays one argument).
     let args = args
         .iter()
-        .map(|a| expand_home(a, home))
+        .map(|a| expand_home(a, home).map(|a| a.replace(ARG_SPACE, " ")))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(CheckedCommand {
         program: program.to_string(),
@@ -546,6 +608,54 @@ mod tests {
         ] {
             let err = refused(command, &no_slots());
             assert!(err.contains("one plain domain"), "{command}: {err}");
+        }
+    }
+
+    #[test]
+    fn test_argument_with_spaces() {
+        let command = format!("ls -la ~/My{ARG_SPACE}Files");
+        let c = check(&command, &no_slots(), Some("/home/u")).unwrap();
+        assert_eq!(c.args(), ["-la", "/home/u/My Files"]);
+        assert_eq!(c.to_string(), "ls -la \"/home/u/My Files\"");
+        // The marker does not hide shell syntax or blocked patterns.
+        assert!(refused(&format!("cat a;{ARG_SPACE}b"), &no_slots()).contains("shell syntax"));
+        assert!(refused(&format!("ls /dev/sda{ARG_SPACE}x"), &no_slots()).contains("/dev/sd"));
+    }
+
+    #[test]
+    fn test_windows_programs_read_only() {
+        for ok in [
+            "route print",
+            "ipconfig /all",
+            "netstat -an",
+            "tasklist",
+            "systeminfo",
+            "nslookup example.com",
+            "nslookup 8.8.8.8",
+            "where git",
+            "certutil -hashfile notes.txt SHA256",
+            "findstr /s /n TODO src\\*",
+        ] {
+            assert!(check(ok, &no_slots(), None).is_ok(), "{ok}");
+        }
+        let filter = format!("tasklist /fi IMAGENAME{ARG_SPACE}eq{ARG_SPACE}spotify*");
+        assert!(check(&filter, &no_slots(), None).is_ok());
+        for bad in [
+            "ipconfig /release",
+            "ipconfig /flushdns",
+            "route delete 0.0.0.0",
+            "route add 10.0.0.0 mask 255.0.0.0 10.0.0.1",
+            "certutil -urlcache -f http://x y",
+            "certutil -hashfile /x SHA256",
+            "netstat -anb",
+            "tasklist /fi STATUS",
+            "where /r c:\\ x",
+            "nslookup -type=any example.com",
+            "findstr /s /n /c:x src",
+            "systeminfo /s otherpc",
+        ] {
+            let err = refused(bad, &no_slots());
+            assert!(err.contains("read-only form"), "{bad}: {err}");
         }
     }
 

@@ -48,7 +48,7 @@ To ship a new milestone binary, add a `package:binary:profile` entry to `BINS` a
 
 To build the same single-file `cyore` locally: `make release` (host) or `make cross-arm64` (static Linux ARM64, linked by `rust-lld` with no cross C toolchain).
 
-On Windows `cyore` builds and runs, but the commands it knows (`ls`, `df`, …) are Unix tools, so most report "could not start".
+On Windows `cyore` translates the commands it knows to Windows programs where one exists (`ipconfig /all`, `tasklist`, `route print`, `netstat -an`, `nslookup`, `where`, `systeminfo`, `certutil`, `findstr`); commands that only exist as `cmd` built-ins (`dir`, `type`, …) are reported as not available on Windows. On Windows the built-in port scanner reports closed ports as "filtered" (Windows refuses connections only after about 2 s of retries).
 
 ---
 

@@ -26,7 +26,9 @@ Options:
                      (without a built-in model: data/models/intent)
   --threshold P      Minimum model confidence, 0..1        [default: 0.7]
   --timeout SECS     Kill a command after this many seconds [default: 10]
-  --dry-run          Show commands but never run them
+  --dry-run          Show commands but never run them (shortcuts are not saved)
+  --shortcuts FILE   Where `teach` saves shortcuts
+                     [default: $XDG_CONFIG_HOME/cyore/shortcuts.txt or ~/.config/cyore/shortcuts.txt]
   --help             Show this message";
 
 struct Options {
@@ -34,7 +36,18 @@ struct Options {
     threshold: f32,
     timeout: u64,
     dry_run: bool,
+    shortcuts: Option<PathBuf>,
     request: Vec<String>,
+}
+
+/// The default shortcuts file: $XDG_CONFIG_HOME/cyore/shortcuts.txt, or
+/// ~/.config/cyore/shortcuts.txt; none if neither variable is set.
+fn default_shortcuts_file() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(config.join("cyore").join("shortcuts.txt"))
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
@@ -43,6 +56,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         threshold: DEFAULT_THRESHOLD,
         timeout: 10,
         dry_run: false,
+        shortcuts: None,
         request: Vec::new(),
     };
     let mut iter = args.iter();
@@ -50,11 +64,12 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--help" | "-h" => return Ok(None),
             "--dry-run" => o.dry_run = true,
-            "--model" | "--threshold" | "--timeout" => {
+            "--model" | "--threshold" | "--timeout" | "--shortcuts" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 let bad = || format!("{arg}: invalid value '{value}'");
                 match arg.as_str() {
                     "--model" => o.model = Some(PathBuf::from(value)),
+                    "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
                     "--threshold" => {
                         o.threshold = value
                             .parse()
@@ -117,8 +132,13 @@ fn main() -> ExitCode {
         timeout: Duration::from_secs(options.timeout),
         dry_run: options.dry_run,
         home: std::env::var("HOME").ok(),
+        shortcuts_file: options.shortcuts.clone().or_else(default_shortcuts_file),
+        windows: cfg!(windows),
     };
     let mut agent = Agent::new(Box::new(interpreter), &runner, settings);
+    for warning in agent.warnings() {
+        eprintln!("warning: {warning}");
+    }
 
     let stdin = io::stdin();
     let mut input = stdin.lock();

@@ -194,6 +194,14 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
 - Known miss: "search src for TODO" → template grep -rn {text} {dir} but the slot head does
   not tag "src" ("missing a value for dir"). The joint model gets it right.
 
+## Agent features round (2026-11-30)
+
+- `add-teach-shortcuts`, `add-quoted-values`, `add-shodan-internetdb`, `add-windows-commands`:
+  see agent/README.md. 103 agent tests. Windows path tested in Windows mode on Linux only.
+- v0.6.0 tag pushed but the release did not publish: the built-in port scanner's tests failed
+  on Windows (closed ports refused only after ~2 s, so "filtered"); tests now accept that.
+- Hunter.io deliberately not added (finds people's e-mail addresses: personal data).
+
 ## Human test set tooling (add-human-test-set)
 
 - `dataset/human_test.txt` (tracked; template only, no sentences yet): `intent  request` per line

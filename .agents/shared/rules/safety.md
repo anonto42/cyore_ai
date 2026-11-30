@@ -37,6 +37,13 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      domain. `nmap` is not on the allowlist. No public scan targets, host names, raw packets,
      OS or version detection, or root.
    - Built-ins run only through the runner after `safety::check` and `y`, like processes.
+   - `shodan` only queries Shodan's public InternetDB for public IPv4 addresses (passive), via
+     the checked Lightpanda fetch. Hunter.io-style e-mail finding is not allowed (personal data).
+   - Windows programs (`route`, `ipconfig`, `netstat`, `tasklist`, `systeminfo`, `nslookup`,
+     `where`, `certutil`, `findstr`) are allowed only in the exact read-only forms of
+     `agent/src/windows.rs`; `check_windows` refuses every other form.
+   - User shortcuts (`teach`) are saved only if `safety::check` accepts them and are re-checked
+     on every use.
    - Services whose policy forbids bots (OpenStreetMap search, Google) get a printed link, never
      a fetch.
    - API-key services (Shodan, Hunter.io) and anything returning personal data need a separate
