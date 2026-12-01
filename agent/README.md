@@ -125,6 +125,10 @@ apply:
   Cyore says you are already in it.
 - **One-shot.** Everything after the first request word belongs to the request, so options pass
   through: `cyore git log --oneline -5`, `cyore ls -h`. Cyore's own options go first.
+- **Keys** (`editor.rs`, at a terminal on Unix): ↑ ↓ earlier requests, ← → Home End, Tab
+  completes file and folder names (choices show under the box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
+  clears the line, Ctrl-D on an empty line quits. The terminal is in raw mode only while you type
+  (restored before the y/n question and before any command runs).
 - **Live output.** Lines appear as the command writes them, so `git clone` or `ping` show
   progress (`Runner::run_live`); built-ins and web pages are shown when they finish.
 - **Git and the network.** `git` has no argument rule, so `git clone/fetch/pull/push` work.

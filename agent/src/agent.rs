@@ -152,6 +152,9 @@ pub struct Settings {
     /// Width to wrap text at: `None` asks the terminal before every request (it can be
     /// resized); `Some(0)` never wraps (piped output, most tests).
     pub width: Option<usize>,
+    /// Read requests with the line editor (arrow keys, history, Tab): only when input and
+    /// output are a terminal, on Unix (editor.rs).
+    pub line_editor: bool,
 }
 
 /// What happened to one request.
@@ -180,6 +183,8 @@ pub struct Agent<'r> {
     took: Duration,
     /// The help text, also the answer to "what can you do?".
     help: String,
+    /// Requests typed this session, for the line editor's ↑ and ↓.
+    history: Vec<String>,
 }
 
 impl<'r> Agent<'r> {
@@ -241,6 +246,7 @@ impl<'r> Agent<'r> {
             previous_dir: None,
             took: Duration::ZERO,
             help: text,
+            history: Vec::new(),
         }
     }
 
@@ -325,20 +331,24 @@ impl<'r> Agent<'r> {
     /// and replaced by a plain `> request` line, so the transcript stays clean. Returns None at
     /// the end of input.
     fn read_boxed(
-        &self,
+        &mut self,
         input: &mut dyn BufRead,
         out: &mut dyn Write,
     ) -> io::Result<Option<String>> {
         let style = self.style();
         let width = self.box_width();
         let rule = style.rule(width);
+        let status = self.status_line();
         write!(
             out,
-            "\n{rule}\n{} \n{rule}\n{}\x1b[2A\r\x1b[2C",
+            "\n{rule}\n{} \n{rule}\n{status}\x1b[2A\r\x1b[2C",
             style.bold(">"),
-            self.status_line()
         )?;
         out.flush()?;
+        #[cfg(unix)]
+        if self.settings.line_editor {
+            return self.read_edited(out, style, width, &status);
+        }
         let mut line = String::new();
         if input.read_line(&mut line)? == 0 {
             // Ctrl-D: leave the box below and start a fresh line.
@@ -351,6 +361,54 @@ impl<'r> Agent<'r> {
         write!(out, "\x1b[{up}A\r\x1b[J")?;
         if !line.is_empty() {
             writeln!(out, "{} {}", style.bold(">"), style.bold(&line))?;
+        }
+        Ok(Some(line))
+    }
+
+    /// The `> ` row read with the line editor (editor.rs): arrow keys, history, Tab. Every key
+    /// redraws the row; the line scrolls sideways instead of wrapping, so the box stays one row
+    /// tall. Tab's choices replace the status line until the next key.
+    #[cfg(unix)]
+    fn read_edited(
+        &mut self,
+        out: &mut dyn Write,
+        style: Style,
+        width: usize,
+        status: &str,
+    ) -> io::Result<Option<String>> {
+        let room = width.saturating_sub(3).max(1); // columns after "> "
+        let home = self.settings.home.clone();
+        let mut draw = |editor: &crate::editor::LineEditor| -> io::Result<()> {
+            let (shown, column) = crate::editor::visible(&editor.buffer, editor.cursor, room);
+            // The status line two rows down: Tab's choices, or the usual status.
+            let below = match &editor.hint {
+                Some(hint) => format!("  {}", style.dim(&crate::ui::wrap_chars(hint, room)[0])),
+                None => status.to_string(),
+            };
+            // Save the cursor, rewrite the status row, come back; then rewrite the input row and
+            // put the cursor where it belongs.
+            write!(
+                out,
+                "\x1b7\x1b[2B\r\x1b[K{below}\x1b8\r\x1b[K{} {shown}\r\x1b[{}C",
+                style.bold(">"),
+                column + 2
+            )?;
+            out.flush()
+        };
+        let line = crate::editor::read_line(&self.history, &self.cwd, home.as_deref(), &mut draw)?;
+        let Some(line) = line.map(|l| l.trim().to_string()) else {
+            // Ctrl-D: leave the box below and start a fresh line.
+            writeln!(out, "\x1b[2B")?;
+            return Ok(None);
+        };
+        // The cursor is still on the input row (raw mode echoes nothing): wipe the box from its
+        // top rule down, then echo the request.
+        write!(out, "\x1b[1A\r\x1b[J")?;
+        if !line.is_empty() {
+            writeln!(out, "{} {}", style.bold(">"), style.bold(&line))?;
+            if self.history.last() != Some(&line) {
+                self.history.push(line.clone());
+            }
         }
         Ok(Some(line))
     }
@@ -862,6 +920,7 @@ mod tests {
             cwd: PathBuf::from("/home/u"),
             color: false,
             width: Some(0),
+            line_editor: false,
         }
     }
 

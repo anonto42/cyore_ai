@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod builtin;
+pub mod editor;
 pub mod embedded;
 pub mod help;
 pub mod memory;

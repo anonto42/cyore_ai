@@ -69,6 +69,9 @@ Allowed programs: ls pwd cat head tail wc file stat sha256sum find grep du mkdir
   ip ping ss getent git (git clone/fetch/pull/push get 5 minutes).
 Not possible: pipes |, redirection >, &&, $VAR, wildcards expanded by a shell (there is no
   shell), and programs not on the list (cp, mv, rm, sudo, cargo, …: refused by name).
+Keys in the input box: ↑ ↓ earlier requests · ← → move · Tab completes a file or folder name
+  (choices show under the box) · Ctrl-A / Ctrl-E start / end · Ctrl-U / Ctrl-K / Ctrl-W delete
+  before / after / the word before · Ctrl-C clears the line · Ctrl-D on an empty line quits.
 If it doesn't work: \"Refused …\" says which rule; a program that is not installed is reported.",
     },
     Topic {

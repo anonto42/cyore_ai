@@ -194,6 +194,8 @@ fn main() -> ExitCode {
         } else {
             Some(0)
         },
+        // Arrow keys, history and Tab need a real terminal on both sides (and Unix).
+        line_editor: cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal(),
     };
     let mut agent = Agent::new(interpreter, &runner, settings);
     for warning in agent.warnings() {
