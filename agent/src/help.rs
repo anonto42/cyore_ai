@@ -67,8 +67,12 @@ How it works: if the line starts with an allowed program in lowercase and does n
 Allowed programs: ls pwd cat head tail wc file stat sha256sum find grep du mkdir touch df free
   lsblk findmnt uname hostname uptime whoami date cal lscpu nproc ps pgrep who env printenv which
   ip ping ss getent git (git clone/fetch/pull/push get 5 minutes).
+  cp and mv: Cyore adds -n -v, so nothing is ever overwritten and you see what moved; only -r
+  -R -p -v -n; never / or system folders (/etc, /usr, …).
+  cargo: build check test run fmt clippy doc tree new init bench metadata version (10 minutes).
 Not possible: pipes |, redirection >, &&, $VAR, wildcards expanded by a shell (there is no
-  shell), and programs not on the list (cp, mv, rm, sudo, cargo, …: refused by name).
+  shell), and programs not on the list (rm, sudo, npm, …: refused by name), cargo install,
+  publish, clean or update.
 Keys in the input box: ↑ ↓ earlier requests · ← → move · Tab completes a file or folder name
   (choices show under the box) · Ctrl-A / Ctrl-E start / end · Ctrl-U / Ctrl-K / Ctrl-W delete
   before / after / the word before · Ctrl-C clears the line · Ctrl-D on an empty line quits.

@@ -30,6 +30,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - `whois` takes IP addresses (`whois 8.8.8.8`) and links or `www.` names.
 - Shodan answers are shown as a summary; web pages as clean text without link targets.
 - The screen wraps text to the terminal width (measured before every request).
+- `cp`, `mv` and `cargo` are allowed when typed: cp/mv always get `-n -v` (nothing is
+  overwritten, what was done is listed), only safe options, never `/` or system folders;
+  cargo only builds, checks, tests, runs and formats (no install, publish, clean or update).
 - Line editing in the input box: ↑/↓ history, ←/→, Home/End, Tab completion of file and folder
   names, Ctrl-A/E/U/K/W, Ctrl-C clears the line.
 - Live output: a command's lines appear as it writes them (`git clone`, `ping`), not only when

@@ -52,10 +52,18 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - API-key services (Shodan, Hunter.io) and anything returning personal data need a separate
      proposal with key handling and a privacy review.
 
-7. **Shell Mode Keeps Every Rule:**
+7. **Copy, Move and Cargo (add-copy-move-cargo):**
+   - `cp`/`mv`: only the options `-r -R -p -v -n` (`mv`: `-v -n`); at least a source and a
+     destination; never `/` or a system folder (`SYSTEM_DIRS` in `safety.rs`). `check` always
+     adds `-n` (never overwrite) and `-v` (list what was done), visibly, before the `y`.
+   - `cargo`: only `CARGO_SUBCOMMANDS` (build, check, test, run, fmt, clippy, doc, tree, new,
+     init, bench, metadata, version). Never install, publish, login, clean, update, add, remove.
+     `cargo run`/`test` run the project's own code: the user typed it and confirms it.
+
+8. **Shell Mode Keeps Every Rule:**
    - A command the user types (`CommandTool`) skips the model but not `safety::check` or the
      `y`. `cd` runs no program and only changes the folder the runner starts commands in.
 
-8. **No Secrets in the Repo:**
+9. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

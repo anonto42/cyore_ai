@@ -36,6 +36,10 @@ const WHOIS_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Cloning or pushing a repository can take minutes on a slow link.
 const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
+/// A Rust build or test run can take several minutes.
+const CARGO_TIMEOUT: Duration = Duration::from_secs(600);
+/// Copying or moving a big folder takes a while.
+const COPY_TIMEOUT: Duration = Duration::from_secs(300);
 /// Commands that ran at least this long show `took …` in the next prompt (like starship).
 const SHOW_TOOK_AFTER: Duration = Duration::from_secs(2);
 
@@ -54,6 +58,8 @@ fn timeout_for(program: &str, args: &[String], configured: Duration) -> Duration
         {
             configured.max(GIT_NETWORK_TIMEOUT)
         }
+        "cargo" => configured.max(CARGO_TIMEOUT),
+        "cp" | "mv" => configured.max(COPY_TIMEOUT),
         _ => configured,
     }
 }
@@ -746,6 +752,13 @@ fn observe(
                     "{}\n{}",
                     style.status(true, "done: no output"),
                     style.say("The page was empty: the site may not have answered in time. Try again with \"again\".")
+                ),
+                // cp and mv run with -v, so silence means every destination already existed.
+                Some(0) if silent && (program == "cp" || program == "mv") => writeln!(
+                    out,
+                    "{}\n{}",
+                    style.status(true, "done: nothing copied or moved"),
+                    style.say("The destination already exists, so it was kept: Cyore never overwrites with cp or mv. Choose another name or remove the old one yourself.")
                 ),
                 Some(0) if silent => writeln!(out, "{}", style.status(true, "done: no output")),
                 Some(0) => writeln!(out, "{}", style.status(true, "done")),

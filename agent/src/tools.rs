@@ -1180,6 +1180,9 @@ mod tests {
             "./target/dist/cyore",
             "/usr/bin/ls -la",
             "cyore",
+            "cargo build --release",
+            "cp notes.txt backup/",
+            "mv old.log logs/",
         ] {
             assert!(looks_like_command(step), "{step}");
         }
@@ -1192,7 +1195,7 @@ mod tests {
             "git status?",
             "tail package.json.",
             "Ls",
-            "cargo build",
+            "npm install",
             "cd src",
             "",
         ] {

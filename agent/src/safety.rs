@@ -49,6 +49,11 @@ pub const ALLOWLIST: &[&str] = &[
     "ss",
     "getent",
     "git",
+    // Copy and move, never overwriting: `-n` is always added; see `check_copy_move`.
+    "cp",
+    "mv",
+    // Only the build-and-check subcommands; see `check_cargo`.
+    "cargo",
     // Only with the exact arguments in `WEB_FLAGS` + one http(s) URL; see `check_lightpanda`.
     "lightpanda",
     // Windows equivalents (windows.rs), each only in its exact read-only form; see
@@ -388,6 +393,94 @@ fn check_scan(program: &str, args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
+/// Folders whose contents keep the system running. cp and mv may not write there or take from
+/// there by an absolute path (`sudo` is blocked, so permissions protect the rest of them too).
+const SYSTEM_DIRS: &[&str] = &[
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/root", "/run", "/sbin",
+    "/sys", "/usr", "/var",
+];
+
+/// `cp` and `mv`: options only from a short safe list (`-r`, `-R`, `-p`, `-v`, `-n`, combined
+/// like `-rv`), at least a source and a destination, no `/` or system folder. Overwriting is
+/// prevented by the `-n` that `check` adds; `-f`, `-i` (needs input Cyore does not give),
+/// `--remove-destination`, links (`-l`, `-s`) and every long option are refused.
+fn check_copy_move(program: &str, args: &[&str]) -> Result<(), Refusal> {
+    let allowed: &[char] = if program == "cp" {
+        &['r', 'R', 'p', 'v', 'n']
+    } else {
+        &['v', 'n']
+    };
+    let (options, paths): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with('-'));
+    for option in options {
+        let letters = &option[1..];
+        if option.starts_with("--")
+            || letters.is_empty()
+            || !letters.chars().all(|c| allowed.contains(&c))
+        {
+            return Err(Refusal(format!(
+                "{program} may only use the options {}: `{option}` is not one of them (Cyore adds -n, so nothing is overwritten)",
+                allowed
+                    .iter()
+                    .map(|c| format!("-{c}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )));
+        }
+    }
+    if paths.len() < 2 {
+        return Err(Refusal(format!(
+            "{program} needs a source and a destination, e.g. {program} notes.txt backup/"
+        )));
+    }
+    for path in paths {
+        let trimmed = path.trim_end_matches('/');
+        let system = trimmed.is_empty()
+            || SYSTEM_DIRS
+                .iter()
+                .any(|d| trimmed == *d || trimmed.starts_with(&format!("{d}/")));
+        if system {
+            return Err(Refusal(format!(
+                "{program} may not touch `{path}`: it is the root or a system folder"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Cargo subcommands that build, check or describe a project. Not `install` (puts programs on
+/// the system), `publish` or `login` (act on crates.io), `clean` (deletes), `update`/`add`/
+/// `remove` (rewrite the manifest or lock file); those are refused.
+pub const CARGO_SUBCOMMANDS: &[&str] = &[
+    "build",
+    "check",
+    "test",
+    "run",
+    "fmt",
+    "clippy",
+    "doc",
+    "tree",
+    "new",
+    "init",
+    "version",
+    "--version",
+    "bench",
+    "metadata",
+];
+
+/// `cargo` only with a subcommand from `CARGO_SUBCOMMANDS`.
+fn check_cargo(args: &[&str]) -> Result<(), Refusal> {
+    match args.first() {
+        Some(sub) if CARGO_SUBCOMMANDS.contains(sub) => Ok(()),
+        Some(sub) => Err(Refusal(format!(
+            "cargo may only {}; `{sub}` is not allowed",
+            CARGO_SUBCOMMANDS.join(", ")
+        ))),
+        None => Err(Refusal(
+            "cargo needs a subcommand, e.g. cargo build".to_string(),
+        )),
+    }
+}
+
 /// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
@@ -436,6 +529,8 @@ pub fn check(
         "lightpanda" => check_lightpanda(args)?,
         "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
+        "cp" | "mv" => check_copy_move(program, args)?,
+        "cargo" => check_cargo(args)?,
         p if WINDOWS_PROGRAMS.contains(&p) => check_windows(program, args)?,
         _ => {}
     }
@@ -464,10 +559,20 @@ pub fn check(
     // 6. Expand ~ in the arguments.
     // 7. Turn the in-argument space marker back into spaces (after splitting, so each quoted
     // value stays one argument).
-    let args = args
+    let mut args = args
         .iter()
         .map(|a| expand_home(a, home).map(|a| a.replace(ARG_SPACE, " ")))
         .collect::<Result<Vec<_>, _>>()?;
+    // 8. cp and mv never overwrite: `-n` (no-clobber) goes first unless it is already there,
+    // and `-v` lists what was copied or moved, so a file kept because it already existed is
+    // visible as a missing line. Both are part of the command that is shown before y.
+    if program == "cp" || program == "mv" {
+        for flag in ["-v", "-n"] {
+            if !args.iter().any(|a| a == flag) {
+                args.insert(0, flag.to_string());
+            }
+        }
+    }
     Ok(CheckedCommand {
         program: program.to_string(),
         args,
@@ -663,6 +768,51 @@ mod tests {
             "10.0.0.1",
         ] {
             assert!(!is_domain(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn test_copy_and_move() {
+        let ok = |c: &str| check(c, &no_slots(), Some("/home/u")).unwrap().to_string();
+        // -n is always there, so nothing is ever overwritten.
+        assert_eq!(ok("cp notes.txt backup/"), "cp -n -v notes.txt backup/");
+        assert_eq!(ok("cp -rv src ~/backup"), "cp -n -v -rv src /home/u/backup");
+        assert_eq!(ok("mv -n -v a.txt b.txt"), "mv -n -v a.txt b.txt");
+        assert_eq!(ok("mv old.log logs/"), "mv -n -v old.log logs/");
+        for (command, why) in [
+            ("cp -f a b", "only use the options"),
+            ("cp --remove-destination a b", "only use the options"),
+            ("mv -r a b", "only use the options"),
+            ("cp -s a b", "only use the options"),
+            ("cp a", "source and a destination"),
+            ("mv a /etc/", "system folder"),
+            ("cp /etc/passwd x", "system folder"),
+            ("mv / x", "root or a system folder"),
+            ("cp a /usr/local/bin/a", "system folder"),
+        ] {
+            let err = refused(command, &no_slots());
+            assert!(err.contains(why), "{command}: {err}");
+        }
+    }
+
+    #[test]
+    fn test_cargo_subcommands() {
+        for ok in [
+            "cargo build --release",
+            "cargo test -p agent",
+            "cargo --version",
+            "cargo run",
+        ] {
+            assert!(check(ok, &no_slots(), None).is_ok(), "{ok}");
+        }
+        for bad in [
+            "cargo install ripgrep",
+            "cargo publish",
+            "cargo clean",
+            "cargo update",
+            "cargo",
+        ] {
+            assert!(check(bad, &no_slots(), None).is_err(), "{bad}");
         }
     }
 

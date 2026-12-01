@@ -176,12 +176,16 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
 
 1. **Confirmation.** Only `y` or `yes` runs a command. Anything else, an empty line, or end of
    input skips it. There is no "yes to all". (`agent.rs`, `confirm`)
-2. **Allowlist.** 38 programs (`ls`, `df`, `git`, …, `lightpanda`), plus 3 **built-in
+2. **Allowlist.** 41 programs (`ls`, `df`, `git`, `cp`, `mv`, `cargo`, …, `lightpanda`), plus 3 **built-in
    programs** Cyore implements itself (`portscan`, `netscan`, `whois`; see Recon tools). A
    test checks that every command in the dataset catalog, filled with real slot values, passes
    the check. Some programs have an extra **argument rule**: `lightpanda <WEB_FLAGS> <one
    http(s) URL>` (no browser server, cookie files or scripts), `portscan <one private
-   address>`, `netscan <one private address or range>`, and `whois <one plain domain>`.
+   address>`, `netscan <one private address or range>`, `whois <one plain domain or IPv4>`,
+   `cp`/`mv` (options `-r -R -p -v -n` only, never `/` or a system folder, and Cyore adds
+   `-n -v` so nothing is overwritten and what moved is listed), and `cargo` (build, check,
+   test, run, fmt, clippy, doc, tree, new, init, bench, metadata, version; not install,
+   publish, clean or update). Cargo gets 10 minutes, cp/mv 5.
 3. **Blocklist.** `rm`, `mkfs`/`mkfs.*`, `dd`, `shutdown`, `reboot`, `halt`, `poweroff`, `sudo`,
    `su`, `/dev/sd…`, fork bombs, `chmod -R 777 /`, `rm -rf /`. Refused whatever the model's
    confidence, and before you are ever asked.
