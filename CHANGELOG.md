@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- "grep src for TODO" (and "search/look in <folder> for <word>") keeps the folder: an exact rule
+  reads that shape, tested to agree with every dataset sentence it matches.
 - Questions about the world ("who was Napoleon", "tell me about black holes") are looked up on
   Wikipedia instead of being guessed as commands (`uptime`, `lscpu` before).
 - Web search in plain English: "search rust on the web", "look up Alan Turing online", "search

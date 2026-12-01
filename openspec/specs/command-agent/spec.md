@@ -631,3 +631,11 @@ question about the user or this machine SHALL be left to the model.
 #### Scenario: Local question
 - **WHEN** the user asks `what is the date`
 - **THEN** the agent proposes `date`
+
+### Requirement: Folder search keeps the folder
+A request of exactly the shape "<search verb> <folder> for <word>" SHALL be proposed as
+`grep -rn <word> <folder>`.
+
+#### Scenario: Grep a folder
+- **WHEN** the user types `grep src for TODO`
+- **THEN** the agent proposes `grep -rn TODO src`

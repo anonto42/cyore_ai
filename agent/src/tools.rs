@@ -267,6 +267,120 @@ pub fn looks_like_command(step: &str) -> bool {
     known && !sentence_end && !args.iter().any(english)
 }
 
+/// Verbs that start "<verb> <folder> for <word>".
+const FOLDER_SEARCH_VERBS: &[&[&str]] = &[
+    &["grep", "in"],
+    &["grep", "through"],
+    &["grep"],
+    &["search", "in"],
+    &["search", "through"],
+    &["search"],
+    &["scan"],
+    &["look", "in"],
+    &["look", "inside"],
+    &["look", "through"],
+];
+/// Words that cannot be the folder in that pattern ("search the files for", "look in my code
+/// for"): left to the model.
+const NOT_A_FOLDER: &[&str] = &[
+    "files",
+    "file",
+    "everything",
+    "all",
+    "it",
+    "this",
+    "that",
+    "here",
+    "there",
+    "me",
+    "my",
+    "the",
+    "for",
+    "web",
+    "internet",
+    "online",
+    "wikipedia",
+    "google",
+    "code",
+    "project",
+    "folder",
+    "directory",
+    "them",
+    "lines",
+];
+
+/// "grep src for TODO", "search the docs folder for the word main", "look in ~/notes for
+/// deadline": the folder and the word, if `step` has exactly that shape. Both models sometimes
+/// dropped the folder here (`grep -rn TODO .`), so this exact shape is read by a rule.
+pub fn folder_search(step: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = step.split_whitespace().collect();
+    let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
+    let verb = FOLDER_SEARCH_VERBS
+        .iter()
+        .find(|v| lower.len() > v.len() && lower[..v.len()] == ***v)?;
+    let mut i = verb.len();
+    if lower.get(i).map(String::as_str) == Some("the") {
+        i += 1;
+    }
+    let dir = *words.get(i)?;
+    if NOT_A_FOLDER.contains(&lower[i].as_str()) {
+        return None;
+    }
+    i += 1;
+    if matches!(
+        lower.get(i).map(String::as_str),
+        Some("folder" | "directory")
+    ) {
+        i += 1;
+    }
+    if lower.get(i).map(String::as_str) != Some("for") {
+        return None;
+    }
+    i += 1;
+    if lower.get(i).map(String::as_str) == Some("the")
+        && matches!(
+            lower.get(i + 1).map(String::as_str),
+            Some("word" | "text" | "string")
+        )
+    {
+        i += 2;
+    }
+    // Exactly one word left: the thing to search for.
+    let [text] = &words[i..] else {
+        return None;
+    };
+    let text = text.trim_end_matches(['?', '!', '.', ',']);
+    (!text.is_empty()).then(|| (dir.to_string(), text.to_string()))
+}
+
+/// The folder-search shape as a tool (`folder_search`), so the folder is never lost.
+pub struct FolderSearchTool;
+
+impl Tool for FolderSearchTool {
+    fn name(&self) -> &str {
+        "folder search"
+    }
+    fn help(&self) -> &str {
+        "grep|search|look in <folder> for <word>: search the files in a folder"
+    }
+    fn claims(&self, step: &str) -> bool {
+        folder_search(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let Some((dir, text)) = folder_search(step) else {
+            return Decision::Say(
+                "Usage: search <folder> for <word>, e.g. search src for TODO".to_string(),
+            );
+        };
+        Decision::Propose(Proposal {
+            command: format!("grep -rn {text} {dir}"),
+            // Both are values from the request: the safety check refuses one that starts with -.
+            slots: BTreeMap::from([("dir".to_string(), dir), ("text".to_string(), text)]),
+            why: "search_text, read as \"<folder> for <word>\"".to_string(),
+        })
+    }
+}
+
 /// A command typed by the user (`ls -la`, `git clone <url>`): proposed exactly as typed, without
 /// the model, which would rewrite it into one of its 50 templates. Checked, shown and confirmed
 /// like everything else.
@@ -1806,6 +1920,91 @@ mod tests {
             }
         }
         words.into_iter().collect()
+    }
+
+    #[test]
+    fn test_folder_search() {
+        let pair = |s: &str| folder_search(s).map(|(d, t)| format!("{d}|{t}"));
+        assert_eq!(pair("grep src for TODO").as_deref(), Some("src|TODO"));
+        assert_eq!(
+            pair("search the docs folder for the word main").as_deref(),
+            Some("docs|main")
+        );
+        assert_eq!(
+            pair("look in ~/notes for deadline?").as_deref(),
+            Some("~/notes|deadline")
+        );
+        for step in [
+            "search for TODO",
+            "search the files for TODO",
+            "grep src for TODO and FIXME",
+            "search src",
+            "search rust on the web",
+        ] {
+            assert_eq!(folder_search(step), None, "{step}");
+        }
+        match FolderSearchTool.decide("grep src for TODO", &Memory::default()) {
+            Decision::Propose(p) => {
+                assert_eq!(p.command, "grep -rn TODO src");
+                assert!(check(&p.command, &p.slots, None).is_ok());
+            }
+            other => panic!("{other:?}"),
+        }
+        // A value starting with `-` is refused by the safety check.
+        match FolderSearchTool.decide("grep -delete for x", &Memory::default()) {
+            Decision::Propose(p) => assert!(check(&p.command, &p.slots, None).is_err()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Every dataset sentence the rule reads must give exactly the dataset's own command.
+    #[test]
+    fn test_folder_search_agrees_with_the_dataset() {
+        use dataset::catalog::{INTENTS, POOLS};
+        use dataset::grammar::expand;
+        use dataset::template::Template;
+        let mut wrong = Vec::new();
+        let mut matched = 0;
+        for intent in INTENTS {
+            let mut sentences: Vec<String> = Vec::new();
+            for line in intent.phrasings {
+                let body = line
+                    .strip_prefix("do: ")
+                    .or_else(|| line.strip_prefix("ask: "))
+                    .unwrap_or(line);
+                sentences.extend(expand(body).unwrap());
+            }
+            sentences.extend(intent.dev.iter().map(|s| s.to_string()));
+            for sentence in sentences {
+                let mut filled = sentence.clone();
+                let mut values = BTreeMap::new();
+                for pool in POOLS {
+                    let placeholder = format!("{{{}}}", pool.name);
+                    if filled.contains(&placeholder) {
+                        values.insert(pool.name.to_string(), pool.train[0].to_string());
+                        filled = filled.replace(&placeholder, pool.train[0]);
+                    }
+                }
+                let Some((dir, text)) = folder_search(&filled) else {
+                    continue;
+                };
+                matched += 1;
+                let expected = intent
+                    .command
+                    .and_then(|c| Template::parse(c).ok())
+                    .and_then(|t| t.fill(&values).ok());
+                let ours = format!("grep -rn {text} {dir}");
+                if expected.as_deref() != Some(ours.as_str()) {
+                    wrong.push(format!(
+                        "{}: \"{filled}\" → `{ours}`, expected {expected:?}",
+                        intent.name
+                    ));
+                }
+            }
+        }
+        wrong.dedup();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert!(matched > 0);
     }
 
     #[test]

@@ -21,8 +21,8 @@ use crate::safety::check;
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::steps::split_steps;
 use crate::tools::{
-    AgainTool, CdTool, CommandTool, Decision, HelpTool, HistoryTool, Interpreter, LinkTool,
-    ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
+    AgainTool, CdTool, CommandTool, Decision, FolderSearchTool, HelpTool, HistoryTool, Interpreter,
+    LinkTool, ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -231,6 +231,9 @@ impl<'r> Agent<'r> {
             // A typed command (`ls -la`, `git log`) skips the model, which would rewrite it into
             // one of its templates. Only claims steps that read like a command (tested).
             Box::new(CommandTool),
+            // "grep src for TODO": an exact shape both models sometimes misread (tested
+            // against every dataset sentence it matches).
+            Box::new(FolderSearchTool),
             Box::new(ModelTool { interpreter }),
         ];
         let mut lines = vec!["help: show this list".to_string()];
