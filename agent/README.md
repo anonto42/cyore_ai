@@ -338,7 +338,12 @@ cyore> teach clean up = rm -rf build
 Not saved: `rm` is blocked: it can destroy data or stop the system.
 ```
 
-- `teach <phrase> = <command>`, `forget <phrase>`, `shortcuts` (list). A saved phrase must be the
+- `teach <phrase> = <command>`, `forget <phrase>`, `shortcuts` (list).
+- Values: `teach backup {file} = cp {file} backup/`, then `backup notes.txt` proposes
+  `cp -n -v notes.txt backup/`. Each `{name}` stands for one word of the request (or a quoted
+  value with spaces) and becomes a slot, so a value starting with `-` is refused. The phrase
+  needs a fixed word besides its placeholders, and the command may only use the phrase's ones.
+  An exact phrase wins over one with placeholders; among those, the one with most fixed words. A saved phrase must be the
   whole request (any case; trailing `?!.` ignored).
 - A command is saved only if the safety check accepts it, and it is checked again every time it
   is used, so editing the file by hand cannot get past the rules. Phrases that would hide a

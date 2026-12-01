@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Shortcuts with values: `teach backup {file} = cp {file} backup/`, then `backup notes.txt`.
+  Values are checked like the model's (none may start with `-`).
 - ↑/↓ reach requests from earlier sessions: the last 500 are kept in `~/.config/cyore/history`
   (created readable only by you).
 - "grep src for TODO" (and "search/look in <folder> for <word>") keeps the folder: an exact rule

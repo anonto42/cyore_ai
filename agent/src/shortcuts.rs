@@ -9,6 +9,12 @@
 //
 // Three tools share one store: `TeachTool` (teach / forget), `ListShortcutsTool` (shortcuts)
 // and `ShortcutTool` (claims a step that equals a saved phrase).
+//
+// Values (add-shortcut-values): a phrase may contain `{name}` placeholders, each standing for one
+// word of the request: `teach backup {file} = cp {file} backup/`, then `backup notes.txt`
+// proposes `cp -n -v notes.txt backup/`. A quoted value may have spaces (`backup "My Notes.txt"`).
+// Each value becomes a slot, so the safety check refuses one that starts with `-`, exactly like
+// values the model fills in.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -48,7 +54,78 @@ pub const RESERVED_PREFIXES: &[&str] = &[
     "dork",
 ];
 
-const TEACH_USAGE: &str = "Usage: \"teach <phrase> = <command>\", e.g. teach deploy site = git push origin main. \"forget <phrase>\" removes one; \"shortcuts\" lists them.";
+const TEACH_USAGE: &str = "Usage: \"teach <phrase> = <command>\", e.g. teach deploy site = git push origin main, or with a value: teach backup {file} = cp {file} backup/. \"forget <phrase>\" removes one; \"shortcuts\" lists them.";
+
+/// The `{name}` placeholders of a phrase or command, in order. `None` if a brace is not part of
+/// a well-formed placeholder (lowercase letters and `_`).
+fn placeholders(text: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find(['{', '}']) {
+        if rest[open..].starts_with('}') {
+            return None;
+        }
+        let close = rest[open..].find('}')? + open;
+        let name = &rest[open + 1..close];
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+            return None;
+        }
+        names.push(name.to_string());
+        rest = &rest[close + 1..];
+    }
+    Some(names)
+}
+
+/// Is `word` exactly one placeholder (`{file}`)? Its name if so.
+fn placeholder_word(word: &str) -> Option<&str> {
+    word.strip_prefix('{')?.strip_suffix('}')
+}
+
+/// Why a phrase/command pair with placeholders cannot be saved, if it cannot: every placeholder
+/// in the phrase is a whole word and appears once, the phrase has at least one fixed word (so it
+/// cannot swallow every request), and the command uses only the phrase's placeholders.
+fn placeholder_problem(phrase: &str, command: &str) -> Option<String> {
+    let in_phrase = placeholders(phrase)?;
+    let Some(in_command) = placeholders(command) else {
+        return Some("a `{` or `}` in the command is not a {name} placeholder".to_string());
+    };
+    if in_phrase.is_empty() && in_command.is_empty() {
+        return None;
+    }
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    if words
+        .iter()
+        .any(|w| w.contains('{') && placeholder_word(w).is_none())
+    {
+        return Some("a placeholder in the phrase must be a whole word, like {file}".to_string());
+    }
+    if words.iter().all(|w| placeholder_word(w).is_some()) {
+        return Some(
+            "the phrase needs at least one fixed word besides its placeholders".to_string(),
+        );
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(twice) = in_phrase.iter().find(|n| !seen.insert(n.as_str())) {
+        return Some(format!("{{{twice}}} appears twice in the phrase"));
+    }
+    in_command
+        .iter()
+        .find(|n| !in_phrase.contains(n))
+        .map(|n| format!("the command uses {{{n}}}, which the phrase does not have"))
+}
+
+/// Fill a command's placeholders. Spaces inside a value become `ARG_SPACE`, so the safety check
+/// keeps the value one argument.
+fn fill(command: &str, values: &BTreeMap<String, String>) -> String {
+    let mut out = command.to_string();
+    for (name, value) in values {
+        out = out.replace(
+            &format!("{{{name}}}"),
+            &value.replace(' ', &crate::safety::ARG_SPACE.to_string()),
+        );
+    }
+    out
+}
 
 /// The form phrases are stored and compared in: lowercase, single spaces, no trailing `?!.`.
 pub fn normalise(phrase: &str) -> String {
@@ -96,6 +173,52 @@ impl ShortcutStore {
 
     pub fn get(&self, phrase: &str) -> Option<&String> {
         self.map.get(&normalise(phrase))
+    }
+
+    /// The shortcut a request uses, if any: (phrase, filled command, values). An exact phrase
+    /// wins; otherwise the phrase with placeholders that fits word for word, the one with the
+    /// most fixed words first.
+    pub fn lookup(&self, step: &str) -> Option<(String, String, BTreeMap<String, String>)> {
+        if let Some(command) = self.get(step) {
+            return Some((normalise(step), command.clone(), BTreeMap::new()));
+        }
+        // Quoted values ("My Notes.txt") are one word while matching.
+        let quoted = crate::quoting::extract(step).ok()?;
+        let text = quoted.text.trim().trim_end_matches(['?', '!', '.']);
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let real = |word: &str| {
+            quoted
+                .values
+                .iter()
+                .find(|(stand_in, _)| stand_in == word)
+                .map_or(word.to_string(), |(_, value)| value.clone())
+        };
+        let mut best: Option<(usize, &String, &String, BTreeMap<String, String>)> = None;
+        for (phrase, command) in &self.map {
+            let pattern: Vec<&str> = phrase.split_whitespace().collect();
+            if pattern.len() != words.len() || !phrase.contains('{') {
+                continue;
+            }
+            let mut values = BTreeMap::new();
+            let fits = pattern
+                .iter()
+                .zip(&words)
+                .all(|(p, w)| match placeholder_word(p) {
+                    Some(name) => {
+                        values.insert(name.to_string(), real(w));
+                        true
+                    }
+                    None => p.eq_ignore_ascii_case(w),
+                });
+            let fixed = pattern
+                .iter()
+                .filter(|p| placeholder_word(p).is_none())
+                .count();
+            if fits && best.as_ref().is_none_or(|(f, ..)| fixed > *f) {
+                best = Some((fixed, phrase, command, values));
+            }
+        }
+        best.map(|(_, phrase, command, values)| (phrase.clone(), fill(command, &values), values))
     }
 
     pub fn entries(&self) -> impl Iterator<Item = (&String, &String)> {
@@ -184,8 +307,17 @@ impl TeachTool {
         if let Some(why) = reserved(&phrase) {
             return format!("Not saved: {why}.");
         }
-        // The same check every command gets before it may run.
-        if let Err(refusal) = check(command, &BTreeMap::new(), self.home.as_deref()) {
+        if let Some(why) = placeholder_problem(&phrase, command) {
+            return format!("Not saved: {why}.");
+        }
+        // The same check every command gets before it may run, with a harmless sample value
+        // for each placeholder (the real values are checked again on every use).
+        let samples: BTreeMap<String, String> = placeholders(command)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| (name, "sample".to_string()))
+            .collect();
+        if let Err(refusal) = check(&fill(command, &samples), &samples, self.home.as_deref()) {
             return format!("Not saved: {refusal}.");
         }
         let mut store = self.store.borrow_mut();
@@ -276,14 +408,15 @@ impl Tool for ShortcutTool {
         "<a saved phrase>: run your shortcut's command (you confirm it)"
     }
     fn claims(&self, step: &str) -> bool {
-        self.store.borrow().get(step).is_some()
+        self.store.borrow().lookup(step).is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
-        match self.store.borrow().get(step) {
-            Some(command) => Decision::Propose(Proposal {
-                command: command.clone(),
-                slots: BTreeMap::new(),
-                why: format!("your shortcut \"{}\"", normalise(step)),
+        match self.store.borrow().lookup(step) {
+            // The values are slots: the safety check refuses one that starts with `-`.
+            Some((phrase, command, values)) => Decision::Propose(Proposal {
+                command,
+                slots: values,
+                why: format!("your shortcut \"{phrase}\""),
             }),
             None => Decision::Say("That shortcut no longer exists.".to_string()),
         }
@@ -333,6 +466,63 @@ pub(crate) mod tests {
         let (teach, _, _) = tools(None, false);
         assert!(say(&teach, "teach cd = ls").starts_with("Not saved"));
         assert!(say(&teach, "teach cd src = ls").starts_with("Not saved"));
+    }
+
+    #[test]
+    fn test_shortcuts_with_values() {
+        let (teach, shortcut, _) = tools(None, false);
+        assert!(say(&teach, "teach backup {file} = cp {file} backup/").contains("backup {file}"));
+        assert!(
+            say(&teach, "teach show log {name} = tail -n 50 logs/{name}.log").contains("show log")
+        );
+        let proposed = |step: &str| match shortcut.decide(step, &Memory::default()) {
+            Decision::Propose(p) => p,
+            other => panic!("{step}: {other:?}"),
+        };
+        let p = proposed("backup notes.txt");
+        assert_eq!(
+            p.command,
+            "cp {file} backup/".replace("{file}", "notes.txt")
+        );
+        assert_eq!(p.slots["file"], "notes.txt");
+        assert_eq!(proposed("Show Log app").command, "tail -n 50 logs/app.log");
+        // A quoted value with spaces stays one argument.
+        let p = proposed("backup \"My Notes.txt\"");
+        let checked = check(&p.command, &p.slots, None).unwrap();
+        assert_eq!(checked.args().last().map(String::as_str), Some("backup/"));
+        assert!(checked.args().iter().any(|a| a == "My Notes.txt"));
+        // A value starting with `-` is refused when used, like a value from the model.
+        // (cp refuses `-rf` itself; tail shows the general rule for values.)
+        let p = proposed("backup -rf");
+        assert!(check(&p.command, &p.slots, None).is_err());
+        let p = proposed("show log -x");
+        assert!(
+            check(&p.command, &p.slots, None)
+                .unwrap_err()
+                .0
+                .contains("starts with `-`")
+        );
+        // Word counts must match; other requests are not claimed.
+        assert!(!shortcut.claims("backup a b") && !shortcut.claims("backup"));
+    }
+
+    #[test]
+    fn test_bad_placeholders_refused() {
+        let (teach, _, _) = tools(None, false);
+        for (line, why) in [
+            ("teach {x} = ls {x}", "at least one fixed word"),
+            ("teach copy {a} = cp {a} {b}", "does not have"),
+            ("teach copy {a} {a} = cp {a} x", "twice"),
+            ("teach copy x{a} = cp {a} x", "whole word"),
+            ("teach copy {A} = cp {A} x", "Not saved"),
+            ("teach wipe {d} = rm -rf {d}", "blocked"),
+        ] {
+            let said = say(&teach, line);
+            assert!(
+                said.starts_with("Not saved") && said.contains(why),
+                "{line}: {said}"
+            );
+        }
     }
 
     #[test]

@@ -195,6 +195,9 @@ How it works: Cyore builds the link and prints it; open it in your browser. Goog
   deploy site                                  propose its command (you still answer y)
   shortcuts                                    list them
   forget deploy site                           remove one
+  teach backup {file} = cp {file} backup/      with a value: \"backup notes.txt\" fills {file}
+                                               (one word, or \"quoted words\"; never one starting
+                                               with -)
 How it works: saved in ~/.config/cyore/shortcuts.txt. A command is saved only if the safety
   check accepts it, and it is checked again every time, so editing the file cannot get around
   the rules. A phrase may not hide a built-in (help, cd, scan ports, web, …).",
