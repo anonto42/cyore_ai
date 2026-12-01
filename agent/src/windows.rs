@@ -29,6 +29,10 @@ pub fn translate(command: &str) -> Translation {
     match words.as_slice() {
         ["hostname"] | ["whoami"] => Same,
         ["git", ..] => Same,
+        // Cyore's own programs (port scan, device scan, whois) are Rust code inside cyore: they
+        // run the same on Windows. Cargo and Lightpanda are the same programs on Windows too.
+        [program, ..] if crate::safety::BUILTINS.contains(program) => Same,
+        ["cargo", ..] | ["lightpanda", ..] => Same,
         ["ip", "addr"] => To("ipconfig /all".into(), None),
         ["ip", "route"] => To("route print".into(), None),
         ["ss", "-tuln"] => To("netstat -an".into(), None),
@@ -67,6 +71,22 @@ mod tests {
             Translation::To(c, _) => c,
             other => panic!("{command}: {other:?}"),
         }
+    }
+
+    /// Built-ins, cargo and lightpanda are not translated: they exist as they are on Windows.
+    /// (cp and mv have no Windows program without a shell: `copy` and `move` are cmd built-ins.)
+    #[test]
+    fn test_same_on_windows() {
+        for command in [
+            "portscan localhost",
+            "netscan 192.168.1.0/24",
+            "whois example.com",
+            "cargo build --release",
+            "lightpanda fetch https://example.com",
+        ] {
+            assert_eq!(translate(command), Translation::Same, "{command}");
+        }
+        assert_eq!(translate("cp -n -v a b"), Translation::Unavailable);
     }
 
     #[test]

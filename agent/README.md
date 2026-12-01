@@ -361,7 +361,9 @@ same job, before the safety check, so you see and confirm the Windows command:
 `tasklist`, `pgrep -a X` → `tasklist /fi "IMAGENAME eq X*"`, `ping -c 4 H` → `ping -n 4 H`,
 `getent hosts H` → `nslookup H`, `which P` → `where P`, `uname -a` → `systeminfo`,
 `sha256sum F` → `certutil -hashfile F SHA256`, `grep -rn T D` → `findstr /s /n T D\*`;
-`hostname`, `whoami` and `git` are unchanged. Commands that only exist as `cmd` built-ins
+`hostname`, `whoami`, `git`, `cargo`, `lightpanda` and Cyore's own built-ins (`portscan`,
+`netscan`, `whois`) are unchanged; `cp` and `mv` are not available (Windows has them only as cmd
+built-ins). The line editor (arrow keys, Tab) is Unix-only; Windows reads lines as before. Commands that only exist as `cmd` built-ins
 (`dir`, `type`, `date`, …) would need a shell, so Cyore says they are not available on Windows.
 Each Windows program is allowed only in exactly these read-only forms (`ipconfig /release`,
 `route delete` or `certutil -urlcache` are refused). Tested in Windows mode on Linux; not run on a

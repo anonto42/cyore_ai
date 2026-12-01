@@ -1557,6 +1557,27 @@ mod tests {
     }
 
     #[test]
+    /// In Windows mode, Cyore's own scanners and whois still run (they are Rust code in cyore),
+    /// and cargo is passed through; they used to be reported as unavailable.
+    fn test_windows_runs_builtins_and_cargo() {
+        let runner = RecordingRunner::default();
+        let mut settings = settings(false);
+        settings.windows = true;
+        let mut agent = Agent::new(Box::new(model()), &runner, settings);
+        let mut out = Vec::new();
+        let input = "scan ports localhost\ny\nwhois example.com\ny\ncargo build\ny\n";
+        agent
+            .run_interactive(&mut input.as_bytes(), &mut out, false)
+            .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(!out.contains("not available on Windows"), "{out}");
+        assert_eq!(
+            *runner.ran.borrow(),
+            ["portscan localhost", "whois example.com", "cargo build"]
+        );
+    }
+
+    #[test]
     fn test_windows_translation() {
         let mut m = model().0;
         m.insert(

@@ -51,6 +51,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   Test: joint 64.5% intent / 60.2% command, transformer 71.1% / 67.5% (166 sentences, 4 new).
 
 ### Fixed
+- On Windows, the built-in port scan, device scan and whois (and `cargo`) were reported as "not
+  available on Windows"; they now run, since they need no Windows program.
 - `whois` for domains whose registry IANA does not name (e.g. `.uk`) showed IANA's record for
   the top-level domain instead of the domain; the registry's terms of use are now cut.
 - Shodan "no information" was reported as a failure (exit status 22).

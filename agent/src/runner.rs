@@ -337,7 +337,9 @@ mod tests {
         std::fs::remove_file(path).ok();
     }
 
-    /// `cd` works by handing the folder to the runner: the process starts there.
+    /// `cd` works by handing the folder to the runner: the process starts there. Unix only: on
+    /// Windows, Git's `pwd` prints `/c/Users/…` instead of `C:\\Users\\…`.
+    #[cfg(unix)]
     #[test]
     fn test_runs_in_the_given_folder() {
         let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
