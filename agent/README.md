@@ -420,9 +420,9 @@ directory to embed.
 
 | | Size | Peak RAM | One request |
 |---|---|---|---|
-| `./target/dist/cyore` (`opt-level = "z"`), both brains embedded | 3.18 MiB | 10.5 MiB | 8 ms |
-| `./target/release/cyore` (`opt-level = 3`) | 5.17 MiB | 10.5 MiB | 7 ms |
-| static ARM64 (`make cross-arm64`) | 2.61 MiB | | |
+| `./target/dist/cyore` (`opt-level = "z"`), both brains embedded | 3.21 MiB | 10.8 MiB | 8 ms |
+| `./target/release/cyore` (`opt-level = 3`) | 5.21 MiB | 10.8 MiB | 8 ms |
+| static ARM64 (`make cross-arm64`) | 2.63 MiB | | |
 
 The Stage 4 targets are ≤ 30 MB and < 100 MB.
 

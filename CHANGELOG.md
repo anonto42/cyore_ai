@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
+Cyore understands more of what people actually type: web searches and questions about the
+world in plain English go to Wikipedia, "grep src for TODO" keeps its folder, the two brains
+back each other up, shortcuts take values, and ↑/↓ remember earlier sessions. `make human-add`
+makes writing the human test set easy. Honest note: with twice the training data the default
+brain pair scores 67.5% on the test set, below the 70% target it met in 0.8.0 (71.1%); the
+human-written test set will decide (see project-status).
+
 ### Added
 - Shortcuts with values: `teach backup {file} = cp {file} backup/`, then `backup notes.txt`.
   Values are checked like the model's (none may start with `-`).
@@ -209,7 +218,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/anonto42/cyore_ai/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/anonto42/cyore_ai/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/anonto42/cyore_ai/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/anonto42/cyore_ai/compare/v0.5.1...v0.6.0

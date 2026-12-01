@@ -204,6 +204,14 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Release v0.9.0 (2026-12-01)
+
+- Since v0.8.0: brain fallback + 300/intent data, natural web search, world questions, folder
+  search rule, saved history, shortcut values, make human-add, Windows built-ins fix.
+- Footprint: dist 3,369,184 bytes (3.21 MiB), ARM64 2,756,904 (2.63 MiB), release 5.21 MiB;
+  peak RSS 10.8 / 10.6 MiB; 8–12 ms per request. Test target: default pair 67.5% (missed).
+- Tag v0.9.0 created locally; the owner pushes it.
+
 ## More data + brain fallback (add-brain-fallback, 2026-12-01, after the v0.8.0 tag)
 
 - Windows: `cargo check` and `clippy -D warnings` for x86_64-pc-windows-gnu pass (target added
