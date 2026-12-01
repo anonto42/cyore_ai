@@ -242,6 +242,7 @@ Run this? (y/n) y
 | You type | What it does |
 |---|---|
 | `web <words>` or `search the web for <words>` | searches English Wikipedia (about 1–2 s) |
+| questions about the world: `who was Napoleon`, `tell me about black holes`, `what is the capital of France` | the same search, when the subject starts with a word the model never saw or the model has no command; "what is the date" or "what is in src" stay local (a test checks every dataset sentence). "what is python" gives `pgrep` (python is a program name it knows): say `web python` |
 | plain English with a web word: `search rust on the web`, `look up Alan Turing online`, `search wikipedia for X`, `google X` | the same search (a search verb + web, internet, online, wikipedia or google; without a web word, "search src for TODO" stays a local search) |
 | `web open <url>` | reads one `http(s)` page |
 

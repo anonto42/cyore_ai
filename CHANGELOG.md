@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Questions about the world ("who was Napoleon", "tell me about black holes") are looked up on
+  Wikipedia instead of being guessed as commands (`uptime`, `lscpu` before).
 - Web search in plain English: "search rust on the web", "look up Alan Turing online", "search
   wikipedia for X", "google X" use Lightpanda; before, they became `grep` or even `ping`.
 - `make human-add`: write the human test set one request at a time (sentence, kind, value words);

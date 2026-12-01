@@ -135,6 +135,9 @@ What you can do:
   search rust on the web · look up Alan Turing online · search wikipedia for the Beatles ·
   google rust programming              (a search verb plus web, internet, online, wikipedia or
                                        google; \"search src for TODO\" stays a local search)
+  who was Napoleon · tell me about black holes   questions about the world go to Wikipedia too
+                                       (when their subject is a word Cyore's model never saw, or
+                                       the model has no command); \"what is the date\" stays local
   web open https://example.com         reads one page (example.com alone works too)
 How it works: Lightpanda, a small headless browser, loads the page and prints it as text;
   Cyore removes links, table marks and citation numbers so it reads cleanly. Wikipedia is used

@@ -412,7 +412,74 @@ fn natural_web_query(step: &str) -> Option<String> {
     (!query.is_empty()).then(|| query.join(" "))
 }
 
+/// Openings of a question about the world ("who is …", "what is …", "tell me about …").
+const KNOWLEDGE_STARTS: &[&str] = &[
+    "who is",
+    "who was",
+    "who are",
+    "who were",
+    "what is",
+    "what are",
+    "what was",
+    "what were",
+    "what's",
+    "who's",
+    "tell me about",
+    "define",
+    "explain",
+];
+/// Words that make a question about the user or this machine, not about the world.
+const PERSONAL_WORDS: &[&str] = &[
+    "i", "me", "my", "mine", "you", "your", "yours", "we", "our", "this", "here", "it", "there",
+];
+
+/// The topic of a question about the world, if `step` is one: what follows "who is", "what is",
+/// "tell me about", … (articles kept, `?` dropped). `None` for questions about the user or this
+/// machine ("what is my ip", "who are you"), which are not for the web.
+pub fn knowledge_topic(step: &str) -> Option<String> {
+    let lower = step.trim().to_ascii_lowercase();
+    let start = KNOWLEDGE_STARTS
+        .iter()
+        .find(|s| lower.starts_with(&format!("{s} ")))?;
+    let topic = step.trim()[start.len()..]
+        .trim()
+        .trim_end_matches(['?', '!', '.'])
+        .trim();
+    let personal = topic
+        .split_whitespace()
+        .any(|w| PERSONAL_WORDS.contains(&w.to_ascii_lowercase().as_str()));
+    (!topic.is_empty() && !personal).then(|| topic.to_string())
+}
+
+/// A question about the world the model cannot know: a knowledge question whose subject starts
+/// with a word the model has never seen ("who was *Napoleon*", "tell me about *black* holes";
+/// articles skipped). Local questions start with known words ("what is the *date*", "what is
+/// *in* src"), so they stay with the model. `known` is the model's sorted vocabulary; with none
+/// (test fakes) nothing is claimed.
+pub fn world_question(step: &str, known: &[String]) -> Option<String> {
+    if known.is_empty() {
+        return None;
+    }
+    let topic = knowledge_topic(step)?;
+    let first = topic
+        .split_whitespace()
+        .map(|w| w.to_ascii_lowercase())
+        .find(|w| !matches!(w.as_str(), "a" | "an" | "the"))?;
+    let unknown = first.len() >= 3
+        && first.bytes().all(|b| b.is_ascii_alphabetic())
+        && known.binary_search(&first).is_err();
+    unknown.then_some(topic)
+}
+
 impl WebTool {
+    /// The Wikipedia search for `words`, proposed with the reason `why`.
+    pub fn search(words: &str, why: String) -> Decision {
+        let query = encode_query(words);
+        let url = format!("{WEB_SEARCH_URL}{query}");
+        let slots = BTreeMap::from([("query".to_string(), query)]);
+        Self::fetch(&url, slots, why)
+    }
+
     /// The words to search for (or `open <url>`), if this step is for the web tool: after the
     /// prefixes `search the web for` and `web`, or from a plain-English web search.
     fn rest(step: &str) -> Option<String> {
@@ -937,6 +1004,13 @@ impl Tool for ModelTool {
             Err(e) => return Decision::Say(format!("I can't read that: {e}.")),
         };
         // Misspelled words become the known word they are one letter away from (typo.rs).
+        // "who was Napoleon": about the world, not this machine; the model would only guess.
+        if let Some(topic) = world_question(&quoted.text, self.interpreter.known_words()) {
+            return WebTool::search(
+                &topic,
+                format!("a question about the world; search Wikipedia for \"{topic}\""),
+            );
+        }
         let (text, fixes) = crate::typo::correct(&quoted.text, self.interpreter.known_words());
         let (mut p, source) = self.interpreter.interpret_with_source(&text);
         let source = source.map_or(String::new(), |name| format!("; answered by the {name}"));
@@ -962,6 +1036,14 @@ impl Tool for ModelTool {
                 Some(topic) => Decision::Say(topic.text.to_string()),
                 None => Decision::Help,
             };
+        }
+        // A question about the world the model cannot answer ("who is Alan Turing"): look it up
+        // on the web instead (still shown, still needs y). Only when the model has nothing.
+        if let Some(topic) = knowledge_topic(step).filter(|_| p.command.is_none()) {
+            return WebTool::search(
+                &topic,
+                format!("not a command; search Wikipedia for \"{topic}\""),
+            );
         }
         match (&p.command, p.reason.as_deref()) {
             (Some(command), _) => {
@@ -1697,6 +1779,130 @@ mod tests {
             "whois example.com"
         );
         assert_eq!(command("whois 8.8.8.8"), "whois 8.8.8.8");
+    }
+
+    /// The words of every phrasing in the catalog (lowercased, sorted): about the vocabulary a
+    /// trained model has, so the rule can be tested without one.
+    fn catalog_words() -> Vec<String> {
+        use dataset::catalog::INTENTS;
+        use dataset::grammar::expand;
+        let mut words = std::collections::BTreeSet::new();
+        for intent in INTENTS {
+            for line in intent.phrasings {
+                let body = line
+                    .strip_prefix("do: ")
+                    .or_else(|| line.strip_prefix("ask: "))
+                    .unwrap_or(line);
+                for sentence in expand(body).unwrap() {
+                    for w in sentence.split_whitespace() {
+                        if !w.starts_with('{') {
+                            words.insert(
+                                w.trim_end_matches(['?', '!', '.', ','])
+                                    .to_ascii_lowercase(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        words.into_iter().collect()
+    }
+
+    #[test]
+    fn test_world_questions() {
+        let known = catalog_words();
+        assert_eq!(
+            world_question("who was Napoleon", &known).as_deref(),
+            Some("Napoleon")
+        );
+        assert_eq!(
+            world_question("tell me about black holes", &known).as_deref(),
+            Some("black holes")
+        );
+        for step in [
+            "what is the date",
+            "what is my ip",
+            "what is the uptime",
+            "who is logged in",
+        ] {
+            assert_eq!(world_question(step, &known), None, "{step}");
+        }
+        assert_eq!(world_question("who was Napoleon", &[]), None);
+    }
+
+    /// No sentence the dataset can produce (phrasings with training values, dev sentences) is
+    /// sent to the web as a world question.
+    #[test]
+    fn test_world_questions_leave_catalog_sentences_alone() {
+        use dataset::catalog::{INTENTS, POOLS};
+        use dataset::grammar::expand;
+        let known = catalog_words();
+        let mut wrong = Vec::new();
+        for intent in INTENTS.iter().filter(|i| i.name != "unknown") {
+            let mut sentences: Vec<String> = Vec::new();
+            for line in intent.phrasings {
+                let body = line
+                    .strip_prefix("do: ")
+                    .or_else(|| line.strip_prefix("ask: "))
+                    .unwrap_or(line);
+                sentences.extend(expand(body).unwrap());
+            }
+            sentences.extend(intent.dev.iter().map(|s| s.to_string()));
+            for sentence in sentences {
+                for value in 0..2 {
+                    let mut filled = sentence.clone();
+                    for pool in POOLS {
+                        let v = pool.train[value % pool.train.len()];
+                        filled = filled.replace(&format!("{{{}}}", pool.name), v);
+                    }
+                    if world_question(&filled, &known).is_some() {
+                        wrong.push(format!("{}: {filled}", intent.name));
+                    }
+                }
+            }
+        }
+        wrong.dedup();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn test_knowledge_questions() {
+        assert_eq!(
+            knowledge_topic("who is Alan Turing?").as_deref(),
+            Some("Alan Turing")
+        );
+        assert_eq!(
+            knowledge_topic("What is the Rust language").as_deref(),
+            Some("the Rust language")
+        );
+        assert_eq!(
+            knowledge_topic("tell me about black holes").as_deref(),
+            Some("black holes")
+        );
+        for step in [
+            "what is my ip",
+            "who are you",
+            "what is this folder",
+            "who is logged in here",
+            "what is",
+            "show files",
+        ] {
+            assert_eq!(knowledge_topic(step), None, "{step}");
+        }
+        // Through the model tool: only when the model has no command.
+        let tool = |command: Option<&'static str>| ModelTool {
+            interpreter: Box::new(Table(vec![("who is Alan Turing", "unknown", command)])),
+        };
+        match tool(None).decide("who is Alan Turing", &Memory::default()) {
+            Decision::Propose(p) => {
+                assert!(p.command.ends_with("search=Alan+Turing"), "{}", p.command)
+            }
+            other => panic!("{other:?}"),
+        }
+        match tool(Some("who")).decide("who is Alan Turing", &Memory::default()) {
+            Decision::Propose(p) => assert_eq!(p.command, "who"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
