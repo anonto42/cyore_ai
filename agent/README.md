@@ -242,6 +242,7 @@ Run this? (y/n) y
 | You type | What it does |
 |---|---|
 | `web <words>` or `search the web for <words>` | searches English Wikipedia (about 1–2 s) |
+| plain English with a web word: `search rust on the web`, `look up Alan Turing online`, `search wikipedia for X`, `google X` | the same search (a search verb + web, internet, online, wikipedia or google; without a web word, "search src for TODO" stays a local search) |
 | `web open <url>` | reads one `http(s)` page |
 
 - **Why Wikipedia, not a search engine?** DuckDuckGo and Mojeek answer bots with a captcha,

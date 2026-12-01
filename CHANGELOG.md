@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Web search in plain English: "search rust on the web", "look up Alan Turing online", "search
+  wikipedia for X", "google X" use Lightpanda; before, they became `grep` or even `ping`.
 - `make human-add`: write the human test set one request at a time (sentence, kind, value words);
   each line is checked with the same parser before it is appended, and the file is never shown.
 - Two brains as one: when the chosen brain cannot make a command (unsure, or a value missing),

@@ -342,11 +342,85 @@ pub(crate) fn after_prefix<'s>(step: &'s str, prefix: &str) -> Option<&'s str> {
 /// explicit prefix, so it never takes local requests like "search src for TODO" from the model.
 pub struct WebTool;
 
+/// Words that start a search ("search …", "look up …", "google …").
+const SEARCH_VERBS: &[&[&str]] = &[
+    &["search"],
+    &["look", "up"],
+    &["find"],
+    &["google"],
+    &["lookup"],
+];
+/// Words that say *where* to search: the web, not the files here.
+const WEB_PLACES: &[&str] = &["web", "internet", "online", "wikipedia", "google"];
+
+/// The search words of a plain-English web search, if `step` is one: a search verb at the start
+/// and a web word somewhere ("search rust on the web", "look up alan turing online", "search
+/// wikipedia for rust", "google rust"). The verb, the place and the little words around them
+/// ("for", "about", "on the") are removed; what is left is the query. Without a web word it is
+/// not claimed: "search src for TODO" is a search of local files, for the model.
+fn natural_web_query(step: &str) -> Option<String> {
+    let words: Vec<String> = step
+        .split_whitespace()
+        .map(|w| {
+            w.trim_end_matches(['?', '!', '.', ','])
+                .to_ascii_lowercase()
+        })
+        .collect();
+    let verb = SEARCH_VERBS
+        .iter()
+        .find(|verb| words.len() > verb.len() && words[..verb.len()] == ***verb)?;
+    // "google rust" names the place in the verb itself.
+    let place_in_verb = verb[0] == "google";
+    let has_place = words.iter().any(|w| WEB_PLACES.contains(&w.as_str()));
+    if !(has_place || place_in_verb) {
+        return None;
+    }
+    // Keep the original spelling of the query words, drop the scaffolding.
+    let original: Vec<&str> = step.split_whitespace().collect();
+    let mut query: Vec<&str> = Vec::new();
+    let mut i = verb.len();
+    while i < words.len() {
+        let w = words[i].as_str();
+        let next = words.get(i + 1).map(String::as_str);
+        let is_place = WEB_PLACES.contains(&w);
+        // "the web", "on the internet", "on wikipedia", "in google": drop the place and the
+        // little words that lead to it.
+        let leads_to_place = matches!(w, "the" | "on" | "in" | "at" | "using" | "with")
+            && next.is_some_and(|n| WEB_PLACES.contains(&n) || n == "the");
+        if is_place || leads_to_place {
+            i += 1;
+            continue;
+        }
+        query.push(original[i].trim_end_matches(['?', '!', '.', ',']));
+        i += 1;
+    }
+    // "for rust", "about rust", "rust please": the query without its edges.
+    while query.first().is_some_and(|w| {
+        matches!(
+            w.to_ascii_lowercase().as_str(),
+            "for" | "about" | "up" | "me"
+        )
+    }) {
+        query.remove(0);
+    }
+    while query
+        .last()
+        .is_some_and(|w| matches!(w.to_ascii_lowercase().as_str(), "please" | "for" | "about"))
+    {
+        query.pop();
+    }
+    (!query.is_empty()).then(|| query.join(" "))
+}
+
 impl WebTool {
-    /// The words after the prefix, if this step is for the web tool.
-    fn rest(step: &str) -> Option<&str> {
+    /// The words to search for (or `open <url>`), if this step is for the web tool: after the
+    /// prefixes `search the web for` and `web`, or from a plain-English web search.
+    fn rest(step: &str) -> Option<String> {
         let step = step.trim();
-        after_prefix(step, "search the web for").or_else(|| after_prefix(step, "web"))
+        after_prefix(step, "search the web for")
+            .or_else(|| after_prefix(step, "web"))
+            .map(String::from)
+            .or_else(|| natural_web_query(step))
     }
 
     fn fetch(url: &str, slots: BTreeMap<String, String>, why: String) -> Decision {
@@ -372,6 +446,7 @@ impl Tool for WebTool {
         let Some(rest) = Self::rest(step) else {
             return Decision::Say(WEB_USAGE.to_string());
         };
+        let rest = rest.as_str();
         // "web open <url>": read one page. Only "web open", not "search the web for open …".
         if let Some(url) = after_prefix(step.trim(), "web open") {
             if url.is_empty() || url.contains(char::is_whitespace) {
@@ -1622,6 +1697,48 @@ mod tests {
             "whois example.com"
         );
         assert_eq!(command("whois 8.8.8.8"), "whois 8.8.8.8");
+    }
+
+    #[test]
+    fn test_plain_english_web_searches() {
+        for (step, query) in [
+            ("search rust on the web", "rust"),
+            ("search about rust on the web", "rust"),
+            ("search the internet for rust", "rust"),
+            ("search online for rust", "rust"),
+            ("look up Alan Turing online", "Alan Turing"),
+            ("google rust programming", "rust programming"),
+            ("search wikipedia for the Beatles", "the Beatles"),
+            (
+                "find the capital of France on the internet please",
+                "the capital of France",
+            ),
+        ] {
+            assert_eq!(natural_web_query(step).as_deref(), Some(query), "{step}");
+            assert!(WebTool.claims(step), "{step}");
+        }
+        // Local searches and look-ups stay with the model.
+        for step in [
+            "search src for TODO",
+            "search for rust",
+            "find *.txt files",
+            "look up the ip of google.com",
+            "is google.com online",
+            "search the web",
+        ] {
+            assert_eq!(natural_web_query(step), None, "{step}");
+        }
+        match WebTool.decide("search rust on the web", &Memory::default()) {
+            Decision::Propose(p) => {
+                assert!(
+                    p.command.ends_with("Special:Search?search=rust"),
+                    "{}",
+                    p.command
+                );
+                assert_eq!(p.why, "search Wikipedia for \"rust\"");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

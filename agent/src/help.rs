@@ -131,7 +131,10 @@ If it doesn't work: \"no information\" means Shodan has not seen anything open t
         text: "Web: look things up and read pages
 What you can do:
   web rust programming language        searches English Wikipedia and shows the best article
-  search the web for cats & dogs       the same
+  search the web for cats & dogs       the same, and plain English works when it says where:
+  search rust on the web · look up Alan Turing online · search wikipedia for the Beatles ·
+  google rust programming              (a search verb plus web, internet, online, wikipedia or
+                                       google; \"search src for TODO\" stays a local search)
   web open https://example.com         reads one page (example.com alone works too)
 How it works: Lightpanda, a small headless browser, loads the page and prints it as text;
   Cyore removes links, table marks and citation numbers so it reads cleanly. Wikipedia is used
