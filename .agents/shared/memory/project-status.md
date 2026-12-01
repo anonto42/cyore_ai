@@ -204,6 +204,15 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Terminal and tools round (2026-12-01)
+
+- add-live-output (streamed lines), add-line-editor (raw mode, history, Tab), add-copy-move-cargo
+  (cp/mv with -n -v forced, cargo subcommand list), add-typo-correction (agent-side, typo.rs).
+- Typo correction on dev (377): joint and transformer both 93.6% → 93.6%; 1 sentence changed
+  ("contains" → "contain"). First rules (5+ letters, any first letter) changed 4, incl. wrong
+  "ending" → "pending" and "movie" → "move": tightened to 6+ letters and same first letter.
+  "how many comands i have" now → about_cyore (help). No test look.
+
 ## Default brain (default-transformer-brain, 2026-12-01)
 
 - Owner's decision: the transformer is the default brain; `--brain joint` keeps the BiGRU.

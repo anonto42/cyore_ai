@@ -14,6 +14,7 @@ pub mod safety;
 pub mod shortcuts;
 pub mod steps;
 pub mod tools;
+pub mod typo;
 pub mod ui;
 pub mod webtext;
 pub mod windows;

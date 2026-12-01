@@ -581,6 +581,11 @@ pub struct Seq2SeqPredictor {
 }
 
 impl Seq2SeqPredictor {
+    /// The words this model knows (for typo correction in the agent).
+    pub fn vocab(&self) -> &crate::vocab::Vocab {
+        &self.meta.vocab
+    }
+
     pub fn new(model: Seq2Seq, meta: Seq2SeqMeta) -> Self {
         Seq2SeqPredictor { model, meta }
     }

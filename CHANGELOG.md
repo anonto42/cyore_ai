@@ -33,6 +33,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - `cp`, `mv` and `cargo` are allowed when typed: cp/mv always get `-n -v` (nothing is
   overwritten, what was done is listed), only safe options, never `/` or system folders;
   cargo only builds, checks, tests, runs and formats (no install, publish, clean or update).
+- Typo correction before the model reads a request: "how many comands i have" is read as
+  "commands" (shown in the reason) and answers with the help instead of `nproc`. Only plain
+  lowercase words of 6+ letters, one edit away, same first letter; names are never changed.
 - Line editing in the input box: ↑/↓ history, ←/→, Home/End, Tab completion of file and folder
   names, Ctrl-A/E/U/K/W, Ctrl-C clears the line.
 - Live output: a command's lines appear as it writes them (`git clone`, `ping`), not only when

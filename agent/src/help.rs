@@ -49,6 +49,8 @@ Examples:
   search src for TODO                  → grep -rn TODO src
   how big is \"My Files\"                → du -sh \"My Files\"   (quotes keep spaces together)
   where am i then what time is it      → two steps, each confirmed
+Typos: a misspelled word of 6+ letters is read as the known word one letter away
+  (\"comands\" → \"commands\"); the reason line says so. Names are never changed.
 If it doesn't work: it says \"not sure\" and lists its best guesses: rephrase, type the command
   yourself, or try --brain transformer. It cannot do what is not in its 50 kinds (copy, move,
   delete, install): those are refused. Say \"what can you do\" for the full list.",

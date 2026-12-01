@@ -102,6 +102,12 @@ impl Vocab {
         }
     }
 
+    /// The known words (lowercase, sorted), without the special tokens. These are the context
+    /// words of the training sentences; slot values are not in it (they are learned by shape).
+    pub fn words(&self) -> &[String] {
+        &self.tokens[Self::first_word_id()..]
+    }
+
     pub fn encode(&self, tokens: &[String]) -> Vec<usize> {
         tokens.iter().map(|t| self.id(t)).collect()
     }

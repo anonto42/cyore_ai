@@ -761,6 +761,12 @@ impl Tool for ShodanTool {
 /// tests use a lookup table.
 pub trait Interpreter {
     fn interpret(&self, text: &str) -> Prediction;
+
+    /// The words the model knows (lowercase, sorted), for typo correction (typo.rs). Empty =
+    /// no correction (test fakes).
+    fn known_words(&self) -> &[String] {
+        &[]
+    }
 }
 
 /// The trained `intent` model with its confidence threshold.
@@ -772,6 +778,9 @@ pub struct ModelInterpreter {
 impl Interpreter for ModelInterpreter {
     fn interpret(&self, text: &str) -> Prediction {
         self.predictor.predict(text, self.threshold)
+    }
+    fn known_words(&self) -> &[String] {
+        self.predictor.vocab().words()
     }
 }
 
@@ -785,6 +794,9 @@ pub struct TransformerInterpreter {
 impl Interpreter for TransformerInterpreter {
     fn interpret(&self, text: &str) -> Prediction {
         self.predictor.predict(text, self.threshold)
+    }
+    fn known_words(&self) -> &[String] {
+        self.predictor.vocab().words()
     }
 }
 
@@ -809,7 +821,23 @@ impl Tool for ModelTool {
             Ok(quoted) => quoted,
             Err(e) => return Decision::Say(format!("I can't read that: {e}.")),
         };
-        let p = self.interpreter.interpret(&quoted.text);
+        // Misspelled words become the known word they are one letter away from (typo.rs).
+        let (text, fixes) = crate::typo::correct(&quoted.text, self.interpreter.known_words());
+        let mut p = self.interpreter.interpret(&text);
+        let read_as = if fixes.is_empty() {
+            String::new()
+        } else {
+            let pairs: Vec<String> = fixes
+                .iter()
+                .map(|f| format!("\"{}\" as \"{}\"", f.typed, f.read_as))
+                .collect();
+            format!("; read {}", pairs.join(", "))
+        };
+        // Where the model used a corrected word as a value (a folder name), put back what was typed.
+        if let Some(command) = &p.command {
+            let command = crate::typo::restore(command, &mut p.slots, &fixes);
+            p.command = Some(command);
+        }
         // "what can you do?", "how many tools do you have?": the model recognises the question
         // and the agent answers it with its help. `cyore help` is a label, never a command.
         if p.intent == dataset::catalog::ABOUT_CYORE && p.command.is_some() {
@@ -834,7 +862,7 @@ impl Tool for ModelTool {
                 Decision::Propose(Proposal {
                     command,
                     slots,
-                    why: format!("{}, confidence {:.2}", p.intent, p.confidence),
+                    why: format!("{}, confidence {:.2}{read_as}", p.intent, p.confidence),
                 })
             }
             (None, Some(reason)) if reason.starts_with("not sure") => {

@@ -151,6 +151,11 @@ pub struct Predictor {
 }
 
 impl Predictor {
+    /// The words this model knows (for typo correction in the agent).
+    pub fn vocab(&self) -> &crate::vocab::Vocab {
+        &self.meta.vocab
+    }
+
     /// Wrap a model that is already in inference mode (e.g. straight after training).
     pub fn new(model: JointModel, meta: Meta) -> Result<Self, String> {
         let templates = templates_for(&meta)?;

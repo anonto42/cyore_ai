@@ -417,9 +417,14 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 - It understands the 50 commands in the dataset (plus questions about itself, which it answers
   with its help) and nothing else, and about a third of unfamiliar phrasings are misread (the
-  joint model's test accuracy is 64.5%, the transformer's 71.1%). Misspelled words are unknown
-  to it: "how many comands i have" is read as `nproc` by the transformer. That is why every
-  command is shown and confirmed.
+  joint model's test accuracy is 64.5%, the transformer's 71.1%). That is why every command is
+  shown and confirmed.
+- Typos (`typo.rs`): a plain lowercase word of 6+ letters that the model does not know is read
+  as the one known word a single edit away with the same first letter ("comands" → "commands",
+  shown in the reason). Shorter words, capitalised words and names with dots, slashes or digits
+  are never changed, and a corrected word that became a value (a folder) is put back as typed.
+  "shwo" (4 letters) is not corrected. On the 377 development sentences it changes one
+  ("contains" → "contain") and accuracy is the same (93.6%).
 - Even simple wording can fall outside the grammar: with the embedded int8 joint model, "show
   my files" and "show me the files" get *not sure* (list_files 0.49), while "show the files by
   size" gets `ls -lhS`. Cyore then asks you to rephrase instead of guessing, which is the
