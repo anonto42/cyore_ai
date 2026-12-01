@@ -125,6 +125,8 @@ apply:
   Cyore says you are already in it.
 - **One-shot.** Everything after the first request word belongs to the request, so options pass
   through: `cyore git log --oneline -5`, `cyore ls -h`. Cyore's own options go first.
+- **Live output.** Lines appear as the command writes them, so `git clone` or `ping` show
+  progress (`Runner::run_live`); built-ins and web pages are shown when they finish.
 - **Git and the network.** `git` has no argument rule, so `git clone/fetch/pull/push` work.
   They get at least 300 s instead of the 10 s default. Commands get no input, so a password or
   passphrase prompt may hang until the timeout: use an SSH agent or a credential helper.

@@ -569,12 +569,26 @@ impl<'r> Agent<'r> {
         } else {
             let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
             let started = Instant::now();
-            let result = self.runner.run(&checked, &self.cwd, timeout);
+            // Output is shown line by line while the command runs (a clone or a ping shows its
+            // progress), except for web pages, which are cleaned up as a whole (webtext.rs).
+            let (result, streamed) = if checked.program() == "lightpanda" {
+                (self.runner.run(&checked, &self.cwd, timeout), false)
+            } else {
+                let mut first = true;
+                let mut live = |line: &str| {
+                    // A failed write to the terminal must not stop the command: ignore it.
+                    let _ = writeln!(out, "{}", style.output_line(line, first));
+                    let _ = out.flush();
+                    first = false;
+                };
+                self.runner
+                    .run_live(&checked, &self.cwd, timeout, &mut live)
+            };
             self.took += started.elapsed();
             // Web pages and Shodan answers are made readable (webtext.rs); only what is shown
             // changes, never what ran.
             let result = crate::webtext::present(checked.program(), checked.args(), result);
-            observe(style, &result, checked.program(), timeout, out)?;
+            observe(style, &result, checked.program(), timeout, streamed, out)?;
             let outcome = match &result {
                 RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
                 RunOutcome::TimedOut { .. } => Outcome::TimedOut,
@@ -618,8 +632,29 @@ fn shown(captured: &Captured) -> String {
     text
 }
 
-/// Show what a command printed (stdout, then stderr) under `⎿`, if anything.
-fn show(style: Style, stdout: &Captured, stderr: &Captured, out: &mut dyn Write) -> io::Result<()> {
+/// Show what a command printed (stdout, then stderr) under `⎿`, if anything. If it was already
+/// streamed line by line, only the notes about shortened output are left to show.
+fn show(
+    style: Style,
+    stdout: &Captured,
+    stderr: &Captured,
+    streamed: bool,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    if streamed {
+        let notes = shown(&Captured {
+            text: String::new(),
+            ..stdout.clone()
+        }) + &shown(&Captured {
+            text: String::new(),
+            ..stderr.clone()
+        });
+        let nothing_shown = stdout.text.is_empty() && stderr.text.is_empty();
+        for line in notes.lines() {
+            writeln!(out, "{}", style.output_line(line, nothing_shown))?;
+        }
+        return Ok(());
+    }
     let text = shown(stdout) + &shown(stderr);
     if !text.trim().is_empty() {
         writeln!(out, "{}", style.output(&text))?;
@@ -633,6 +668,7 @@ fn observe(
     result: &RunOutcome,
     program: &str,
     timeout: Duration,
+    streamed: bool,
     out: &mut dyn Write,
 ) -> io::Result<()> {
     match result {
@@ -641,7 +677,7 @@ fn observe(
             stdout,
             stderr,
         } => {
-            show(style, stdout, stderr, out)?;
+            show(style, stdout, stderr, streamed, out)?;
             // A silent success is worth saying out loud: e.g. Lightpanda prints nothing when a
             // site's robots.txt refuses the page.
             let silent = stdout.text.is_empty() && stderr.text.is_empty();
@@ -664,7 +700,7 @@ fn observe(
             }
         }
         RunOutcome::TimedOut { stdout, stderr } => {
-            show(style, stdout, stderr, out)?;
+            show(style, stdout, stderr, streamed, out)?;
             let text = format!("stopped: still running after {} s", timeout.as_secs());
             writeln!(out, "{}", style.status(false, &text))
         }

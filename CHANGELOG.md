@@ -30,6 +30,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - `whois` takes IP addresses (`whois 8.8.8.8`) and links or `www.` names.
 - Shodan answers are shown as a summary; web pages as clean text without link targets.
 - The screen wraps text to the terminal width (measured before every request).
+- Live output: a command's lines appear as it writes them (`git clone`, `ping`), not only when
+  it ends; a progress line is shown in its final state.
 
 ### Changed
 - The tiny transformer is now the default brain: it passes the 70% test intent target (71.1%)

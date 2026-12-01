@@ -110,6 +110,26 @@ impl Style {
         indent_block(&first, "     ", &text.join("\n"))
     }
 
+    /// One line of output as it arrives while a command runs: the first gets `  ⎿  `, later ones
+    /// five spaces, so streamed output lines up exactly like `output`.
+    pub fn output_line(&self, line: &str, first: bool) -> String {
+        let pieces = wrap_chars(line, self.width.saturating_sub(5));
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(i, piece)| {
+                if first && i == 0 {
+                    format!("  {}  {piece}", self.dim(RESULT))
+                } else if piece.is_empty() {
+                    String::new()
+                } else {
+                    format!("     {piece}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// `  ✓ done` or `  ✗ failed: …`: how a command ended.
     pub fn status(&self, ok: bool, text: &str) -> String {
         if ok {
@@ -340,6 +360,19 @@ mod tests {
         assert!(p.ends_with("  (web page)"), "{p}");
         // Blank lines in output are kept.
         assert_eq!(PLAIN.output("a\n\nb"), "  ⎿  a\n\n     b");
+    }
+
+    #[test]
+    fn test_output_line_matches_output() {
+        // Streaming line by line looks the same as showing the whole output at once.
+        let whole = PLAIN.output("a\n\nb");
+        let streamed = [
+            PLAIN.output_line("a", true),
+            PLAIN.output_line("", false),
+            PLAIN.output_line("b", false),
+        ]
+        .join("\n");
+        assert_eq!(streamed, whole);
     }
 
     #[test]

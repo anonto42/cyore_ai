@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,20 @@ impl RunOutcome {
 /// one starts processes; tests use a fake.
 pub trait Runner {
     fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome;
+
+    /// Like `run`, but hands each output line (stdout and stderr, as they arrive) to `live`
+    /// while the command runs, so a long command shows progress instead of nothing. Returns
+    /// whether lines were streamed; if so, the caller must not show the captured text again.
+    /// The default streams nothing (fakes, and anything that only has a finished result).
+    fn run_live(
+        &self,
+        command: &CheckedCommand,
+        cwd: &Path,
+        timeout: Duration,
+        _live: &mut dyn FnMut(&str),
+    ) -> (RunOutcome, bool) {
+        (self.run(command, cwd, timeout), false)
+    }
 }
 
 pub struct ProcessRunner {
@@ -61,23 +76,52 @@ impl Default for ProcessRunner {
 
 /// Read a pipe to the end on its own thread, keeping at most `max_bytes`. Reading continues
 /// past the limit (and discards) so the process never blocks on a full pipe.
+///
+/// With `live`, every complete line is also sent down the channel as soon as it is read (at
+/// most `max_lines`, and only what fits in `max_bytes`, so streaming shows exactly what is
+/// kept). A line redrawn with `\r` (a progress bar) is sent in its final state only.
 fn drain(
     mut pipe: impl Read + Send + 'static,
     max_bytes: usize,
+    max_lines: usize,
+    live: Option<Sender<String>>,
 ) -> thread::JoinHandle<(Vec<u8>, bool)> {
     thread::spawn(move || {
         let mut kept = Vec::new();
         let mut truncated = false;
         let mut chunk = [0u8; 8192];
+        let mut partial: Vec<u8> = Vec::new(); // the line being read, for `live`
+        let mut sent = 0;
+        let send = |line: &[u8], sent: &mut usize| {
+            if let Some(live) = live.as_ref().filter(|_| *sent < max_lines) {
+                let text = String::from_utf8_lossy(line);
+                // Keep what is after the last `\r`: the line as it finally looked.
+                let shown = text.rsplit('\r').next().unwrap_or("").to_string();
+                let _ = live.send(shown);
+                *sent += 1;
+            }
+        };
         loop {
             match pipe.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let room = max_bytes.saturating_sub(kept.len());
-                    kept.extend_from_slice(&chunk[..n.min(room)]);
+                    let fits = &chunk[..n.min(room)];
+                    kept.extend_from_slice(fits);
                     truncated |= n > room;
+                    for &byte in fits {
+                        if byte == b'\n' {
+                            send(&partial, &mut sent);
+                            partial.clear();
+                        } else {
+                            partial.push(byte);
+                        }
+                    }
                 }
             }
+        }
+        if !partial.is_empty() {
+            send(&partial, &mut sent);
         }
         (kept, truncated)
     })
@@ -132,6 +176,34 @@ impl Runner for ProcessRunner {
                 stderr: self.cap_text(out.stderr),
             };
         }
+        self.run_process(command, cwd, timeout, None)
+    }
+
+    fn run_live(
+        &self,
+        command: &CheckedCommand,
+        cwd: &Path,
+        timeout: Duration,
+        live: &mut dyn FnMut(&str),
+    ) -> (RunOutcome, bool) {
+        // Built-ins finish in-process and return their whole answer at once.
+        if crate::safety::BUILTINS.contains(&command.program()) {
+            return (self.run(command, cwd, timeout), false);
+        }
+        (self.run_process(command, cwd, timeout, Some(live)), true)
+    }
+}
+
+impl ProcessRunner {
+    /// Start the process, drain both pipes on their own threads (passing lines to `live` as they
+    /// arrive, if given), and wait until it ends or the timeout kills it.
+    fn run_process(
+        &self,
+        command: &CheckedCommand,
+        cwd: &Path,
+        timeout: Duration,
+        mut live: Option<&mut dyn FnMut(&str)>,
+    ) -> RunOutcome {
         let spawned = Command::new(command.program())
             .args(command.args())
             .current_dir(cwd) // the folder `cd` chose
@@ -148,20 +220,50 @@ impl Runner for ProcessRunner {
                 ));
             }
         };
-        // Both pipes exist because we asked for them above.
+        // Both pipes exist because we asked for them above. With `live`, both threads send their
+        // lines down one channel, so stdout and stderr appear in the order they were written.
+        let (sender, receiver) = mpsc::channel::<String>();
+        let channel = || live.is_some().then(|| sender.clone());
         let out = drain(
             child.stdout.take().expect("stdout is piped"),
             self.max_bytes,
+            self.max_lines,
+            channel(),
         );
         let err = drain(
             child.stderr.take().expect("stderr is piped"),
             self.max_bytes,
+            self.max_lines,
+            channel(),
         );
+        drop(sender); // only the threads hold senders now: the channel closes when both end
 
-        let finished = wait_until(&mut child, Instant::now() + timeout);
+        let deadline = Instant::now() + timeout;
+        let finished = match live.as_mut() {
+            None => wait_until(&mut child, deadline),
+            Some(live) => loop {
+                // Show lines as they come, checking the process between them.
+                if let Ok(line) = receiver.recv_timeout(Duration::from_millis(10)) {
+                    live(&line);
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status.code()),
+                    Ok(None) if Instant::now() >= deadline => break None,
+                    Ok(None) => {}
+                    Err(_) => break Some(None),
+                }
+            },
+        };
         if finished.is_none() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+        // Lines still in the channel (written just before the end) are shown too. The loop ends
+        // when both reading threads have finished and dropped their senders.
+        if let Some(live) = live.as_mut() {
+            for line in receiver.iter() {
+                live(&line);
+            }
         }
         let collect = |h: thread::JoinHandle<(Vec<u8>, bool)>| {
             let (bytes, truncated) = h.join().unwrap_or_default();
@@ -194,6 +296,45 @@ mod tests {
 
     fn here() -> std::path::PathBuf {
         std::env::current_dir().unwrap()
+    }
+
+    /// Live output: each line is handed over as it arrives, a `\r` progress line in its final
+    /// state, and the captured result is the same as without streaming.
+    #[test]
+    fn test_run_live_streams_lines() {
+        let path = std::env::temp_dir().join(format!("cyore-live-{}.txt", std::process::id()));
+        std::fs::write(&path, "one\nprogress 10%\rprogress 100%\nlast").unwrap();
+        let command = checked(&format!("cat {}", path.display()));
+        let mut lines = Vec::new();
+        let (outcome, streamed) =
+            ProcessRunner::default().run_live(&command, &here(), 5 * SECOND, &mut |l| {
+                lines.push(l.to_string())
+            });
+        assert!(streamed);
+        assert_eq!(lines, ["one", "progress 100%", "last"]);
+        assert_eq!(
+            outcome,
+            ProcessRunner::default().run(&command, &here(), 5 * SECOND)
+        );
+        // At most max_lines lines are streamed, like the capture.
+        let runner = ProcessRunner {
+            max_lines: 1,
+            max_bytes: 1024,
+        };
+        let mut few = Vec::new();
+        runner.run_live(&command, &here(), 5 * SECOND, &mut |l| {
+            few.push(l.to_string())
+        });
+        assert_eq!(few, ["one"]);
+        // Built-ins are not streamed: their answer comes whole.
+        let (_, streamed) = ProcessRunner::default().run_live(
+            &checked("portscan 127.0.0.1 1"),
+            &here(),
+            SECOND,
+            &mut |_| {},
+        );
+        assert!(!streamed);
+        std::fs::remove_file(path).ok();
     }
 
     /// `cd` works by handing the folder to the runner: the process starts there.
