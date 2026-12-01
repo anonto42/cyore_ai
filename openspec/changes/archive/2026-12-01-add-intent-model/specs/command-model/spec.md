@@ -69,10 +69,10 @@ Evaluation SHALL report on the test set (and, on request, the development set): 
 - **THEN** every listed metric is printed, and the number of evaluated examples equals the number of lines in the test file
 
 ### Requirement: Quality targets
-With default settings, the joint model SHALL reach at least 95% intent accuracy on the validation split, and at least 70% intent accuracy and 60% command accuracy on the hand-written test set.
+With default settings, the brain `cyore` uses by default SHALL reach at least 95% intent accuracy on the validation split, and at least 70% intent accuracy and 60% command accuracy on the hand-written test set. (Owner's decision, 2026-12-01: the default brain is the seq2seq transformer, which meets the targets; the joint model's own result, 64.5% / 60.2%, is recorded as a miss.)
 
 #### Scenario: Default training run
-- **WHEN** `make intent-train` and then `make intent-eval` run with the default dataset and settings
+- **WHEN** the default brain is trained (`make seq2seq-train`) and evaluated on the test set with the default dataset and settings
 - **THEN** the reported numbers meet all three targets
 
 ### Requirement: Reproducible training

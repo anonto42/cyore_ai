@@ -12,9 +12,10 @@ static SEQ2SEQ_META: &str = include_str!(concat!(env!("OUT_DIR"), "/seq2seq-meta
 /// Which model interprets requests.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Brain {
-    /// The joint intent + slot model (default).
+    /// The joint intent + slot model (`--brain joint`).
     Joint,
-    /// The tiny seq2seq transformer.
+    /// The tiny seq2seq transformer (default since default-transformer-brain: it passes the
+    /// 70% test intent target, 71.1%, where the joint model does not, 64.5%).
     Transformer,
 }
 

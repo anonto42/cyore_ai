@@ -10,7 +10,7 @@ Last updated: 2026-11-29
 | 1 | MNIST digit recogniser (`mnist/`) | Done — 97.96% test accuracy after 10 epochs (defaults, seed 42), ≈6 s/epoch release on a 12-thread laptop, peak RAM ≈430 MB |
 | 1 | Survey architectures (dense, CNN, RNN, transformer) | Next (study, no code) |
 | 2 | Command dataset generator (`dataset/`) | Done — 52 intents (50 commands + `about_cyore` + `unknown`), 7,950 train / 377 dev / 166 test examples (hand-written held-out sets), seed 42 |
-| 2 | Burn intent + slot model (`intent/`) | Built; test intent 64.5% / command 60.2% (target 70% / 60%, add-model-knowledge): intent target not met. ~18 s training, 4.8 MB binary, 356 KB weights |
+| 2 | Burn intent + slot model (`intent/`) | Done (closed 2026-12-01); joint test intent 64.5% / command 60.2% (miss, `--brain joint`); the 70% target is met by the default transformer brain. ~18 s training, 4.8 MB binary, 356 KB weights |
 | 2 | Tiny seq2seq transformer (`add-seq2seq-transformer`) | Built — test intent 71.1% / command 67.5% (seed 42, add-model-knowledge), dev level with joint; `cyore --brain transformer` |
 | 3 | Rust agent `cyore` (`agent/`) | Done — confirm-before-run loop, safety choke point, tools, memory, multi-step; 4.1 MiB binary, 10.7 MiB peak RSS (one-shot dry run, getrusage) |
 | 3 | Recon tools (`add-recon-tools`, `native-recon-tools`) | Done — `scan ports|network` and `whois` built in (std only, +30,008 bytes `dist`: 2,600,512 → 2,630,520), loopback/private IPv4 only; link-only `map`/`dork` |
@@ -203,6 +203,12 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
 - `dist` cyore with both brains: 3,102,232 bytes (2.96 MiB); peak RSS 10.8 (joint) / 10.9 MiB
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
+
+## Default brain (default-transformer-brain, 2026-12-01)
+
+- Owner's decision: the transformer is the default brain; `--brain joint` keeps the BiGRU.
+- `add-intent-model` closed: its quality target now applies to the default brain (transformer
+  71.1% / 67.5% ✓); the joint model's 64.5% / 60.2% stays recorded as a miss. No new test look.
 
 ## Tool help and edge cases (add-tool-help, 2026-11-30)
 

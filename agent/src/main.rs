@@ -21,8 +21,8 @@ Usage:
   cyore [OPTIONS] <request...> one request, then exit (options go before the request)
 
 Options:
-  --brain NAME       Which of Cyore's own models reads requests: joint (default) or
-                     transformer (the tiny seq2seq transformer)
+  --brain NAME       Which of Cyore's own models reads requests: transformer (default, the
+                     tiny seq2seq transformer) or joint (the BiGRU model, refuses more)
   --model DIR        Load the brain's model from this directory instead of the one built in
                      (without a built-in model: data/models/intent or data/models/seq2seq)
   --threshold P      Minimum model confidence, 0..1        [default: 0.7]
@@ -54,7 +54,7 @@ fn default_shortcuts_file() -> Option<PathBuf> {
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut o = Options {
-        brain: Brain::Joint,
+        brain: Brain::Transformer,
         model: None,
         threshold: DEFAULT_THRESHOLD,
         timeout: 10,
@@ -115,9 +115,9 @@ fn main() -> ExitCode {
                 embedded::describe(&source, brain)
             };
             println!(
-                "{USAGE}\n\nThis build uses: {}; --brain transformer: {}",
-                describe(Brain::Joint),
-                describe(Brain::Transformer)
+                "{USAGE}\n\nThis build uses: {}; --brain joint: {}",
+                describe(Brain::Transformer),
+                describe(Brain::Joint)
             );
             return ExitCode::SUCCESS;
         }

@@ -363,17 +363,19 @@ Cyore can read requests with either of its own models; no outside AI, no interne
 
 | `--brain` | Model | Test intent / command | Out-of-scope recall (test) |
 |---|---|---|---|
-| `joint` (default) | embedding → BiGRU → intent + slot heads | 64.5% / 60.2% | 58% |
-| `transformer` | tiny seq2seq transformer: writes the command template, a tag head fills the values | 71.1% / 67.5% (one seed) | 50% |
+| `transformer` (default) | tiny seq2seq transformer: writes the command template, a tag head fills the values | 71.1% / 67.5% (one seed) | 50% |
+| `joint` | embedding → BiGRU → intent + slot heads | 64.5% / 60.2% | 58% |
 
 ```text
-$ cyore --brain transformer --dry-run show the files in Projects
+$ cyore --dry-run show the files in Projects
   $ ls -la Projects        (list_files, confidence 0.98)
 ```
 
-Each wins some requests the other misses ("show the files in Projects" vs "show me the files
-here"). The default stays `joint`, because it refuses out-of-scope requests more often and the
-transformer's gain is one seed and one test look. Both are built into the single file; the
+Each wins some requests the other misses. The default is the `transformer`
+(default-transformer-brain, chosen by the owner): it passes the 70% test intent target and is
+confident on everyday phrasings ("show me the files": 0.98, where the joint model is unsure at
+0.45). The joint model refuses out-of-scope requests a little more often (58% vs 50% on test);
+use `--brain joint` for that. Both are built into the single file; the
 safety layer and the `y` are the same for both.
 
 ## One file (Stage 4)

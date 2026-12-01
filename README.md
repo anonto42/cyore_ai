@@ -62,7 +62,7 @@ The project grows in four stages. It starts with a neural network written by han
 - **Recon Tools**: `scan ports <address>` / `scan network <range>` (built-in port scan and device discovery, own machine and private networks only), built-in `whois <domain>`, `shodan <public ip>` (passive Shodan InternetDB lookup), and link-only `map <place>` (OpenStreetMap) and `dork <query>` (Google operators).
 - **Your Shortcuts**: `teach deploy site = git push origin main` saves your own phrase → command shortcuts, still checked and confirmed.
 - **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
-- **Two Brains**: `cyore --brain transformer` uses the tiny seq2seq transformer instead of the default joint model; both are Cyore's own models, built into the one file.
+- **Two Brains**: the tiny seq2seq transformer reads requests by default; `cyore --brain joint` uses the BiGRU joint model instead. Both are Cyore's own models, built into the one file.
 - **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
 
@@ -84,8 +84,8 @@ The project grows in four stages. It starts with a neural network written by han
 | 1 | MNIST digit recogniser | `mnist/` | ✅ Done: 97.96% test accuracy after 10 epochs (784 → 128 → 10, seed 42) |
 | 1 | Architecture survey (dense, CNN, RNN, transformer) | — | 📖 Study notes in [docs/MODEL_SURVEY.md](docs/MODEL_SURVEY.md) |
 | 2 | Command dataset generator | `dataset/` | ✅ Done: 52 intents (50 commands, `about_cyore`, `unknown`), 7,950 train / 377 dev / 166 test examples (seed 42) |
-| 2 | Burn intent classifier + slot model | `intent/` | 🚧 Built: test intent 64.5%, command 60.2%; the 70% intent target is not met yet |
-| 2 | Tiny seq2seq transformer | `intent/` | ✅ Built: encoder–decoder (d 64, 2+2 layers) writes command templates, slots filled by tagging; test intent 71.1%, command 67.5% (one seed); `cyore --brain transformer` |
+| 2 | Burn intent classifier + slot model | `intent/` | ✅ Built: test intent 64.5%, command 60.2% (`--brain joint`); the 70% target is met by the default transformer brain |
+| 2 | Tiny seq2seq transformer | `intent/` | ✅ Built: encoder–decoder (d 64, 2+2 layers) writes command templates, slots filled by tagging; test intent 71.1%, command 67.5% (one seed); `cyore`'s default brain |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, 4.3 MiB binary, 10.9 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
 | 3 | Recon tools: scans, whois, map and dork links | `agent/` | ✅ Done: port scan, device discovery and whois built in (std only, +29 KB, no nmap needed); scans limited to loopback/private networks; map/dork print links only |

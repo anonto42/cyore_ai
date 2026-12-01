@@ -28,7 +28,7 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 50 safe
   command intents + `about_cyore` (questions about Cyore, answered with its help) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
-- **`intent/`** (Stage 2, in progress): the joint intent + slot model on Burn 0.22.1 (`flex` CPU
+- **`intent/`** (Stage 2, done; the 70% target is met by the default transformer brain): the joint intent + slot model on Burn 0.22.1 (`flex` CPU
   backend): embedding → BiGRU → intent and slot-tag heads, plus a bag-of-words baseline.
   Library (`Predictor`) for the agent, and `intent train|eval|predict`. Optional character
   n-gram features (`--ngram-buckets`, off by default: no reliable gain). Test intent accuracy
@@ -36,8 +36,8 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   transformer (`seq2seq.rs`; `intent train-seq2seq|eval-seq2seq|predict-seq2seq|quantize-seq2seq`,
   model in `data/models/seq2seq/`): writes the command template, slots filled by its encoder's
   tag head; test intent 71.1% / command 67.5% (seed 42); `cyore --brain transformer`
-  uses it (embedded by `agent/build.rs` from `data/models/seq2seq/`); the default brain is the
-  joint model.
+  uses it (embedded by `agent/build.rs` from `data/models/seq2seq/`); it is the default brain
+  (`--brain joint` for the BiGRU model).
 - **`agent/`** (Stage 3, done): the `cyore` binary. Perceive → decide → act → observe loop over
   the `intent` model; `safety.rs` is the single choke point (allowlist, blocklist, option
   injection, no shell); every command is shown and needs `y`. Tool trait, 20-entry memory,

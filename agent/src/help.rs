@@ -41,8 +41,8 @@ Every command is shown first and runs only after you answer y. help safety",
         text: "Asking in plain English
 What it does: turns a sentence into one of 50 kinds of commands (files, disk, memory, processes,
   network settings, git) and fills in the names you mention.
-How it works: a small model built into Cyore reads the sentence (--brain joint, the default, or
-  --brain transformer). It never runs anything itself: it only proposes a command.
+How it works: a small model built into Cyore reads the sentence (the transformer by default, or
+  --brain joint). It never runs anything itself: it only proposes a command.
 Examples:
   show the files in Downloads          → ls -la Downloads
   how much disk space is left          → df -h
@@ -197,8 +197,9 @@ History lasts until you quit.",
         keywords: &["brain", "brains", "transformer"],
         summary: "the two models that read your requests",
         text: "Brains: the two models that read plain English
-  cyore                        the joint model (default): better at refusing what it can't do
-  cyore --brain transformer    the tiny transformer: understands more everyday phrasings
+  cyore                        the tiny transformer (default): understands more everyday phrasings
+  cyore --brain joint          the joint model: refuses more of what it can't do, but is unsure
+                               about more everyday phrasings
 Both are built into the one cyore file, run on the CPU, and need no internet or outside AI.
 Neither can run anything: they propose, the safety check decides, you answer y.",
     },

@@ -32,6 +32,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - The screen wraps text to the terminal width (measured before every request).
 
 ### Changed
+- The tiny transformer is now the default brain: it passes the 70% test intent target (71.1%)
+  and is confident on everyday phrasings. `--brain joint` selects the BiGRU model, which refuses
+  out-of-scope requests a little more often. The open `add-intent-model` change is closed with
+  this (owner's decision: the target applies to the default brain).
 - Models retrained (seed 42). "list files", "show files" and "show my files" now mean `ls -la`
   (the default brain is still unsure about "show me the files"; `--brain transformer` is not).
   Test: joint 64.5% intent / 60.2% command, transformer 71.1% / 67.5% (166 sentences, 4 new).
