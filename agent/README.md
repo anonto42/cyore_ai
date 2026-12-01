@@ -130,6 +130,12 @@ apply:
   completes file and folder names (choices show under the box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
   clears the line, Ctrl-D on an empty line quits. The terminal is in raw mode only while you type
   (restored before the y/n question and before any command runs).
+- **Explain before you run** (`explain.rs`): answer `?` at "Run this? (y/n, ? explains)", or
+  type `explain ls -la` / "what does df -h do", to see each part of the command explained from
+  a built-in table of every allowed program and its usual options. Nothing runs.
+- **Filter the last output** (`filter <word>`, `| grep <word>`, `filter -v <word>`): the lines
+  of the last command's output with (or without) the word, ignoring case. Nothing runs.
+- **Git branch** in the status line (`on main`), read from `.git/HEAD` without starting git.
 - **Live output.** Lines appear as the command writes them, so `git clone` or `ping` show
   progress (`Runner::run_live`); built-ins and web pages are shown when they finish.
 - **Git and the network.** `git` has no argument rule, so `git clone/fetch/pull/push` work.

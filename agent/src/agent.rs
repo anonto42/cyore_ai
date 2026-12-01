@@ -21,8 +21,9 @@ use crate::safety::check;
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::steps::split_steps;
 use crate::tools::{
-    AgainTool, CdTool, CommandTool, Decision, FolderSearchTool, HelpTool, HistoryTool, Interpreter,
-    LinkTool, ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
+    AgainTool, CdTool, CommandTool, Decision, FilterTool, FolderSearchTool, HelpTool, HistoryTool,
+    Interpreter, LinkTool, ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool, WebTool,
+    WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -106,6 +107,30 @@ Join several requests with \"then\" or \";\". Every command is shown and runs on
         tool_lines.len(),
         crate::help::topic_list()
     )
+}
+
+/// The git branch checked out in `dir` or the nearest folder above it, read from `.git/HEAD`
+/// without starting git: `ref: refs/heads/main` → `main`; a detached HEAD → its short hash. A
+/// `.git` *file* (worktrees, submodules) points to the real git folder with `gitdir: …`.
+pub fn git_branch(dir: &Path) -> Option<String> {
+    let dot_git = dir
+        .ancestors()
+        .map(|d| d.join(".git"))
+        .find(|p| p.exists())?;
+    let git_dir = if dot_git.is_file() {
+        let pointer = std::fs::read_to_string(&dot_git).ok()?;
+        let target = pointer.trim().strip_prefix("gitdir:")?.trim();
+        dot_git.parent()?.join(target)
+    } else {
+        dot_git
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => Some(branch.to_string()),
+        None => (head.len() >= 7 && head.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| head[..7].to_string()),
+    }
 }
 
 /// `4s`, `1m 5s`: how long the last request's commands ran.
@@ -212,6 +237,10 @@ impl<'r> Agent<'r> {
             Box::new(HistoryTool),
             Box::new(AgainTool),
             Box::new(QuitTool),
+            // "explain ls -la": prints what it does, runs nothing.
+            Box::new(crate::explain::ExplainTool),
+            // "filter firefox": lines of the last output, like `| grep`; runs nothing.
+            Box::new(FilterTool),
             // Shortcut phrases can never shadow the tools above or the prefixes below: `teach`
             // refuses such phrases.
             Box::new(TeachTool {
@@ -326,6 +355,10 @@ impl<'r> Agent<'r> {
             style.accent("cyore"),
             display_dir(&self.cwd, self.settings.home.as_deref()),
         ];
+        // Like a shell prompt: the git branch of the folder you are in.
+        if let Some(branch) = git_branch(&self.cwd) {
+            parts.push(format!("on {branch}"));
+        }
         if self.took >= SHOW_TOOK_AFTER {
             parts.push(format!("took {}", format_took(self.took)));
         }
@@ -645,7 +678,7 @@ impl<'r> Agent<'r> {
                 style.dim(&style.output("Dry run: not running it."))
             )?;
             (Outcome::DryRun, true)
-        } else if !confirm(style, input, out)? {
+        } else if !confirm(style, &checked.to_string(), input, out)? {
             writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
             // Declining is the user's choice, not a failure: later steps still run.
             (Outcome::Declined, true)
@@ -671,6 +704,13 @@ impl<'r> Agent<'r> {
             // Web pages and Shodan answers are made readable (webtext.rs); only what is shown
             // changes, never what ran.
             let result = crate::webtext::present(checked.program(), checked.args(), result);
+            // Kept for `filter <word>`.
+            if let RunOutcome::Finished { stdout, stderr, .. }
+            | RunOutcome::TimedOut { stdout, stderr } = &result
+            {
+                self.memory
+                    .set_last_output(format!("{}{}", stdout.text, stderr.text));
+            }
             observe(style, &result, checked.program(), timeout, streamed, out)?;
             let outcome = match &result {
                 RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
@@ -688,16 +728,30 @@ impl<'r> Agent<'r> {
     }
 }
 
-/// Ask "Run this? (y/n)". Only `y`/`yes` (any case) counts; end of input means no.
-fn confirm(style: Style, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
-    write!(out, "  {} ", style.bold("Run this? (y/n)"))?;
-    out.flush()?;
-    let mut answer = String::new();
-    if input.read_line(&mut answer)? == 0 {
-        writeln!(out)?;
-        return Ok(false);
+/// Ask "Run this? (y/n, ? explains)". Only `y`/`yes` (any case) runs; `?` explains the command
+/// part by part (explain.rs) and asks again; anything else, or end of input, means no.
+fn confirm(
+    style: Style,
+    command: &str,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> io::Result<bool> {
+    loop {
+        write!(out, "  {} ", style.bold("Run this? (y/n, ? explains)"))?;
+        out.flush()?;
+        let mut answer = String::new();
+        if input.read_line(&mut answer)? == 0 {
+            writeln!(out)?;
+            return Ok(false);
+        }
+        match answer.trim().to_lowercase().as_str() {
+            "y" | "yes" => return Ok(true),
+            "?" | "explain" => {
+                writeln!(out, "{}", style.output(&crate::explain::explain(command)))?;
+            }
+            _ => return Ok(false),
+        }
     }
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 /// One stream's text, plus a note if it was shortened.
@@ -1102,6 +1156,42 @@ mod tests {
         assert!(banner.contains("dry run"), "{banner}");
     }
 
+    /// `?` explains the command and asks again; it never runs anything by itself.
+    #[test]
+    fn test_question_mark_explains_then_asks_again() {
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(&runner, false, "ls -la\n?\ny\nls -la\n?\nn\n");
+        assert!(out.contains("ls: lists the files in a folder"), "{out}");
+        assert!(out.contains("-la: -l long list"), "{out}");
+        assert_eq!(out.matches("Run this?").count(), 4, "{out}");
+        assert_eq!(ran, ["ls -la"]);
+    }
+
+    #[test]
+    fn test_git_branch() {
+        let root = std::env::temp_dir().join(format!("cyore-git-{}", std::process::id()));
+        let sub = root.join("repo").join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(git_branch(&sub), None);
+        let git = root.join("repo").join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        assert_eq!(git_branch(&sub).as_deref(), Some("feature/x"));
+        std::fs::write(
+            git.join("HEAD"),
+            "0123456789abcdef0123456789abcdef01234567\n",
+        )
+        .unwrap();
+        assert_eq!(git_branch(&sub).as_deref(), Some("0123456"));
+        // A worktree: `.git` is a file pointing to the git folder.
+        let wt = root.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(git_branch(&wt).as_deref(), Some("main"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn test_prompt_helpers() {
         assert_eq!(display_dir(Path::new("/home/u"), Some("/home/u")), "~");
@@ -1135,7 +1225,7 @@ mod tests {
         assert_eq!(ran, ["ls -la"]);
         // Shown before the question, and the question before the output.
         let shown = text.find("● ls -la").unwrap();
-        let asked = text.find("Run this? (y/n)").unwrap();
+        let asked = text.find("Run this? (y/n, ? explains)").unwrap();
         let output = text.find("output of ls -la").unwrap();
         assert!(shown < asked && asked < output, "{text}");
     }

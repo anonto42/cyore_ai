@@ -42,6 +42,9 @@ pub struct Entry {
 #[derive(Debug, Default)]
 pub struct Memory {
     entries: VecDeque<Entry>,
+    /// What the last command that ran printed (stdout then stderr, already capped), for
+    /// `filter <word>`.
+    last_output: String,
 }
 
 impl Memory {
@@ -50,6 +53,15 @@ impl Memory {
             self.entries.pop_front();
         }
         self.entries.push_back(entry);
+    }
+
+    /// Keep what the last command printed, for `filter`.
+    pub fn set_last_output(&mut self, text: String) {
+        self.last_output = text;
+    }
+
+    pub fn last_output(&self) -> &str {
+        &self.last_output
     }
 
     /// The most recent entry.

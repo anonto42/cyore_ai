@@ -6,7 +6,7 @@
 //   ╰──────────────────────────────╯
 //   > how much disk space is left        what you typed
 //   ● df -h  (disk_space, confidence 1.00)   what Cyore proposes
-//     Run this? (y/n) y
+//     Run this? (y/n, ? explains) y
 //     ⎿  Filesystem  Size …                  what the command printed
 //     ✓ done                                  how it ended
 //

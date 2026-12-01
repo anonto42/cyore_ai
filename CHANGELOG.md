@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- Answer `?` at "Run this?" (or type `explain ls -la`) to see what each part of a command does.
+- `filter <word>` (or `| grep <word>`, `filter -v <word>`) shows the lines of the last output
+  with that word, without running anything.
+- The status line shows the git branch of the current folder (`on main`).
+
 ## [0.9.0] - 2026-12-01
 
 Cyore understands more of what people actually type: web searches and questions about the

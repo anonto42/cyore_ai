@@ -75,6 +75,10 @@ Allowed programs: ls pwd cat head tail wc file stat sha256sum find grep du mkdir
 Not possible: pipes |, redirection >, &&, $VAR, wildcards expanded by a shell (there is no
   shell), and programs not on the list (rm, sudo, npm, …: refused by name), cargo install,
   publish, clean or update.
+Understand before you run: answer ? at \"Run this?\" (or type explain ls -la, or \"what does
+  df -h do\") to see what each part of the command does.
+Filter the last output like | grep: run ps aux, then filter firefox (filter -v drops lines).
+The status line under the box shows the folder and its git branch (on main).
 Keys in the input box: ↑ ↓ earlier requests (also from earlier sessions, kept in
   ~/.config/cyore/history) · ← → move · Tab completes a file or folder name
   (choices show under the box) · Ctrl-A / Ctrl-E start / end · Ctrl-U / Ctrl-K / Ctrl-W delete

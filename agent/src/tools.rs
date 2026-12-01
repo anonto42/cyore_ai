@@ -133,6 +133,64 @@ impl Tool for AgainTool {
     }
 }
 
+/// `filter <word>` (or `| grep <word>`): the lines of the last command's output that contain the
+/// word, ignoring case; `filter -v <word>` the lines that do not. Like a shell pipe into grep,
+/// but on output Cyore already has, so it runs nothing and needs no `y`.
+pub struct FilterTool;
+
+impl FilterTool {
+    /// (keep matching lines?, the word) if this step is a filter.
+    fn parse(step: &str) -> Option<(bool, &str)> {
+        let step = step.trim();
+        let rest = after_prefix(step, "filter").or_else(|| after_prefix(step, "| grep"))?;
+        match rest.strip_prefix("-v ") {
+            Some(word) => Some((false, word.trim())),
+            None => Some((true, rest)),
+        }
+    }
+}
+
+impl Tool for FilterTool {
+    fn name(&self) -> &str {
+        "filter"
+    }
+    fn help(&self) -> &str {
+        "filter <word> (or | grep <word>; filter -v <word> to drop): lines of the last output with that word"
+    }
+    fn claims(&self, step: &str) -> bool {
+        Self::parse(step).is_some()
+    }
+    fn decide(&self, step: &str, memory: &Memory) -> Decision {
+        let Some((keep, word)) = Self::parse(step).filter(|(_, w)| !w.is_empty()) else {
+            return Decision::Say(
+                "Usage: filter <word>, e.g. run ps aux, then filter firefox. filter -v <word> drops lines.".to_string(),
+            );
+        };
+        let output = memory.last_output();
+        if output.trim().is_empty() {
+            return Decision::Say(
+                "There is no output to filter yet: run a command first.".to_string(),
+            );
+        }
+        let needle = word.to_lowercase();
+        let lines: Vec<&str> = output
+            .lines()
+            .filter(|l| l.to_lowercase().contains(&needle) == keep)
+            .collect();
+        let total = output.lines().count();
+        let how = if keep { "contain" } else { "do not contain" };
+        Decision::Say(if lines.is_empty() {
+            format!("None of the {total} lines {how} \"{word}\".")
+        } else {
+            format!(
+                "{} of {total} lines {how} \"{word}\":\n{}",
+                lines.len(),
+                lines.join("\n")
+            )
+        })
+    }
+}
+
 pub struct QuitTool;
 
 impl Tool for QuitTool {
@@ -1330,6 +1388,29 @@ mod tests {
     }
 
     #[test]
+    fn test_filter() {
+        let mut memory = Memory::default();
+        let say = |step: &str, memory: &Memory| match FilterTool.decide(step, memory) {
+            Decision::Say(t) => t,
+            other => panic!("{other:?}"),
+        };
+        assert!(say("filter x", &memory).contains("no output to filter"));
+        memory.set_last_output("root 1 init\nmd 42 Firefox\nmd 43 bash\n".to_string());
+        assert_eq!(
+            say("filter firefox", &memory),
+            "1 of 3 lines contain \"firefox\":\nmd 42 Firefox"
+        );
+        assert_eq!(
+            say("| grep md", &memory),
+            "2 of 3 lines contain \"md\":\nmd 42 Firefox\nmd 43 bash"
+        );
+        assert!(say("filter -v md", &memory).ends_with("root 1 init"));
+        assert!(say("filter zzz", &memory).starts_with("None of the 3 lines"));
+        assert!(say("filter", &memory).starts_with("Usage"));
+        assert!(!FilterTool.claims("filtering the logs"));
+    }
+
+    #[test]
     fn test_builtins_claim_exact_words() {
         assert!(HistoryTool.claims("History"));
         assert!(!HistoryTool.claims("show my shell history file"));
@@ -1582,6 +1663,8 @@ mod tests {
                 home: None,
             }),
             Box::new(ListShortcutsTool { store }),
+            Box::new(crate::explain::ExplainTool),
+            Box::new(FilterTool),
             Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),
