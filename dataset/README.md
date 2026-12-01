@@ -125,6 +125,12 @@ count_lines   how many lines are in [file: notes.txt]
 unknown       book me a taxi to the airport
 ```
 
+The easy way: `make human-add`. It shows each kind of request with its command (not the
+training phrasings, so your wording stays your own), then asks for a request, its kind, and
+which words are values; it checks the line with the same parser and appends it. It never shows
+what the file already holds. Aim for 50–100 requests, as you would really type them, including
+some Cyore should refuse (kind `unknown`).
+
 The file lists every intent with its command and slots. `make commands-data` validates it (with
 line numbers), writes `data/commands/human.jsonl`, and keeps those requests out of the training
 data. Then `make intent-train && make intent-eval-human` scores the model, printing totals only.

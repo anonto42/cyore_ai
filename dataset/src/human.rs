@@ -31,6 +31,26 @@ pub struct HumanExample {
     pub command: Option<String>,
 }
 
+/// Mark the value words in a plain sentence: each `(slot, word)` wraps the first whole word
+/// equal to `word` as `[slot: word]` (`make human-add` builds lines with it, so the person
+/// writing the test set never types the markup). Trailing `?!.,` stays outside the brackets.
+pub fn mark_values(sentence: &str, values: &[(&str, &str)]) -> Result<String, String> {
+    let mut words: Vec<String> = sentence.split_whitespace().map(String::from).collect();
+    for (slot, value) in values {
+        let found = words.iter().position(|w| {
+            !w.starts_with('[') && w.trim_end_matches(['?', '!', '.', ',']) == *value
+        });
+        let Some(i) = found else {
+            return Err(format!(
+                "\"{value}\" is not one of the words of the sentence (type it exactly as written)"
+            ));
+        };
+        let tail = words[i][value.len()..].to_string();
+        words[i] = format!("[{slot}: {value}]{tail}");
+    }
+    Ok(words.join(" "))
+}
+
 /// The sentence with values filled in, the same sentence with `{slot}` placeholders, and the
 /// slot values, from text like `how many lines in [file: notes.txt]`.
 fn parse_markup(sentence: &str) -> Result<(String, String, BTreeMap<String, String>), String> {
@@ -188,6 +208,19 @@ pub fn parse(file: &str, intents: &[Intent]) -> Result<Vec<HumanExample>, Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_mark_values() {
+        assert_eq!(
+            mark_values("how many lines are in notes.txt?", &[("file", "notes.txt")]).unwrap(),
+            "how many lines are in [file: notes.txt]?"
+        );
+        assert_eq!(
+            mark_values("look for TODO in src", &[("text", "TODO"), ("dir", "src")]).unwrap(),
+            "look for [text: TODO] in [dir: src]"
+        );
+        assert!(mark_values("show the files", &[("dir", "src")]).is_err());
+    }
     use crate::catalog::INTENTS;
 
     fn one(line: &str) -> Result<HumanExample, String> {

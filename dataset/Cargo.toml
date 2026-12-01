@@ -2,6 +2,9 @@
 name = "dataset"
 version = "0.8.0"
 edition = "2024"
+# `cargo run -p dataset` (make commands-data, the release workflow) runs the generator;
+# `make human-add` runs the other program with --bin human-add.
+default-run = "dataset"
 
 # Stage 2. serde/serde_json are used only by this generator to write and check JSON;
 # they never end up in a shipped binary (see the add-command-dataset design, decision 10).

@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- `make human-add`: write the human test set one request at a time (sentence, kind, value words);
+  each line is checked with the same parser before it is appended, and the file is never shown.
 - Two brains as one: when the chosen brain cannot make a command (unsure, or a value missing),
   the other one answers, and the reason says so. "search for TODO in src" now gives
   `grep -rn TODO src`. A clear "not supported" is never overruled.
