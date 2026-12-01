@@ -10,7 +10,7 @@ Cyore follows **Semantic Versioning** (`vMAJOR.MINOR.PATCH`). Before `v1.0.0`, m
 
 - `MINOR`: A new milestone crate or capability (for example, MNIST, the intent classifier, the agent).
 - `PATCH`: Bug fixes, better tests, and documentation improvements.
-- `MAJOR` (`v1.0.0`): The packaged Stage 4 agent (one binary with embedded int8 weights) **whose model meets its accuracy targets on an independent, human-written test set**. Stage 4 shipped as `v0.5.0` because the 70% test intent target is still open.
+- `MAJOR` (`v1.0.0`): The packaged Stage 4 agent (one binary with embedded int8 weights) **whose model meets its accuracy targets on an independent, human-written test set**. The default brain meets the 70% target on the hand-written test set since `v0.8.0`; the human-written set (`dataset/human_test.txt`) is still to be written, so `v1.0.0` waits for it.
 
 Every release is described in [CHANGELOG.md](../CHANGELOG.md).
 
@@ -48,7 +48,7 @@ To ship a new milestone binary, add a `package:binary:profile` entry to `BINS` a
 
 To build the same single-file `cyore` locally: `make release` (host) or `make cross-arm64` (static Linux ARM64, linked by `rust-lld` with no cross C toolchain).
 
-On Windows `cyore` translates the commands it knows to Windows programs where one exists (`ipconfig /all`, `tasklist`, `route print`, `netstat -an`, `nslookup`, `where`, `systeminfo`, `certutil`, `findstr`); commands that only exist as `cmd` built-ins (`dir`, `type`, …) are reported as not available on Windows. On Windows the built-in port scanner reports closed ports as "filtered" (Windows refuses connections only after about 2 s of retries).
+On Windows `cyore` runs its built-ins (port scan, device scan, whois), `git` and `cargo` unchanged, and translates the other commands it knows to Windows programs where one exists (`ipconfig /all`, `tasklist`, `route print`, `netstat -an`, `nslookup`, `where`, `systeminfo`, `certutil`, `findstr`); commands that only exist as `cmd` built-ins (`dir`, `type`, …) are reported as not available on Windows. On Windows the built-in port scanner reports closed ports as "filtered" (Windows refuses connections only after about 2 s of retries).
 
 ---
 
@@ -69,9 +69,9 @@ Stage 4 targets a **5–30 MB** binary that uses **under 100 MB of RAM**. The sh
 
 | Build | Size | Peak RAM | One request (load + answer) |
 |---|---|---|---|
-| `cyore`, `release` profile (`opt-level = 3`), x86_64 | 4.29 MiB | 10.9 MiB | 5.5 ms |
-| `cyore`, `dist` profile (`opt-level = "z"`), x86_64, both brains | **2.96 MiB** | **10.9 MiB** | 5.7 ms |
-| `cyore`, `dist`, static musl ARM64, both brains | 2.44 MiB | not measured (no ARM machine) | not measured |
+| `cyore`, `release` profile (`opt-level = 3`), x86_64 | 5.17 MiB | 10.5 MiB | 7 ms |
+| `cyore`, `dist` profile (`opt-level = "z"`), x86_64, both brains | **3.18 MiB** | **10.5 MiB** | 8 ms |
+| `cyore`, `dist`, static musl ARM64, both brains | 2.61 MiB | not measured (no ARM machine) | not measured |
 | int8 model inside it (one scale per row) | 101 KB (f32: 348 KB) | | |
 
 The release profile in the root `Cargo.toml` uses `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. The `dist` profile inherits it with `opt-level = "z"`: 41% smaller with the same speed, so it is used for `cyore`. Training crates keep `opt-level = 3`. Check any build with `make size CRATE=xor`.

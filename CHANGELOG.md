@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+Cyore becomes a small shell-like agent: an agent-style screen with live output, line editing
+and Tab completion; commands you type run as typed (now including `cp`, `mv` and `cargo`, with
+safety rules); `cd`; help topics for every feature; typo correction; smarter scans, whois, web
+and Shodan answers. The tiny transformer is the default brain and meets the 70% test intent
+target (71.1%), which closes Stage 2.
+
 ### Added
 - An agent-style screen for `cyore`, like Claude Code / Codex: a welcome box, an input box
   with a status line (folder, `took 4s` after slow commands), `● command`, output under `⎿`, and
@@ -176,7 +184,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/anonto42/cyore_ai/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/anonto42/cyore_ai/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/anonto42/cyore_ai/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/anonto42/cyore_ai/compare/v0.5.0...v0.5.1

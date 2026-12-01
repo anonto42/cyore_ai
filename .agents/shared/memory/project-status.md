@@ -204,6 +204,12 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Release v0.8.0 (2026-12-01)
+
+- Footprint: `dist` cyore 3,331,608 bytes (3.18 MiB), ARM64 2,733,824 (2.61 MiB), `release`
+  5.17 MiB; peak RSS 10.5 MiB (transformer) / 10.8 MiB (joint); one dry-run request 7–11 ms.
+- Tag v0.8.0 created locally; pushing it starts the release workflow (owner pushes).
+
 ## Terminal and tools round (2026-12-01)
 
 - add-live-output (streamed lines), add-line-editor (raw mode, history, Tab), add-copy-move-cargo
