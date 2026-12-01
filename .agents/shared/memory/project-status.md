@@ -219,7 +219,8 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   transformer 65.7/66.9, unknown P/R 66.7/50.0; pairs: transformer→joint 67.5/67.5,
   joint→transformer 71.7/70.5. NOT switched to joint→transformer: that would be choosing by
   test. The 70% target (default brain) is MISSED again (67.5%); it was met at the v0.8.0 tag
-  (150 per intent, 71.1%). Owner to decide; the human test set is the real arbiter.
+  (150 per intent, 71.1%). Owner's decision (2026-12-01): keep these models; the owner writes
+  the human test set (`make human-add`, 50+ requests) and `make intent-eval-human` decides.
 
 ## Release v0.8.0 (2026-12-01)
 
