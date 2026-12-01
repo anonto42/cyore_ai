@@ -409,3 +409,129 @@ brain SHALL be a usage error.
 #### Scenario: Bad brain name
 - **WHEN** the user runs `cyore --brain gpt`
 - **THEN** cyore prints a usage error and exits with a non-zero status
+
+### Requirement: Typed commands
+The agent SHALL propose a step exactly as typed, without asking the model, when its first word
+is an allowlisted or blocked program in lowercase and the step reads as a command rather than
+English (no trailing `?` or `!`, no English function words after the program). A quoted value
+SHALL stay one argument. The command SHALL be checked, shown, and run only after `y`, like every
+other command.
+
+#### Scenario: Typed command runs as typed
+- **WHEN** the user types `git log --oneline -5` and answers `y`
+- **THEN** the agent runs `git log --oneline -5` unchanged
+
+#### Scenario: Blocked program refused
+- **WHEN** the user types `rm -rf build`
+- **THEN** the agent says `rm` is blocked and asks nothing
+
+#### Scenario: English stays with the model
+- **WHEN** the user types `who is logged in`
+- **THEN** the step goes to the model, not to the typed-command tool
+
+### Requirement: Change folder
+`cd <folder>` SHALL change the folder in which later commands run, accepting `cd` (home), `~`,
+relative paths, `..`, `-` (previous folder) and a quoted name with spaces. It SHALL run no
+program and SHALL NOT ask for confirmation. A missing folder SHALL be reported and SHALL stop
+the remaining steps of the request.
+
+#### Scenario: cd then list
+- **WHEN** the user types `cd src then ls` and answers `y`
+- **THEN** `ls` runs in the `src` folder
+
+#### Scenario: Missing folder
+- **WHEN** the user types `cd nowhere then ls`
+- **THEN** the agent says the folder does not exist and `ls` is not proposed
+
+### Requirement: Agent-style screen
+In interactive mode with a terminal, the agent SHALL show a welcome box, then read each request
+in an input box (a rule, `> `, a rule) with a status line showing `cyore`, the current folder (the
+home folder as `~`), and `took <time>` after commands that ran 2 s or longer. After Enter, the box
+SHALL be replaced by `> <request>`. Without a terminal there SHALL be no banner, box, colour or
+cursor movement.
+
+#### Scenario: Status line shows the folder
+- **WHEN** the user's home is `/home/u` and Cyore's folder is `/home/u/Code`
+- **THEN** the status line under the input box shows `cyore · ~/Code`
+
+#### Scenario: Request echoed after Enter
+- **WHEN** the user types `help` in the input box
+- **THEN** the box is wiped and the transcript shows `> help` followed by Cyore's answer
+
+### Requirement: Agent-style transcript
+Proposals SHALL be shown as `● <command>  (<why>)`, a command's output under `⎿`, and how it
+ended as `✓ done` or `✗ failed: …`. Colour SHALL be used only at a terminal and never when
+`NO_COLOR` is set.
+
+#### Scenario: A command and its output
+- **WHEN** the user types `git log --oneline -3` and answers `y`
+- **THEN** the transcript shows `● git log --oneline -3  (typed command)`, the log under `⎿`, and `✓ done`
+
+#### Scenario: A program path is never guessed at
+- **WHEN** the user types `./target/dist/cyore` or `/usr/bin/ls`
+- **THEN** the step is not sent to the model: Cyore says it is already running, or the safety check refuses the path
+
+### Requirement: Git network commands
+`git clone`, `git fetch`, `git pull` and `git push` SHALL be allowed and confirmed like any
+other command, and SHALL get a timeout of at least 300 seconds.
+
+#### Scenario: Clone is not cut short
+- **WHEN** the user runs `git clone <url>` with the default `--timeout 10`
+- **THEN** the command gets 300 seconds
+
+### Requirement: Answering questions about Cyore
+When the model recognises an `about_cyore` request with enough confidence, the agent SHALL show
+its help instead of proposing a command. The help SHALL state how many tools and kinds of requests
+Cyore has, and list the request kinds from the catalog.
+
+#### Scenario: How many tools
+- **WHEN** the user asks `how many tools do you have`
+- **THEN** the agent shows "I have N tools and understand M kinds of requests" with the lists, and asks nothing
+
+### Requirement: Help topics
+`help <topic>` SHALL explain one feature: what it does, how it works, which program does the work,
+examples, limits, and what to do when it fails. A question that names a topic ("how do I scan
+ports?") SHALL show that topic. No sentence of the dataset's phrasings or development set SHALL
+be taken from the model as a help question.
+
+#### Scenario: Question about a tool
+- **WHEN** the user asks `what can i do with shodan`
+- **THEN** the shodan topic is shown and nothing is proposed
+
+### Requirement: Responsive text
+At a terminal, the agent SHALL wrap its text to the terminal's current width, keeping indentation,
+and SHALL wrap command output inside the output column. Piped output SHALL NOT be wrapped.
+
+#### Scenario: Narrow terminal
+- **WHEN** the terminal is 60 columns wide and the user types `help`
+- **THEN** no line of the answer is wider than 60 columns
+
+### Requirement: Port lists and network discovery
+`scan ports <address> <ports>` SHALL scan only the listed ports (numbers, commas and ranges, at
+most 1,024 ports). `scan network` without a range SHALL scan the /24 of this machine's private
+address, found without sending packets.
+
+#### Scenario: Chosen ports
+- **WHEN** the user types `scan 192.168.1.10:22` and answers `y`
+- **THEN** the agent runs `portscan 192.168.1.10 22`
+
+#### Scenario: Too many ports
+- **WHEN** the user types `scan ports 192.168.1.10 1-2000`
+- **THEN** the agent says that is more than 1,024 ports and proposes nothing
+
+### Requirement: Whois for any registry and IP addresses
+The built-in whois SHALL follow IANA's `refer:` or `whois:` line, fall back to a known server when
+IANA names none, accept an IPv4 address, and reduce a link or `www.` name to its domain.
+
+#### Scenario: Country domain without a referral
+- **WHEN** the user runs `whois bbc.co.uk`
+- **THEN** the answer comes from whois.nic.uk
+
+### Requirement: Readable web answers
+Pages fetched by Lightpanda SHALL be shown as plain text without link targets or citation marks.
+Shodan answers SHALL be shown as a summary, and "no information" SHALL count as a result, not a
+failure.
+
+#### Scenario: Shodan has no data
+- **WHEN** InternetDB answers 404 "No information available"
+- **THEN** the agent says Shodan has no information and shows `✓ done`
