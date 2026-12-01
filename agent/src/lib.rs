@@ -7,6 +7,7 @@ pub mod builtin;
 pub mod editor;
 pub mod embedded;
 pub mod help;
+pub mod history;
 pub mod memory;
 pub mod quoting;
 pub mod runner;

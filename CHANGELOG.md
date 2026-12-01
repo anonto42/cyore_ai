@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- ↑/↓ reach requests from earlier sessions: the last 500 are kept in `~/.config/cyore/history`
+  (created readable only by you).
 - "grep src for TODO" (and "search/look in <folder> for <word>") keeps the folder: an exact rule
   reads that shape, tested to agree with every dataset sentence it matches.
 - Questions about the world ("who was Napoleon", "tell me about black holes") are looked up on

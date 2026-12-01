@@ -125,7 +125,8 @@ apply:
   Cyore says you are already in it.
 - **One-shot.** Everything after the first request word belongs to the request, so options pass
   through: `cyore git log --oneline -5`, `cyore ls -h`. Cyore's own options go first.
-- **Keys** (`editor.rs`, at a terminal on Unix): ↑ ↓ earlier requests, ← → Home End, Tab
+- **Keys** (`editor.rs`, at a terminal on Unix): ↑ ↓ earlier requests (the last 500 are kept
+  in `~/.config/cyore/history`, readable only by you; `quit` is not saved), ← → Home End, Tab
   completes file and folder names (choices show under the box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
   clears the line, Ctrl-D on an empty line quits. The terminal is in raw mode only while you type
   (restored before the y/n question and before any command runs).

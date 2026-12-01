@@ -161,6 +161,9 @@ pub struct Settings {
     /// Read requests with the line editor (arrow keys, history, Tab): only when input and
     /// output are a terminal, on Unix (editor.rs).
     pub line_editor: bool,
+    /// Where typed requests are kept between sessions for ↑ and ↓ (history.rs); `None` keeps
+    /// them for this session only.
+    pub history_file: Option<PathBuf>,
 }
 
 /// What happened to one request.
@@ -246,6 +249,12 @@ impl<'r> Agent<'r> {
                 kinds: request_kinds().1,
             }),
         );
+        // Earlier sessions' requests, for ↑ and ↓.
+        let history = settings
+            .history_file
+            .as_deref()
+            .map(crate::history::load)
+            .unwrap_or_default();
         Agent {
             tools,
             runner,
@@ -256,7 +265,7 @@ impl<'r> Agent<'r> {
             previous_dir: None,
             took: Duration::ZERO,
             help: text,
-            history: Vec::new(),
+            history,
         }
     }
 
@@ -416,8 +425,14 @@ impl<'r> Agent<'r> {
         write!(out, "\x1b[1A\r\x1b[J")?;
         if !line.is_empty() {
             writeln!(out, "{} {}", style.bold(">"), style.bold(&line))?;
-            if self.history.last() != Some(&line) {
+            // `quit` is not worth recalling: it would be the first thing ↑ shows next time.
+            let quitting = crate::tools::is_word(&line, &["quit", "exit", "bye"]);
+            if self.history.last() != Some(&line) && !quitting {
                 self.history.push(line.clone());
+                // Saving is a convenience: a full disk or a read-only home must not stop Cyore.
+                if let Some(file) = &self.settings.history_file {
+                    let _ = crate::history::append(file, &line);
+                }
             }
         }
         Ok(Some(line))
@@ -938,6 +953,7 @@ mod tests {
             color: false,
             width: Some(0),
             line_editor: false,
+            history_file: None,
         }
     }
 
