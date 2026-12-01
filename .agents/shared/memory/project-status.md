@@ -204,6 +204,23 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## More data + brain fallback (add-brain-fallback, 2026-12-01, after the v0.8.0 tag)
+
+- Windows: `cargo check` and `clippy -D warnings` for x86_64-pc-windows-gnu pass (target added
+  with rustup); no Wine/MinGW here, so Windows tests only run in the release workflow.
+- Probe "search for TODO in src": transformer wrote the right template but tagged no text; only
+  8/150 search_text training rows had "search for X". General fixes: grep/look folder-first
+  phrasings; --per-intent 150 → 300 (unknown 600). 15,900 training examples.
+- Dev: joint 93.9/90.7 (was 93.9/91.0), transformer 94.7/91.5 (was 93.9/89.9), unknown P/R
+  transformer 85.7/85.7 (was 94.4/81.0). Agent-level dev (brain_dev_measurement, exact
+  command): transformer 94.7/91.0, joint 93.9/88.9, transformer→joint 95.2/92.3 (chosen),
+  joint→transformer 94.4/91.0.
+- Final test (eighth look, once, at the end): joint 68.7/66.3 (int8 same), unknown P/R 50.0/66.7;
+  transformer 65.7/66.9, unknown P/R 66.7/50.0; pairs: transformer→joint 67.5/67.5,
+  joint→transformer 71.7/70.5. NOT switched to joint→transformer: that would be choosing by
+  test. The 70% target (default brain) is MISSED again (67.5%); it was met at the v0.8.0 tag
+  (150 per intent, 71.1%). Owner to decide; the human test set is the real arbiter.
+
 ## Release v0.8.0 (2026-12-01)
 
 - Footprint: `dist` cyore 3,331,608 bytes (3.18 MiB), ARM64 2,733,824 (2.61 MiB), `release`

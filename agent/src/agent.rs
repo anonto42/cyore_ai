@@ -189,7 +189,8 @@ pub struct Agent<'r> {
     took: Duration,
     /// The help text, also the answer to "what can you do?".
     help: String,
-    /// Requests typed this session, for the line editor's ↑ and ↓.
+    /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
+    #[cfg_attr(not(unix), allow(dead_code))]
     history: Vec<String>,
 }
 

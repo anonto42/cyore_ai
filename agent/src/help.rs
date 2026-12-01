@@ -206,9 +206,10 @@ History lasts until you quit.",
         keywords: &["brain", "brains", "transformer"],
         summary: "the two models that read your requests",
         text: "Brains: the two models that read plain English
-  cyore                        the tiny transformer (default): understands more everyday phrasings
-  cyore --brain joint          the joint model: refuses more of what it can't do, but is unsure
-                               about more everyday phrasings
+  cyore                        the tiny transformer reads first (default)
+  cyore --brain joint          the joint model reads first
+Whichever reads first, the other one answers when the first cannot make a command (the reason
+then says \"answered by the joint model\"); a clear \"not supported\" is never overruled.
 Both are built into the one cyore file, run on the CPU, and need no internet or outside AI.
 Neither can run anything: they propose, the safety check decides, you answer y.",
     },

@@ -116,15 +116,27 @@ is the yardstick the joint model is compared against.
 
 ## Results (seed 42)
 
-Current numbers, after `add-model-knowledge` (new `about_cyore` intent, more out-of-scope
-examples, 166 test sentences). The tables further down are kept as they were measured at the
-time.
+Current numbers, after `add-brain-fallback` (300 training examples per intent instead of 150,
+grep/look folder-first phrasings). The tables further down are kept as they were measured.
 
 | seed 42 | dev intent | dev command | dev unknown P / R | test intent | test command |
 |---|---|---|---|---|---|
-| joint model (f32) | 93.9% | 91.0% | 89.5% / 81.0% | 64.5% | 60.2% |
-| joint model (int8, in `cyore`) | 93.6% | 90.7% | | 63.9% | 59.6% |
-| transformer (f32) | 93.9% | 89.9% | 94.4% / 81.0% | 71.1% | 67.5% |
+| joint model (f32) | 93.9% | 90.7% | 89.5% / 81.0% | 68.7% | 66.3% |
+| transformer (f32) | 94.7% | 91.5% | 85.7% / 85.7% | **65.7%** | 66.9% |
+| `cyore` default: transformer, then joint when it cannot answer | 95.2% | 92.3%* | | 67.5% | 67.5%* |
+
+\* exact-command match from the agent's own measurement (`brain_dev_measurement`), which counts
+"proposes nothing" as right for out-of-scope requests.
+
+More data helped every development number and the joint model's test score (+4.2 points), but
+the transformer lost 5.4 test points (71.1% → 65.7%), so the 70% test intent target is missed
+again (by the default pair too: 67.5%). The decision was made on development data and is kept;
+going back because of the test result would be tuning on the test set. A plausible reading:
+more generated sentences make both models fit the grammar's style better (development is written
+in that style) and the test set's free paraphrases worse. The real check is the human-written
+test set, still to be written.
+
+After `add-model-knowledge` (150 per intent): joint 64.5% / 60.2%, transformer 71.1% / 67.5%.
 
 Before that change:
 

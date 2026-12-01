@@ -375,19 +375,22 @@ Cyore can read requests with either of its own models; no outside AI, no interne
 
 | `--brain` | Model | Test intent / command | Out-of-scope recall (test) |
 |---|---|---|---|
-| `transformer` (default) | tiny seq2seq transformer: writes the command template, a tag head fills the values | 71.1% / 67.5% (one seed) | 50% |
-| `joint` | embedding → BiGRU → intent + slot heads | 64.5% / 60.2% | 58% |
+| `transformer` (default) | tiny seq2seq transformer: writes the command template, a tag head fills the values | 65.7% / 66.9% (one seed) | 50% |
+| `joint` | embedding → BiGRU → intent + slot heads | 68.7% / 66.3% | 67% |
+| default pair: transformer, then joint | the joint model answers when the transformer cannot make a command | 67.5% / 67.5% | |
 
 ```text
 $ cyore --dry-run show the files in Projects
   $ ls -la Projects        (list_files, confidence 0.98)
 ```
 
-Each wins some requests the other misses. The default is the `transformer`
-(default-transformer-brain, chosen by the owner): it passes the 70% test intent target and is
-confident on everyday phrasings ("show me the files": 0.98, where the joint model is unsure at
-0.45). The joint model refuses out-of-scope requests a little more often (58% vs 50% on test);
-use `--brain joint` for that. Both are built into the single file; the
+Each wins some requests the other misses, so Cyore uses both (add-brain-fallback): the chosen
+brain reads first, and if it cannot make a command (unsure, or a value missing), the other one
+is asked; the reason then says "answered by the joint model". A clear "not supported" from the
+first brain is never overruled. On development data the pair beats either brain (intent 95.2%,
+right command 92.3%, a command for 90.5% of requests vs 87.5%). Example: the transformer finds
+no search word in "search for TODO in src"; the joint model answers `grep -rn TODO src`.
+`--brain joint` makes the joint model read first. With `--model DIR` only that model is used. Both are built into the single file; the
 safety layer and the `y` are the same for both.
 
 ## One file (Stage 4)
@@ -419,7 +422,7 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 - It understands the 50 commands in the dataset (plus questions about itself, which it answers
   with its help) and nothing else, and about a third of unfamiliar phrasings are misread (the
-  joint model's test accuracy is 64.5%, the transformer's 71.1%). That is why every command is
+  default pair's test accuracy is 67.5%). That is why every command is
   shown and confirmed.
 - Typos (`typo.rs`): a plain lowercase word of 6+ letters that the model does not know is read
   as the one known word a single edit away with the same first letter ("comands" → "commands",

@@ -700,6 +700,10 @@ pub const INTENTS: &[Intent] = &[
             // Verb-folder-target order ("search src for TODO"): without it a plain folder word
             // before "for" was never tagged as the folder (fix-search-folder-phrasing).
             "do: (search|scan) [the] {dir} [folder] for [the (word|text|string)] {text}",
+            // The same order with grep and look ("grep src for TODO", "look in src for TODO"):
+            // grep dropped the folder and "look in" was not understood (add-more-training-data).
+            "do: grep [(in|through)] {dir} for [the (word|text|string)] {text}",
+            "do: look (in|inside|through) {dir} for [the (word|text|string)] {text}",
         ],
         tests: &[
             "grep the code in {dir} for {text}",

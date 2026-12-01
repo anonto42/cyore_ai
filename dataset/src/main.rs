@@ -25,7 +25,7 @@ Usage: dataset [OPTIONS]
 Options:
   --out <DIR>         Output directory                    [default: data/commands]
   --seed <N>          Random seed (same seed = same files) [default: 42]
-  --per-intent <N>    Training examples per intent        [default: 150]
+  --per-intent <N>    Training examples per intent        [default: 300]
   --human <FILE>      Human-written test set              [default: dataset/human_test.txt]
   --help              Show this message";
 
@@ -44,7 +44,7 @@ fn parse_args(args: &[String]) -> Result<Option<Config>, String> {
         out: PathBuf::from("data/commands"),
         human: PathBuf::from("dataset/human_test.txt"),
         seed: 42,
-        per_intent: 150,
+        per_intent: 300,
     };
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
@@ -268,7 +268,7 @@ mod tests {
         let c = parse(&[]).unwrap().unwrap();
         assert_eq!(
             (c.out, c.seed, c.per_intent),
-            (PathBuf::from("data/commands"), 42, 150)
+            (PathBuf::from("data/commands"), 42, 300)
         );
         let c = parse(&["--out", "x", "--seed", "1", "--per-intent", "5"])
             .unwrap()

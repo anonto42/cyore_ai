@@ -767,7 +767,47 @@ pub trait Interpreter {
     fn known_words(&self) -> &[String] {
         &[]
     }
+
+    /// The prediction and, if a second model made it, that model's name (shown in the reason).
+    fn interpret_with_source(&self, text: &str) -> (Prediction, Option<&'static str>) {
+        (self.interpret(text), None)
+    }
 }
+
+/// Two brains as one (add-brain-fallback): the chosen one reads the request first; if it cannot
+/// make a command (it is unsure, or a value is missing), the other one is asked. A clear "not
+/// supported" from the first is never overruled, so refusing stays the first brain's call.
+pub struct FallbackInterpreter {
+    pub primary: Box<dyn Interpreter>,
+    pub secondary: Box<dyn Interpreter>,
+    /// How the secondary is named in the reason ("joint model").
+    pub secondary_name: &'static str,
+}
+
+impl Interpreter for FallbackInterpreter {
+    fn interpret(&self, text: &str) -> Prediction {
+        self.interpret_with_source(text).0
+    }
+    fn known_words(&self) -> &[String] {
+        self.primary.known_words()
+    }
+    fn interpret_with_source(&self, text: &str) -> (Prediction, Option<&'static str>) {
+        let first = self.primary.interpret(text);
+        let refused = first.intent == crate::tools::UNKNOWN_INTENT;
+        if first.command.is_some() || refused {
+            return (first, None);
+        }
+        let second = self.secondary.interpret(text);
+        if second.command.is_some() && second.intent != crate::tools::UNKNOWN_INTENT {
+            (second, Some(self.secondary_name))
+        } else {
+            (first, None)
+        }
+    }
+}
+
+/// The model's name for "out of scope".
+pub const UNKNOWN_INTENT: &str = intent::predict::UNKNOWN;
 
 /// The trained `intent` model with its confidence threshold.
 pub struct ModelInterpreter {
@@ -823,7 +863,8 @@ impl Tool for ModelTool {
         };
         // Misspelled words become the known word they are one letter away from (typo.rs).
         let (text, fixes) = crate::typo::correct(&quoted.text, self.interpreter.known_words());
-        let mut p = self.interpreter.interpret(&text);
+        let (mut p, source) = self.interpreter.interpret_with_source(&text);
+        let source = source.map_or(String::new(), |name| format!("; answered by the {name}"));
         let read_as = if fixes.is_empty() {
             String::new()
         } else {
@@ -862,7 +903,10 @@ impl Tool for ModelTool {
                 Decision::Propose(Proposal {
                     command,
                     slots,
-                    why: format!("{}, confidence {:.2}{read_as}", p.intent, p.confidence),
+                    why: format!(
+                        "{}, confidence {:.2}{read_as}{source}",
+                        p.intent, p.confidence
+                    ),
                 })
             }
             (None, Some(reason)) if reason.starts_with("not sure") => {
@@ -886,6 +930,133 @@ impl Tool for ModelTool {
 mod tests {
     use super::*;
     use crate::memory::{Entry, Outcome};
+
+    /// A fake brain answering from a table (unknown requests: unsure, no command).
+    struct Table(Vec<(&'static str, &'static str, Option<&'static str>)>);
+    impl Interpreter for Table {
+        fn interpret(&self, text: &str) -> Prediction {
+            let (intent, command) = self
+                .0
+                .iter()
+                .find(|(t, _, _)| *t == text)
+                .map_or(("list_files", None), |(_, i, c)| (*i, *c));
+            Prediction {
+                tokens: vec![],
+                tags: vec![],
+                intent: intent.into(),
+                confidence: 0.9,
+                top: vec![],
+                slots: BTreeMap::new(),
+                command: command.map(String::from),
+                reason: command.is_none().then(|| "not sure".to_string()),
+            }
+        }
+    }
+
+    /// Measurement on the development set (not a check): intent and command accuracy of each
+    /// brain alone and of each pair with fallback, from the f32 models on disk. Run with
+    /// `cargo test -p agent --release brain_dev -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn brain_dev_measurement() {
+        // CYORE_SET=test reports the test set instead (reporting only, once, at the end).
+        let set = std::env::var("CYORE_SET").unwrap_or_else(|_| "dev".to_string());
+        let dev = std::fs::read_to_string(format!("../data/commands/{set}.jsonl"))
+            .expect("make commands-data");
+        let rows: Vec<(String, String, Option<String>)> = dev
+            .lines()
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                (
+                    v["text"].as_str().unwrap().to_string(),
+                    v["intent"].as_str().unwrap().to_string(),
+                    v["command"].as_str().map(String::from),
+                )
+            })
+            .collect();
+        let joint = || -> Box<dyn Interpreter> {
+            Box::new(ModelInterpreter {
+                predictor: Predictor::load(std::path::Path::new("../data/models/intent")).unwrap(),
+                threshold: 0.7,
+            })
+        };
+        let transformer = || -> Box<dyn Interpreter> {
+            Box::new(TransformerInterpreter {
+                predictor: intent::seq2seq::Seq2SeqPredictor::load(std::path::Path::new(
+                    "../data/models/seq2seq",
+                ))
+                .unwrap(),
+                threshold: 0.7,
+            })
+        };
+        let setups: Vec<(&str, Box<dyn Interpreter>)> = vec![
+            ("transformer", transformer()),
+            ("joint", joint()),
+            (
+                "transformer → joint",
+                Box::new(FallbackInterpreter {
+                    primary: transformer(),
+                    secondary: joint(),
+                    secondary_name: "joint model",
+                }),
+            ),
+            (
+                "joint → transformer",
+                Box::new(FallbackInterpreter {
+                    primary: joint(),
+                    secondary: transformer(),
+                    secondary_name: "transformer",
+                }),
+            ),
+        ];
+        for (name, brain) in &setups {
+            let (mut intents, mut commands, mut answered) = (0, 0, 0);
+            for (text, intent, command) in &rows {
+                let p = brain.interpret(text);
+                intents += usize::from(p.intent == *intent);
+                // A command counts if it is the expected one; for out-of-scope requests,
+                // proposing nothing is right.
+                commands += usize::from(p.command == *command);
+                answered += usize::from(p.command.is_some());
+            }
+            let pct = |n: usize| 100.0 * n as f64 / rows.len() as f64;
+            println!(
+                "{name:<22} intent {:.1}%  command {:.1}%  proposes a command for {:.1}%",
+                pct(intents),
+                pct(commands),
+                pct(answered)
+            );
+        }
+    }
+
+    #[test]
+    fn test_fallback_asks_the_second_brain_only_when_the_first_cannot() {
+        let both = FallbackInterpreter {
+            primary: Box::new(Table(vec![
+                ("ok", "date", Some("date")),
+                ("refuse", "unknown", None),
+            ])),
+            secondary: Box::new(Table(vec![
+                ("ok", "uptime", Some("uptime")),
+                ("refuse", "date", Some("date")),
+                ("unsure", "search_text", Some("grep -rn TODO src")),
+            ])),
+            secondary_name: "joint model",
+        };
+        // The first brain's command wins.
+        assert_eq!(
+            both.interpret_with_source("ok").0.command.as_deref(),
+            Some("date")
+        );
+        // Its refusal is kept, even if the second would answer.
+        assert_eq!(both.interpret_with_source("refuse").0.intent, "unknown");
+        // Unsure first brain: the second one answers, and says so.
+        let (p, source) = both.interpret_with_source("unsure");
+        assert_eq!(p.command.as_deref(), Some("grep -rn TODO src"));
+        assert_eq!(source, Some("joint model"));
+        // Neither can: the first one's answer.
+        assert_eq!(both.interpret_with_source("nothing").0.command, None);
+    }
 
     #[test]
     fn test_builtins_claim_exact_words() {

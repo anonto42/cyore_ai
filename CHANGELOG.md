@@ -5,6 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- Two brains as one: when the chosen brain cannot make a command (unsure, or a value missing),
+  the other one answers, and the reason says so. "search for TODO in src" now gives
+  `grep -rn TODO src`. A clear "not supported" is never overruled.
+
+### Changed
+- 300 training examples per intent (was 150), and "grep/look in <folder> for <word>" phrasings.
+  Development: transformer 94.7% intent (was 93.9%), joint 93.9%, the pair 95.2%. "show me the
+  files", "list everything you can do" and "how many friends do I have" now come out right.
+- Test (one look): joint 68.7% / 66.3% (was 64.5% / 60.2%), transformer 65.7% / 66.9% (was
+  71.1% / 67.5%), the default pair 67.5% / 67.5%: the 70% test intent target is missed again.
+- `cargo check`/`clippy` for Windows pass (x86_64-pc-windows-gnu).
+
 ## [0.8.0] - 2026-12-01
 
 Cyore becomes a small shell-like agent: an agent-style screen with live output, line editing

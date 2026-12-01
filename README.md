@@ -83,9 +83,9 @@ The project grows in four stages. It starts with a neural network written by han
 | 1 | XOR network in pure Rust | `xor/` | ✅ Done: converges to MSE ≈ 3e-5 in 20k epochs (seed 42) |
 | 1 | MNIST digit recogniser | `mnist/` | ✅ Done: 97.96% test accuracy after 10 epochs (784 → 128 → 10, seed 42) |
 | 1 | Architecture survey (dense, CNN, RNN, transformer) | — | 📖 Study notes in [docs/MODEL_SURVEY.md](docs/MODEL_SURVEY.md) |
-| 2 | Command dataset generator | `dataset/` | ✅ Done: 52 intents (50 commands, `about_cyore`, `unknown`), 7,950 train / 377 dev / 166 test examples (seed 42) |
-| 2 | Burn intent classifier + slot model | `intent/` | ✅ Built: test intent 64.5%, command 60.2% (`--brain joint`); the 70% target is met by the default transformer brain |
-| 2 | Tiny seq2seq transformer | `intent/` | ✅ Built: encoder–decoder (d 64, 2+2 layers) writes command templates, slots filled by tagging; test intent 71.1%, command 67.5% (one seed); `cyore`'s default brain |
+| 2 | Command dataset generator | `dataset/` | ✅ Done: 52 intents (50 commands, `about_cyore`, `unknown`), 15,900 train / 377 dev / 166 test examples (seed 42) |
+| 2 | Burn intent classifier + slot model | `intent/` | 🚧 Built: test intent 68.7%, command 66.3% (`--brain joint`); the 70% target is missed again since `add-brain-fallback` (default pair 67.5%; it was met at v0.8.0 with 71.1%) |
+| 2 | Tiny seq2seq transformer | `intent/` | ✅ Built: encoder–decoder (d 64, 2+2 layers) writes command templates, slots filled by tagging; test intent 65.7%, command 66.9% (one seed); `cyore`'s default brain, with the joint model as fallback |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, agent-style screen, typed commands, `cd`, live output, line editing, help topics; 3.18 MiB, 10.5 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
 | 3 | Recon tools: scans, whois, map and dork links | `agent/` | ✅ Done: port scan, device discovery and whois built in (std only, +29 KB, no nmap needed); scans limited to loopback/private networks; map/dork print links only |

@@ -9,7 +9,7 @@ use std::time::Duration;
 use agent::agent::{Agent, Settings};
 use agent::embedded::{self, Brain, ModelSource};
 use agent::runner::ProcessRunner;
-use agent::tools::{Interpreter, ModelInterpreter, TransformerInterpreter};
+use agent::tools::{FallbackInterpreter, Interpreter, ModelInterpreter, TransformerInterpreter};
 use intent::predict::{DEFAULT_THRESHOLD, Predictor};
 use intent::seq2seq::Seq2SeqPredictor;
 
@@ -101,6 +101,47 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     Ok(Some(o))
 }
 
+/// Load one brain from the model built into cyore or from a directory.
+fn load(
+    brain: Brain,
+    source: &ModelSource,
+    threshold: f32,
+) -> Result<Box<dyn Interpreter>, String> {
+    match (brain, source, brain.embedded()) {
+        (_, ModelSource::Embedded, None) => Err("no embedded model".to_string()),
+        (Brain::Joint, ModelSource::Embedded, Some((weights, meta))) => {
+            Predictor::from_static(weights, meta).map(|predictor| {
+                Box::new(ModelInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
+        (Brain::Joint, ModelSource::Dir(dir), _) => Predictor::load(dir).map(|predictor| {
+            Box::new(ModelInterpreter {
+                predictor,
+                threshold,
+            }) as Box<dyn Interpreter>
+        }),
+        (Brain::Transformer, ModelSource::Embedded, Some((weights, meta))) => {
+            Seq2SeqPredictor::from_static(weights, meta).map(|predictor| {
+                Box::new(TransformerInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
+        (Brain::Transformer, ModelSource::Dir(dir), _) => {
+            Seq2SeqPredictor::load(dir).map(|predictor| {
+                Box::new(TransformerInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = match parse(&args) {
@@ -135,39 +176,24 @@ fn main() -> ExitCode {
         Path::new(brain.default_dir()),
     );
     let threshold = options.threshold;
-    let loaded: Result<Box<dyn Interpreter>, String> = match (brain, &source, brain.embedded()) {
-        (_, ModelSource::Embedded, None) => Err("no embedded model".to_string()),
-        (Brain::Joint, ModelSource::Embedded, Some((weights, meta))) => {
-            Predictor::from_static(weights, meta).map(|predictor| {
-                Box::new(ModelInterpreter {
-                    predictor,
-                    threshold,
-                }) as Box<dyn Interpreter>
-            })
-        }
-        (Brain::Joint, ModelSource::Dir(dir), _) => Predictor::load(dir).map(|predictor| {
-            Box::new(ModelInterpreter {
-                predictor,
-                threshold,
-            }) as Box<dyn Interpreter>
-        }),
-        (Brain::Transformer, ModelSource::Embedded, Some((weights, meta))) => {
-            Seq2SeqPredictor::from_static(weights, meta).map(|predictor| {
-                Box::new(TransformerInterpreter {
-                    predictor,
-                    threshold,
-                }) as Box<dyn Interpreter>
-            })
-        }
-        (Brain::Transformer, ModelSource::Dir(dir), _) => {
-            Seq2SeqPredictor::load(dir).map(|predictor| {
-                Box::new(TransformerInterpreter {
-                    predictor,
-                    threshold,
-                }) as Box<dyn Interpreter>
-            })
-        }
+    // With both brains built in (and no --model), the other brain answers when the chosen one
+    // cannot make a command (FallbackInterpreter, add-brain-fallback).
+    let other = match brain {
+        Brain::Transformer => Brain::Joint,
+        Brain::Joint => Brain::Transformer,
     };
+    let loaded =
+        load(brain, &source, threshold).and_then(|primary| match (&source, other.embedded()) {
+            (ModelSource::Embedded, Some(_)) => {
+                let secondary = load(other, &ModelSource::Embedded, threshold)?;
+                Ok(Box::new(FallbackInterpreter {
+                    primary,
+                    secondary,
+                    secondary_name: other.name(),
+                }) as Box<dyn Interpreter>)
+            }
+            _ => Ok(primary),
+        });
     let interpreter = match loaded {
         Ok(interpreter) => interpreter,
         Err(message) => {
