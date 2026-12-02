@@ -147,6 +147,9 @@ What you can do:
   search rust on the web · look up Alan Turing online · search wikipedia for the Beatles ·
   google rust programming              (a search verb plus web, internet, online, wikipedia or
                                        google; \"search src for TODO\" stays a local search)
+  give me a report about black holes · search about \"rust\" and give me a report · research X
+                                       a report: summary, key facts and sections of the Wikipedia
+                                       article, made by Cyore's own summary (no AI)
   who was Napoleon · tell me about black holes   questions about the world go to Wikipedia too
                                        (when their subject is a word Cyore's model never saw, or
                                        the model has no command); \"what is the date\" stays local

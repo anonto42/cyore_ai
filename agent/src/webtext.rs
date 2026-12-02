@@ -127,6 +127,183 @@ pub fn shodan_summary(ip: &str, text: &str) -> Option<String> {
     ))
 }
 
+/// Words too common to say what an article is about (for the summary's scoring).
+const STOPWORDS: &[&str] = &[
+    "a", "an", "the", "and", "or", "but", "of", "in", "on", "at", "to", "for", "from", "by",
+    "with", "as", "is", "was", "are", "were", "be", "been", "being", "it", "its", "this", "that",
+    "these", "those", "he", "she", "his", "her", "they", "their", "them", "which", "who", "whom",
+    "also", "has", "had", "have", "not", "no", "into", "than", "then", "there", "after", "before",
+    "during", "about", "over", "under", "such", "other", "more", "most", "can", "could", "would",
+    "may", "one", "two", "first", "new", "s", "while", "both", "all", "some", "many", "between",
+];
+
+/// A report on a topic from a Wikipedia article read by Lightpanda (add-web-report), made by
+/// Cyore's own code, no AI: the article's first sentence and its most important sentences
+/// (extractive summary: a sentence scores by how often its meaningful words appear in the whole
+/// article), key facts from the info box, the section headings, and the source.
+pub fn make_report(markdown: &str, topic: &str, url: &str) -> String {
+    let mut facts: Vec<String> = Vec::new();
+    let mut sections: Vec<String> = Vec::new();
+    let mut lead: Vec<String> = Vec::new(); // paragraphs before the first section
+    let mut body: Vec<String> = Vec::new(); // paragraphs after it
+    let mut title = None;
+    for raw in markdown.lines() {
+        let line = raw.trim();
+        if let Some(heading) = line
+            .strip_prefix("## ")
+            .or_else(|| line.strip_prefix("### "))
+        {
+            let heading = drop_citations(&unescape(&strip_links(heading)))
+                .replace(['*', '_'], "")
+                .trim()
+                .to_string();
+            if !heading.is_empty() && sections.len() < 12 {
+                sections.push(heading);
+            }
+            continue;
+        }
+        if line.starts_with('|') {
+            // Info box: "| Born | 23 June 1912 … |" → "Born: 23 June 1912 …".
+            let row = table_row(line).replace('*', "");
+            if row.contains(": ") && row.len() <= 140 && facts.len() < 8 && !facts.contains(&row) {
+                facts.push(row);
+            }
+            continue;
+        }
+        // List items ("- x", "* x"), other headings, quotes and code are not prose. (Bold text
+        // "**Rust** is …" starts with `*` too, so a list item is a marker followed by a space.)
+        let list = line.starts_with("- ") || line.starts_with("* ") || line == "-" || line == "*";
+        if list || line.starts_with(['#', '>']) || line.starts_with("```") {
+            continue;
+        }
+        // The bold name at the start of the article is its real title.
+        if title.is_none() {
+            title = line.find("**").and_then(|start| {
+                let len = line[start + 2..].find("**")?;
+                Some(unescape(&line[start + 2..start + 2 + len]))
+            });
+        }
+        let text = drop_citations(&unescape(&strip_links(line)))
+            .replace("**", "")
+            .replace(['*', '_'], "")
+            // What is left of a removed pronunciation: "Turing (; 23 June 1912" → "(23 June".
+            .replace("(; ", "(")
+            .replace("( ", "(");
+        let text = text.trim();
+        // Prose only: real paragraphs, not "For other uses, see …" notes.
+        if text.split_whitespace().count() >= 12 && !text.contains("redirects here") {
+            if sections.is_empty() {
+                lead.push(text.to_string());
+            } else {
+                body.push(text.to_string());
+            }
+        }
+    }
+    let title = title.unwrap_or_else(|| topic.to_string());
+    let mut out = format!("Report: {title}\n\n");
+    if lead.is_empty() && body.is_empty() {
+        out.push_str(&format!(
+            "Wikipedia has no single article for \"{topic}\". Try other words, or `web {topic}` to see its search results.\n"
+        ));
+    } else {
+        out.push_str("Summary\n");
+        for sentence in summary(&lead, &body, &title, 5) {
+            out.push_str(&format!("  {sentence}\n"));
+        }
+    }
+    if !facts.is_empty() {
+        out.push_str("\nKey facts\n");
+        for fact in &facts {
+            out.push_str(&format!("  {fact}\n"));
+        }
+    }
+    if !sections.is_empty() {
+        out.push_str(&format!("\nIn the article\n  {}\n", sections.join(" · ")));
+    }
+    out.push_str(&format!(
+        "\nSource: {url}\n(Wikipedia, read with Lightpanda; only the first 20 KB of the page. Made by Cyore's own summary, no AI.)\n"
+    ));
+    out
+}
+
+/// Split a paragraph into sentences at ". ", "! " and "? " (good enough for encyclopedia text;
+/// an abbreviation like "St. John" may split a sentence in two).
+fn sentences(paragraph: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let words: Vec<&str> = paragraph.split_whitespace().collect();
+    for (i, word) in words.iter().enumerate() {
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+        let ends = word.ends_with(['.', '!', '?'])
+            && words
+                .get(i + 1)
+                .is_some_and(|n| n.starts_with(|c: char| c.is_uppercase()));
+        if ends {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.trim().is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+/// The extractive summary: the first sentence of the lead (an encyclopedia's definition), then
+/// the highest-scoring other sentences, `n` in all, in the order they appear in the article.
+/// The subject's own name does not count (every sentence says "Turing"), and sentences of the
+/// lead, which encyclopedias write as a summary, get a bonus.
+fn summary(lead: &[String], body: &[String], title: &str, n: usize) -> Vec<String> {
+    let in_lead: usize = lead.iter().map(|p| sentences(p).len()).sum();
+    let all: Vec<String> = lead.iter().chain(body).flat_map(|p| sentences(p)).collect();
+    let name: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .map(|w| w.to_lowercase())
+        .collect();
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .map(|w| w.to_lowercase())
+            .filter(|w| w.len() > 2 && !STOPWORDS.contains(&w.as_str()) && !name.contains(w))
+            .collect()
+    };
+    // How often each meaningful word appears in the whole article.
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for sentence in &all {
+        for w in words(sentence) {
+            *counts.entry(w).or_default() += 1;
+        }
+    }
+    let top = counts.values().copied().max().unwrap_or(1) as f64;
+    let score = |s: &str| -> f64 {
+        let ws = words(s);
+        if ws.len() < 6 || s.split_whitespace().count() > 60 {
+            return 0.0; // too short to say much, or too long to read
+        }
+        ws.iter().map(|w| counts[w] as f64 / top).sum::<f64>() / ws.len() as f64
+    };
+    const LEAD_BONUS: f64 = 1.5;
+    let mut ranked: Vec<(usize, f64)> = all
+        .iter()
+        .enumerate()
+        .skip(1) // the first sentence is always in
+        .map(|(i, s)| (i, score(s) * if i < in_lead { LEAD_BONUS } else { 1.0 }))
+        .filter(|(_, sc)| *sc > 0.0)
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut chosen: Vec<usize> = ranked
+        .iter()
+        .take(n.saturating_sub(1))
+        .map(|(i, _)| *i)
+        .collect();
+    if !all.is_empty() {
+        chosen.push(0);
+    }
+    chosen.sort_unstable();
+    chosen.into_iter().map(|i| all[i].clone()).collect()
+}
+
 /// Markdown as plain text: links become their text, images and code fences go, escaped
 /// punctuation is unescaped, citation marks (`[1]`, `[note 2]`) are dropped, table rows become
 /// `name: value` lines, and runs of blank lines become one.
@@ -313,6 +490,77 @@ mod tests {
             "Rust\nParadigms: Multi-paradigm: concurrent\nFirst appeared: 2012\n\nRust is a language.\n"
         );
         assert_eq!(clean_markdown("\n\n"), "");
+    }
+
+    #[test]
+    fn test_make_report() {
+        let page = "For other uses, see [X](u).\n\
+| Rust |\n|---|\n| Developer | Rust Foundation |\n| First appeared | 2012 |\n\n\
+**Rust** is a general-purpose programming language emphasizing performance, type safety and concurrency.[1] \
+It enforces memory safety without a garbage collector. Rust was designed by Graydon Hoare at Mozilla Research.\n\n\
+Rust supports multiple programming paradigms and its memory safety model is enforced by the borrow checker at compile time.\n\n\
+## History\n\nRust began as a personal project in 2006 and the language memory safety design changed a lot before the first stable release.\n\
+## Syntax\n";
+        let report = make_report(page, "rust", "https://en.wikipedia.org/x");
+        assert!(report.starts_with("Report: Rust\n"), "{report}");
+        assert!(
+            report.contains("Summary\n  Rust is a general-purpose programming language"),
+            "{report}"
+        );
+        assert!(!report.contains("[1]"), "{report}");
+        assert!(
+            report.contains("Key facts\n  Developer: Rust Foundation\n  First appeared: 2012"),
+            "{report}"
+        );
+        assert!(
+            report.contains("In the article\n  History · Syntax"),
+            "{report}"
+        );
+        assert!(
+            report.contains("Source: https://en.wikipedia.org/x"),
+            "{report}"
+        );
+        // At most 5 summary sentences, first sentence first.
+        let summary: Vec<&str> = report
+            .split("Summary\n")
+            .nth(1)
+            .unwrap()
+            .split("\n\n")
+            .next()
+            .unwrap()
+            .lines()
+            .collect();
+        assert!(
+            summary.len() <= 5 && summary[0].contains("general-purpose"),
+            "{summary:?}"
+        );
+        // A search page without an article says so.
+        let empty = make_report("| a |\n", "zzqx", "u");
+        assert!(empty.contains("no single article for \"zzqx\""), "{empty}");
+    }
+
+    /// Try a report on a saved page: `CYORE_PAGE=page.md cargo test -p agent report_on_page --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn report_on_page() {
+        let page = std::fs::read_to_string(std::env::var("CYORE_PAGE").unwrap()).unwrap();
+        println!(
+            "{}",
+            make_report(&page, "topic", "https://example.org/page")
+        );
+    }
+
+    #[test]
+    fn test_sentences() {
+        assert_eq!(
+            sentences("He was born in 1912. He died in 1954. Version 1.5 is out."),
+            [
+                "He was born in 1912.",
+                "He died in 1954.",
+                "Version 1.5 is out."
+            ]
+        );
     }
 
     #[test]

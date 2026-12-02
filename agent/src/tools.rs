@@ -28,6 +28,11 @@ pub enum Decision {
     Propose(Proposal),
     /// Change the folder commands run in (`cd`). Runs no program; the agent checks the folder.
     ChangeDir(String),
+    /// Like `Propose`, but the page it fetches becomes a report on `topic` (webtext::make_report).
+    Report {
+        proposal: Proposal,
+        topic: String,
+    },
     /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
     /// questions such as "what can you do?" (the model's `about_cyore` intent).
     Help,
@@ -294,6 +299,125 @@ impl Tool for FixTool {
             "I don't see a wrong file or folder name to fix in `{}`.{hint}",
             crate::quoting::display(&last.command)
         ))
+    }
+}
+
+/// The topic of a report request, if `step` is one (add-web-report):
+///   give me a report about X · write a report on X · make a short report of X · report on X
+///   search about X and give me a report · look up X and write a report · research X
+/// A quoted topic may have spaces ("search about 'rust programming' and give me a report").
+pub fn report_topic(step: &str) -> Option<String> {
+    let quoted = crate::quoting::extract(step).ok()?;
+    let text = quoted.text.trim().trim_end_matches(['?', '!', '.']);
+    let lower = text.to_ascii_lowercase();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let lowers: Vec<&str> = lower.split_whitespace().collect();
+    // "… report about X" / "report on X": the topic is after "report <about|on|of|for>". Only
+    // "report": "a summary of HEAD" is the last git commit, not a report.
+    let after_report = lowers.iter().position(|w| *w == "report").and_then(|i| {
+        matches!(
+            lowers.get(i + 1),
+            Some(&("about" | "on" | "of" | "for" | "regarding"))
+        )
+        .then_some(i + 2)
+    });
+    let topic_words: Vec<&str> = if let Some(start) = after_report {
+        // Only when the sentence is about making one: "give/make/write/… (me) (a) report".
+        let asks = lowers[..start].iter().any(|w| {
+            matches!(
+                *w,
+                "give"
+                    | "make"
+                    | "write"
+                    | "create"
+                    | "prepare"
+                    | "get"
+                    | "need"
+                    | "want"
+                    | "report"
+            )
+        });
+        if !asks {
+            return None;
+        }
+        words[start..].to_vec()
+    } else if let Some(rest) = ["research", "do research on", "do some research on"]
+        .iter()
+        .find_map(|p| after_prefix(text, p))
+    {
+        rest.split_whitespace().collect()
+    } else {
+        // "search about X and give me a report", "look up X and write a report on it".
+        let verb = [
+            "search about",
+            "search for",
+            "search on",
+            "search",
+            "look up",
+            "find out about",
+            "find info on",
+            "find information about",
+        ]
+        .iter()
+        .find_map(|p| after_prefix(text, p))?;
+        let rest: Vec<&str> = verb.split_whitespace().collect();
+        let and = rest.iter().position(|w| w.eq_ignore_ascii_case("and"))?;
+        let tail = rest[and + 1..].join(" ").to_ascii_lowercase();
+        if !tail.contains("report") && !tail.contains("summarize") {
+            return None;
+        }
+        rest[..and].to_vec()
+    };
+    // Put quoted values back, drop "the web" style words and politeness at the end.
+    let real = |w: &str| {
+        quoted
+            .values
+            .iter()
+            .find(|(stand_in, _)| stand_in == w)
+            .map_or(w.to_string(), |(_, v)| v.clone())
+    };
+    let mut topic: Vec<String> = topic_words.iter().map(|w| real(w)).collect();
+    while topic.last().is_some_and(|w| {
+        matches!(
+            w.to_ascii_lowercase().as_str(),
+            "please" | "for" | "me" | "now" | "online" | "web"
+        )
+    }) {
+        topic.pop();
+    }
+    if topic
+        .first()
+        .is_some_and(|w| w.eq_ignore_ascii_case("the") && topic.len() > 1)
+    {
+        // keep "the Beatles" but drop "the" before ordinary words? keep it: Wikipedia handles it.
+    }
+    let topic = topic.join(" ");
+    (!topic.is_empty() && !matches!(topic.to_ascii_lowercase().as_str(), "it" | "this" | "that"))
+        .then_some(topic)
+}
+
+/// "give me a report about X": fetch the Wikipedia article (Lightpanda, shown and confirmed like
+/// any web search) and present it as a report made by Cyore's own summary (webtext.rs).
+pub struct ReportTool;
+
+impl Tool for ReportTool {
+    fn name(&self) -> &str {
+        "report"
+    }
+    fn help(&self) -> &str {
+        "give me a report about <topic>: a Wikipedia article as a short report (summary, key facts, sections)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        report_topic(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let Some(topic) = report_topic(step) else {
+            return Decision::Say("Usage: give me a report about <topic>".to_string());
+        };
+        match WebTool::search(&topic, format!("report on \"{topic}\" from Wikipedia")) {
+            Decision::Propose(proposal) => Decision::Report { proposal, topic },
+            other => other,
+        }
     }
 }
 
@@ -1970,6 +2094,48 @@ mod tests {
     }
 
     #[test]
+    fn test_report_topic() {
+        for (step, topic) in [
+            ("search about rust and give me a report", "rust"),
+            (
+                "search about 'rust programming' and give me a report",
+                "rust programming",
+            ),
+            ("give me a report about black holes", "black holes"),
+            ("write a report on Alan Turing please", "Alan Turing"),
+            (
+                "make me a short report of the Roman Empire",
+                "the Roman Empire",
+            ),
+            ("research quantum computing", "quantum computing"),
+            ("look up Napoleon and write a report", "Napoleon"),
+            ("report on climate change", "climate change"),
+        ] {
+            assert_eq!(report_topic(step).as_deref(), Some(topic), "{step}");
+        }
+        for step in [
+            "search src for TODO",
+            "show the report.txt file",
+            "cat report.md",
+            "give me a report",
+            "search rust on the web",
+        ] {
+            assert_eq!(report_topic(step), None, "{step}");
+        }
+        match ReportTool.decide("give me a report about black holes", &Memory::default()) {
+            Decision::Report { proposal, topic } => {
+                assert_eq!(topic, "black holes");
+                assert!(
+                    proposal.command.ends_with("search=black+holes"),
+                    "{}",
+                    proposal.command
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn test_builtins_claim_exact_words() {
         assert!(HistoryTool.claims("History"));
         assert!(!HistoryTool.claims("show my shell history file"));
@@ -2226,6 +2392,7 @@ mod tests {
             Box::new(FilterTool),
             Box::new(FixTool),
             Box::new(FollowUpTool),
+            Box::new(ReportTool),
             Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),

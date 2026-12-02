@@ -265,6 +265,7 @@ Run this? (y/n) y
 | You type | What it does |
 |---|---|
 | `web <words>` or `search the web for <words>` | searches English Wikipedia (about 1–2 s) |
+| `give me a report about black holes`, `search about "rust" and give me a report`, `write a report on X`, `research X` | a **report** from the Wikipedia article, made by Cyore's own code (no AI): the article's first sentence plus its most important sentences (each scored by how often its meaningful words appear in the article, the subject's own name not counted, the opening paragraphs favoured), key facts from the info box, the section headings, and the source (`webtext::make_report`) |
 | questions about the world: `who was Napoleon`, `tell me about black holes`, `what is the capital of France` | the same search, when the subject starts with a word the model never saw or the model has no command; "what is the date" or "what is in src" stay local (a test checks every dataset sentence). "what is python" gives `pgrep` (python is a program name it knows): say `web python` |
 | plain English with a web word: `search rust on the web`, `look up Alan Turing online`, `search wikipedia for X`, `google X` | the same search (a search verb + web, internet, online, wikipedia or google; without a web word, "search src for TODO" stays a local search) |
 | `web open <url>` | reads one `http(s)` page |

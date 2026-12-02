@@ -23,7 +23,7 @@ use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, FollowUpTool,
     GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool,
-    ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
+    ReportTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -240,6 +240,8 @@ pub struct Agent<'r> {
     took: Duration,
     /// The help text, also the answer to "what can you do?".
     help: String,
+    /// Set while a report request runs: the fetched page becomes a report on this topic.
+    report_topic: Option<String>,
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
     #[cfg_attr(not(unix), allow(dead_code))]
     history: Vec<String>,
@@ -264,6 +266,8 @@ impl<'r> Agent<'r> {
             Box::new(GreetingTool),
             // "now the same for docs": the last command with a new value (own memory, no AI).
             Box::new(FollowUpTool),
+            // "give me a report about black holes": a Wikipedia article as a report.
+            Box::new(ReportTool),
             // "explain ls -la": prints what it does, runs nothing.
             Box::new(crate::explain::ExplainTool),
             // "filter firefox": lines of the last output, like `| grep`; runs nothing.
@@ -324,6 +328,7 @@ impl<'r> Agent<'r> {
             took: Duration::ZERO,
             help: text,
             history,
+            report_topic: None,
         }
     }
 
@@ -631,6 +636,12 @@ impl<'r> Agent<'r> {
                     true
                 }
                 Decision::Propose(proposal) => self.act(&proposal, input, out)?,
+                Decision::Report { proposal, topic } => {
+                    self.report_topic = Some(topic);
+                    let ok = self.act(&proposal, input, out)?;
+                    self.report_topic = None;
+                    ok
+                }
             };
             if !ok {
                 report.failed = true;
@@ -681,6 +692,7 @@ impl<'r> Agent<'r> {
             Decision::ChangeDir(target) => Ok(shell_line("cd", &[target])),
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
             Decision::Help => Err("ask that inside cyore".to_string()),
+            Decision::Report { .. } => Err("reports are made inside cyore".to_string()),
             Decision::Quit => Err("nothing to do".to_string()),
         }
     }
@@ -770,7 +782,28 @@ impl<'r> Agent<'r> {
             self.took += started.elapsed();
             // Web pages and Shodan answers are made readable (webtext.rs); only what is shown
             // changes, never what ran.
-            let result = crate::webtext::present(checked.program(), checked.args(), result);
+            // A report request: the fetched article becomes a report (Cyore's own summary).
+            let result = match (&self.report_topic, result) {
+                (
+                    Some(topic),
+                    RunOutcome::Finished {
+                        code: Some(0),
+                        stdout,
+                        stderr,
+                    },
+                ) if checked.program() == "lightpanda" => {
+                    let url = checked.args().last().cloned().unwrap_or_default();
+                    RunOutcome::Finished {
+                        code: Some(0),
+                        stdout: Captured {
+                            text: crate::webtext::make_report(&stdout.text, topic, &url),
+                            ..Captured::default()
+                        },
+                        stderr,
+                    }
+                }
+                (_, result) => crate::webtext::present(checked.program(), checked.args(), result),
+            };
             // Kept for `filter <word>`.
             if let RunOutcome::Finished { stdout, stderr, .. }
             | RunOutcome::TimedOut { stdout, stderr } = &result

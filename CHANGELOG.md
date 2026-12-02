@@ -6,6 +6,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Reports: "give me a report about black holes", "search about 'rust' and give me a report",
+  "research X" fetch the Wikipedia article and present a report (summary, key facts, sections,
+  source), made by Cyore's own extractive summary, no AI.
 - Follow-ups: "now the same for docs" or "what about src?" proposes the last command again with
   the new folder, file or word. Cyore's own memory of the conversation, no AI.
 - Greetings and thanks ("hi there", "thanks!") get a short answer instead of being guessed as a
