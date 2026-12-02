@@ -25,7 +25,7 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   pass, MSE loss, and hand-written backpropagation.
 - **`mnist/`** (Stage 1, done): a 784→128→10 dense network (sigmoid hidden, softmax output,
   cross-entropy, mini-batch SGD) trained on MNIST from the raw IDX files; ≈98% test accuracy.
-- **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 50 safe
+- **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 59 safe
   command intents + `about_cyore` (questions about Cyore, answered with its help) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
 - **`intent/`** (Stage 2; the 70% test target was met at v0.8.0, missed again after

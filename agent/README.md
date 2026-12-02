@@ -174,7 +174,7 @@ usage error. The `cyore>` prompt appears only when input is a terminal, so pipin
 | observe | show output and exit status, remember it, stop the remaining steps if it failed | `agent.rs`, `memory.rs` |
 
 This is the same loop large LLM agents run. The difference is that the "decide" step here is a
-350 KB model that can only choose among 50 known commands.
+350 KB model that can only choose among 59 known commands.
 
 ## The safety rules and where they are enforced
 
@@ -434,7 +434,7 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 ## Limits
 
-- It understands the 50 commands in the dataset (plus questions about itself, which it answers
+- It understands the 59 commands in the dataset (plus questions about itself, which it answers
   with its help) and nothing else, and about a third of unfamiliar phrasings are misread (the
   default pair's test accuracy is 67.5%). That is why every command is
   shown and confirmed.
@@ -442,7 +442,7 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
   as the one known word a single edit away with the same first letter ("comands" → "commands",
   shown in the reason). Shorter words, capitalised words and names with dots, slashes or digits
   are never changed, and a corrected word that became a value (a folder) is put back as typed.
-  "shwo" (4 letters) is not corrected. On the 377 development sentences it changes one
+  "shwo" (4 letters) is not corrected. On the 377 development sentences (before add-more-intents) it changed one
   ("contains" → "contain") and accuracy is the same (93.6%).
 - Even simple wording can fall outside the grammar: with the embedded int8 joint model, "show
   my files" and "show me the files" get *not sure* (list_files 0.49), while "show the files by

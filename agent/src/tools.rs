@@ -264,6 +264,15 @@ const FUNCTION_WORDS: &[&str] = &[
 /// space", "who owns app.log"). Not checked after `git`, whose subcommands they could be
 /// (`git branch`).
 const DATASET_WORDS: &[&str] = &[
+    // git questions that start with "who"/"which" (add-more-intents): "who edited notes.txt",
+    // "which commits touched x", "which versions were tagged".
+    "commits",
+    "edited",
+    "modified",
+    "touched",
+    "versions",
+    "tagged",
+    "released",
     "app",
     "binary",
     "branch",

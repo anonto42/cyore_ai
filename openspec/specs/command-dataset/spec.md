@@ -192,3 +192,12 @@ With default settings the generator SHALL write 300 training examples per intent
 #### Scenario: Default run
 - **WHEN** `make commands-data` runs with default settings
 - **THEN** the training file has 15,900 examples
+
+### Requirement: File and git overview requests
+The catalog SHALL include intents for folder sizes, files over 100 MB, files changed in the last
+day, empty files, the last commit, a file's git history, git tags, contributors and stashes, each
+mapped to a read-only command of an allowlisted program.
+
+#### Scenario: Biggest folders
+- **WHEN** the generator writes the dataset
+- **THEN** "which folders are biggest" style sentences are labelled `folder_sizes` with command `du -h -d 1 .`

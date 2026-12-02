@@ -204,6 +204,19 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Nine new intents (add-more-intents, 2026-12-02)
+
+- folder_sizes, find_large_files, files_changed_today, empty_files, git_last_commit,
+  git_file_history, git_tags, git_contributors, git_stashes (tests + dev written first; one
+  phrasing removed by validation: "when was {file} changed" belongs to file_info). Typed-command
+  detector learned commits/edited/modified/touched/versions/tagged/released as English words.
+- 61 intents, 18,600 train, 404 dev, 193 test. Dev: joint 94.6/90.1, transformer 94.1/90.1;
+  agent pairs (exact command): transformer→joint 94.8/89.9, joint→transformer 95.3/90.1 (dev now
+  favours joint first by ~2 sentences: the owner's default stays; asked).
+- Final test (ninth look): joint 63.2/61.7 (int8 62.7), transformer→joint 67.4/61.7,
+  joint→transformer 65.8/62.7, transformer alone 67.4/58.5. Not comparable 1:1 (27 new, harder
+  test sentences). Target 70% still missed.
+
 ## Release v0.9.0 (2026-12-01)
 
 - Since v0.8.0: brain fallback + 300/intent data, natural web search, world questions, folder

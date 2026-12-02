@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Nine new kinds of requests: folder sizes (`du -h -d 1`), big files (`find -size +100M`), files
+  changed today (`find -mtime -1`), empty files, the last commit (`git show --stat HEAD`), a
+  file's git history, tags, contributors (`git shortlog -sn`) and stashes. 59 kinds in all.
+  Development 94.8% intent for the default pair; test (193 sentences, 27 new) 67.4% / 61.7%.
 - Answer `?` at "Run this?" (or type `explain ls -la`) to see what each part of a command does.
 - `filter <word>` (or `| grep <word>`, `filter -v <word>`) shows the lines of the last output
   with that word, without running anything.

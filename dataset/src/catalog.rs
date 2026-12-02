@@ -1727,6 +1727,206 @@ pub const INTENTS: &[Intent] = &[
             "where is this repo hosted",
         ],
     },
+    // ----- More file and git requests (add-more-intents) -----
+    // Held-out sentences (tests, dev) were written first, before the phrasings.
+    Intent {
+        name: "folder_sizes",
+        command: Some("du -h -d 1 {dir=.}"),
+        phrasings: &[
+            "ask: which (folders|directories|subfolders) (are|take up) the (biggest|largest|most space) [in {dir}]",
+            "do: (show [me]|list|give me) the size of (each|every) (folder|directory|subfolder) [in {dir}]",
+            "do: (show [me]|list) [the] (folder|directory|subfolder) sizes [in {dir}]",
+            "ask: how big is (each|every) (folder|directory|subfolder) [in {dir}]",
+            "ask: what (folders|directories) (use|eat|take) the most (space|disk) [in {dir}]",
+            "[the] size (of|per) (each|every) (folder|directory) [in {dir}]",
+            "do: break down the (disk usage|space) (by folder|per folder) [in {dir}]",
+        ],
+        tests: &[
+            "which subdirectories here are eating my disk",
+            "break the space used in {dir} down by folder",
+            "tell me how large every folder under {dir} is",
+        ],
+        dev: &[
+            "how much does each folder in {dir} weigh",
+            "folder sizes please",
+            "which directories are the largest here",
+        ],
+    },
+    Intent {
+        name: "find_large_files",
+        command: Some("find {dir=.} -type f -size +100M"),
+        phrasings: &[
+            "do: (find|show [me]|list|search for) [all] [the] files (bigger|larger) than (100|a hundred) (mb|megabytes) [in {dir}]",
+            "do: (find|show [me]|list) [the] (huge|very large|very big|giant) files [in {dir}]",
+            "ask: (are there|do i have) any (huge|very large|very big|giant) files [in {dir}]",
+            "ask: which files are over (100|a hundred) (mb|megabytes) [in {dir}]",
+            "do: (look|search) for files over (100|a hundred) (mb|megabytes) [in {dir}]",
+            "[all] files (over|above) (100|a hundred) (mb|megabytes) [in {dir}]",
+        ],
+        tests: &[
+            "anything heavier than 100 MB lying around in {dir}?",
+            "track down the massive files on this disk",
+            "show files that are more than a hundred megs",
+        ],
+        dev: &[
+            "find huge files in {dir}",
+            "which files are bigger than 100 megabytes",
+            "list giant files",
+        ],
+    },
+    Intent {
+        name: "files_changed_today",
+        command: Some("find {dir=.} -type f -mtime -1"),
+        phrasings: &[
+            "ask: which files (changed|were changed|were modified|were edited) (today|in the last day|in the last 24 hours|since yesterday) [in {dir}]",
+            "do: (find|show [me]|list) [the] files (changed|modified|edited|touched) (today|in the last day|in the last 24 hours|since yesterday) [in {dir}]",
+            "ask: what (changed|was modified|was edited) (today|in the last day|in the last 24 hours|since yesterday) [in {dir}]",
+            "[the] files (changed|modified|edited) (today|in the last day|in the last 24 hours) [in {dir}]",
+            "do: (search|look) for files (changed|modified|edited) (today|in the last day|in the last 24 hours) [in {dir}]",
+        ],
+        tests: &[
+            "what did I touch in {dir} over the past day",
+            "files that got edited since yesterday anywhere here",
+            "anything modified in the last twenty-four hours?",
+        ],
+        dev: &[
+            "which files changed today in {dir}",
+            "list files modified in the last 24 hours",
+            "what got edited since yesterday",
+        ],
+    },
+    Intent {
+        name: "empty_files",
+        command: Some("find {dir=.} -type f -empty"),
+        phrasings: &[
+            "do: (find|show [me]|list|search for) [all] [the] empty files [in {dir}]",
+            "ask: (are there|do i have) any empty files [in {dir}]",
+            "ask: which files are empty [in {dir}]",
+            "do: (look|search) for (empty|blank|zero byte) files [in {dir}]",
+            "[all] [the] (empty|zero byte) files [in {dir}]",
+            "do: (find|list) files with nothing in them [in {dir}]",
+        ],
+        tests: &[
+            "spot the zero-length files under {dir}",
+            "which of my files have no content at all",
+            "any blank files hiding here?",
+        ],
+        dev: &[
+            "empty files in {dir}",
+            "are there any empty files",
+            "find files that are empty",
+        ],
+    },
+    Intent {
+        name: "git_last_commit",
+        command: Some("git show --stat HEAD"),
+        phrasings: &[
+            "ask: what (changed|was changed|did i change) in the (last|latest|most recent) commit",
+            "do: (show [me]|display|describe) the (last|latest|most recent) commit",
+            "ask: what (is|was) in the (last|latest|most recent) commit",
+            "do: (show [me]|list) the files (changed|touched) (in|by) the (last|latest) commit",
+            "[the] (last|latest|most recent) commit (details|changes)",
+            "git show",
+        ],
+        tests: &[
+            "what did my previous commit contain",
+            "give me a summary of HEAD",
+            "which files did the newest commit touch",
+        ],
+        dev: &[
+            "show the last commit",
+            "what changed in the latest commit",
+            "latest commit details",
+        ],
+    },
+    Intent {
+        name: "git_file_history",
+        command: Some("git log --oneline -- {file}"),
+        phrasings: &[
+            "do: (show [me]|list|display) the (history|commits|git history|commit history) (of|for) {file}",
+            "ask: (which|what) commits (changed|touched|modified) {file}",
+            "ask: how often (was|has) {file} (been changed|been modified|changed) in git",
+            "do: (show [me]|list) [the] (changes|commits) (to|of) {file}",
+            "[the] (history|git history|commit history) of {file}",
+            "ask: who (changed|edited|modified) {file} (recently|last|over time)",
+        ],
+        tests: &[
+            "how did {file} evolve over time in git",
+            "trace the commits behind {file}",
+            "list every commit that touched {file}",
+        ],
+        dev: &[
+            "history of {file}",
+            "which commits changed {file}",
+            "show the git history for {file}",
+        ],
+    },
+    Intent {
+        name: "git_tags",
+        command: Some("git tag"),
+        phrasings: &[
+            "do: (show [me]|list|display) [all] [the] (git tags|tags|releases|release tags)",
+            "ask: what (tags|releases|versions) (are there|do we have|exist)",
+            "ask: (which|what) versions (have been|were) (tagged|released)",
+            "[all] [the] (git tags|tags|release tags)",
+            "git tag",
+            "ask: how many (tags|releases) (are there|do we have)",
+        ],
+        tests: &[
+            "which versions did we ship so far",
+            "enumerate the repository's tags",
+            "what releases exist in this repo",
+        ],
+        dev: &[
+            "list the tags",
+            "what versions are tagged",
+            "show all release tags",
+        ],
+    },
+    Intent {
+        name: "git_contributors",
+        command: Some("git shortlog -sn HEAD"),
+        phrasings: &[
+            "ask: who (contributed|has contributed|committed|has committed) to this (repo|repository|project)",
+            "do: (show [me]|list) [the] (contributors|committers|authors) [of this (repo|repository|project)]",
+            "ask: who (wrote|made) the (most|most of the) commits",
+            "ask: how many commits (has each|did each) (person|author|contributor) (made|make)",
+            "[the] (contributors|committers|commit authors) [of this (repo|repository|project)]",
+            "do: rank [the] (contributors|authors) by (commits|number of commits)",
+        ],
+        tests: &[
+            "who has been working on this codebase",
+            "count commits per developer",
+            "which people committed here and how much",
+        ],
+        dev: &[
+            "who contributed to this project",
+            "list the contributors",
+            "who made the most commits",
+        ],
+    },
+    Intent {
+        name: "git_stashes",
+        command: Some("git stash list"),
+        phrasings: &[
+            "do: (show [me]|list|display) [all] [my] [the] (stashes|git stashes|stashed changes)",
+            "ask: (what|which) (stashes|stashed changes) (are there|do i have)",
+            "ask: (do i have|is there) anything stashed",
+            "[my] [the] (stashes|git stashes|stash list)",
+            "git stash list",
+            "ask: what did i stash",
+        ],
+        tests: &[
+            "anything sitting in the stash?",
+            "enumerate my saved stash entries",
+            "what work have I put aside with git stash",
+        ],
+        dev: &[
+            "list my stashes",
+            "do I have anything stashed",
+            "show the stash list",
+        ],
+    },
     // ----- About Cyore itself -----
     // Questions about what Cyore can do. The agent answers them with its own help, so the model
     // only has to recognise them (add-model-knowledge).
