@@ -204,6 +204,19 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## NL2Bash phrasings experiment (2026-12-02, not kept)
+
+- NL2Bash data (github.com/TellinaTool/nl2bash, `data/bash` MIT-licensed since 2020; code GPL-3)
+  12,607 pairs: 507 commands match a Cyore template (409 find_by_name), 162 have every value in
+  the sentence, 99 after dropping shell syntax/quotes/grammar symbols (59 find_by_name, 17
+  intents). Added as one grammar line per intent; guard tests passed.
+- Dev (retrained, seed 42): default pair 94.8/89.9 → 93.6/90.8, transformer 94.1/90.1 →
+  93.6/88.9 (unknown precision 100 → 79.2), joint 94.6/90.1 → 94.3/90.8. Not a clear gain:
+  reverted (catalog and models restored). No test look taken.
+- Lesson: NL2Bash is mostly multi-command pipelines in a formal register; little of it fits 59
+  simple templates. A better source of human wording is the owner's human test set or
+  paraphrases (needs the owner's decision on using an outside AI at training time).
+
 ## Nine new intents (add-more-intents, 2026-12-02)
 
 - folder_sizes, find_large_files, files_changed_today, empty_files, git_last_commit,
