@@ -80,6 +80,8 @@ In your own shell: add  eval \"$(cyore --shell-init zsh)\"  to ~/.zshrc (or bash
   edit or run with Enter (cyore --suggest <request> prints it).
 Understand before you run: answer ? at \"Run this?\" (or type explain ls -la, or \"what does
   df -h do\") to see what each part of the command does.
+Mistakes: a mistyped program is read as the one it was meant to be (gti status → git status,
+  sl → ls); after a command fails on a wrong file name, type fix to get it with the right one.
 Filter the last output like | grep: run ps aux, then filter firefox (filter -v drops lines).
 The status line under the box shows the folder and its git branch (on main).
 Keys in the input box: ↑ ↓ earlier requests (also from earlier sessions, kept in

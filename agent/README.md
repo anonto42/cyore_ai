@@ -139,6 +139,12 @@ apply:
 - **Explain before you run** (`explain.rs`): answer `?` at "Run this? (y/n, ? explains)", or
   type `explain ls -la` / "what does df -h do", to see each part of the command explained from
   a built-in table of every allowed program and its usual options. Nothing runs.
+- **Mistakes** (like thefuck, but it only proposes): a mistyped program name is read as the
+  allowed program one edit away (`gti status` → `git status`, `sl` → `ls`), only when the letters
+  are swapped or the rest looks like a command (an option, a path, a real subcommand), with the
+  same first letter and 3+ letters, so English stays English ("get cpu info", "is google.com
+  up"). After a command fails on a wrong file or folder name, `fix` proposes it with the one
+  close name that exists (`cat Cargo.tml` → `cat Cargo.toml`).
 - **Filter the last output** (`filter <word>`, `| grep <word>`, `filter -v <word>`): the lines
   of the last command's output with (or without) the word, ignoring case. Nothing runs.
 - **Git branch** in the status line (`on main`), read from `.git/HEAD` without starting git.

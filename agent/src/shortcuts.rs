@@ -38,6 +38,10 @@ pub const RESERVED_WORDS: &[&str] = &[
     "bye",
     "shortcuts",
     "cd",
+    "fix",
+    "fix it",
+    "fix that",
+    "fix this",
 ];
 /// Prefixes that tools own; a shortcut phrase may not start with one.
 pub const RESERVED_PREFIXES: &[&str] = &[

@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Mistakes: `gti status` is read as `git status` (and says so); after a command fails on a
+  wrong file name, `fix` proposes it with the name that exists (`Cargo.tml` → `Cargo.toml`).
 - Ctrl+G in your own zsh or bash: `eval "$(cyore --shell-init zsh)"`, type a request at your
   prompt, press Ctrl+G, and it becomes the checked command, ready to edit or run with Enter
   (`cyore --suggest <request>` prints it; nothing runs).

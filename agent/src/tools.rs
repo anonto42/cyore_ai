@@ -191,6 +191,112 @@ impl Tool for FilterTool {
     }
 }
 
+/// `fix` (or `fix it`): after a command failed because a file or folder name was wrong, propose
+/// it again with the name that exists, if there is exactly one close name (one letter off, or
+/// only the case differs) in that folder. Like thefuck, but it only proposes: `y` as always.
+pub struct FixTool;
+
+impl FixTool {
+    /// The existing name in `dir` closest to `name`, if exactly one is close.
+    fn closest(dir: &std::path::Path, name: &str) -> Option<String> {
+        let entries = std::fs::read_dir(dir).ok()?;
+        let mut close = entries
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.eq_ignore_ascii_case(name) || crate::typo::one_edit(name, n));
+        let first = close.next()?;
+        close.next().is_none().then_some(first)
+    }
+}
+
+impl Tool for FixTool {
+    fn name(&self) -> &str {
+        "fix"
+    }
+    fn help(&self) -> &str {
+        "fix: after a command failed on a wrong file or folder name, propose it with the right one"
+    }
+    fn claims(&self, step: &str) -> bool {
+        is_word(step, &["fix", "fix it", "fix that", "fix this"])
+    }
+    fn decide(&self, _: &str, memory: &Memory) -> Decision {
+        use crate::memory::Outcome;
+        let Some(last) = memory.last() else {
+            return Decision::Say("There is nothing to fix yet: no command has run.".to_string());
+        };
+        match last.outcome {
+            Outcome::Ran(Some(0)) => {
+                return Decision::Say(
+                    "The last command worked; there is nothing to fix.".to_string(),
+                );
+            }
+            Outcome::Declined | Outcome::DryRun => {
+                return Decision::Say(
+                    "The last command did not run, so there is nothing to fix.".to_string(),
+                );
+            }
+            _ => {}
+        }
+        let Some(cwd) = memory.last_cwd() else {
+            return Decision::Say("I don't know where the last command ran.".to_string());
+        };
+        let words: Vec<&str> = last.command.split_whitespace().collect();
+        for (i, word) in words.iter().enumerate().skip(1) {
+            if word.starts_with('-')
+                || word.starts_with('~')
+                || word.contains(crate::safety::ARG_SPACE)
+            {
+                continue;
+            }
+            let path = cwd.join(word);
+            if path.exists() {
+                continue;
+            }
+            let (Some(parent), Some(name)) =
+                (path.parent(), path.file_name().and_then(|n| n.to_str()))
+            else {
+                continue;
+            };
+            if let Some(found) = Self::closest(parent, name) {
+                let fixed_word = match word.rsplit_once('/') {
+                    Some((dir, _)) => format!("{dir}/{found}"),
+                    None => found.clone(),
+                };
+                let mut fixed: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+                fixed[i] = fixed_word.clone();
+                let slots = last
+                    .slots
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            if v == word {
+                                fixed_word.clone()
+                            } else {
+                                v.clone()
+                            },
+                        )
+                    })
+                    .collect();
+                return Decision::Propose(Proposal {
+                    command: fixed.join(" "),
+                    slots,
+                    why: format!("fix: \"{word}\" does not exist, \"{fixed_word}\" does"),
+                });
+            }
+        }
+        let hint = memory
+            .last_output()
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| format!(" It said: {}", l.trim()))
+            .unwrap_or_default();
+        Decision::Say(format!(
+            "I don't see a wrong file or folder name to fix in `{}`.{hint}",
+            crate::quoting::display(&last.command)
+        ))
+    }
+}
+
 pub struct QuitTool;
 
 impl Tool for QuitTool {
@@ -296,13 +402,86 @@ const DATASET_WORDS: &[&str] = &[
     "uses",
 ];
 
+/// Subcommands that make a line look like a command, not English ("gitt status").
+const SUBCOMMANDS: &[(&str, &[&str])] = &[
+    (
+        "git",
+        &[
+            "status", "log", "diff", "add", "commit", "push", "pull", "clone", "branch",
+            "checkout", "fetch", "show", "stash", "tag", "remote", "init", "merge", "switch",
+        ],
+    ),
+    (
+        "cargo",
+        &[
+            "build", "test", "run", "check", "fmt", "clippy", "doc", "new", "init",
+        ],
+    ),
+];
+
+/// Do these arguments look like a command's (an option, a path, or a known subcommand of
+/// `program`) rather than English words?
+fn command_like(program: &str, args: &[&str]) -> bool {
+    args.iter().any(|a| {
+        a.starts_with('-')
+            || a.contains(['/', '.', '~', '*'])
+            || SUBCOMMANDS
+                .iter()
+                .any(|(p, subs)| *p == program && subs.contains(a))
+    })
+}
+
+/// The allowed program a mistyped name was meant to be, if it is exactly one: `gti` → `git`,
+/// `sl` → `ls`, `gitt status` → `git status` (one letter added, dropped, changed, or two
+/// neighbours swapped). English is full of words one letter from a program ("get" → git, "cpu"
+/// → cp, "my" → mv), so a name is only corrected when its letters are swapped, or when the
+/// arguments look like a command's (`command_like`).
+pub fn corrected_program(word: &str, args: &[&str]) -> Option<&'static str> {
+    use crate::safety::{ALLOWLIST, WINDOWS_PROGRAMS};
+    if word.len() < 2
+        || !word
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    {
+        return None;
+    }
+    if ALLOWLIST.contains(&word) {
+        return None;
+    }
+    let swapped = |p: &str| {
+        let (a, b): (Vec<char>, Vec<char>) = (word.chars().collect(), p.chars().collect());
+        a.len() == b.len() && {
+            let diff: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+            diff.len() == 2
+                && diff[1] == diff[0] + 1
+                && a[diff[0]] == b[diff[1]]
+                && a[diff[1]] == b[diff[0]]
+        }
+    };
+    let mut found = ALLOWLIST
+        .iter()
+        .filter(|p| !WINDOWS_PROGRAMS.contains(p) && **p != "lightpanda")
+        // Swapped letters ("gti") are always a typo; otherwise, like typo.rs, the first letter
+        // must match ("read" is not a typo of "head").
+        .filter(|p| {
+            crate::typo::one_edit(word, p)
+                && (swapped(p)
+                    || (word.len() >= 3
+                        && p.as_bytes()[0] == word.as_bytes()[0]
+                        && command_like(p, args)))
+        });
+    let first = *found.next()?;
+    found.next().is_none().then_some(first)
+}
+
 /// Does `step` look like a command the user typed, rather than an English request?
 ///
 /// - the first word is exactly (lowercase, as a shell needs it) an allowlisted program, or a
 ///   blocked one, so `rm -rf x` is refused by the safety check instead of guessed at;
 /// - it does not end like a sentence (`?`, `!`, or a `.` that is not part of a path like `..`);
 /// - no later word is an English word (`FUNCTION_WORDS`, and `DATASET_WORDS` except after
-///   `git`). Quoted values are set aside first, so `git commit -m "fix the bug"` is a command.
+///   `git`). Quoted values are set aside first, so `git commit -m "fix the bug"` is a command;
+/// - or the first word is a mistyped allowed program (`corrected_program`).
 pub fn looks_like_command(step: &str) -> bool {
     let Ok(quoted) = crate::quoting::extract(step) else {
         return false;
@@ -322,7 +501,8 @@ pub fn looks_like_command(step: &str) -> bool {
     let path = program.contains('/') || program == "cyore";
     let known = path
         || (ALLOWLIST.contains(&program) && !windows_only)
-        || BLOCKED_PROGRAMS.contains(&program);
+        || BLOCKED_PROGRAMS.contains(&program)
+        || corrected_program(program, args).is_some();
     let last = words[words.len() - 1];
     let sentence_end = last.ends_with(['?', '!'])
         || (last.ends_with('.') && !last.chars().all(|c| c == '.') && !last.ends_with("/."));
@@ -476,15 +656,27 @@ impl Tool for CommandTool {
                     .to_string(),
             );
         }
+        // A mistyped program name (`gti status`): use the program it was meant to be, and say so.
+        let mut words: Vec<String> = quoted.text.split_whitespace().map(String::from).collect();
+        let mut why = "typed command".to_string();
+        let is_known = crate::safety::ALLOWLIST.contains(&program)
+            || crate::safety::BLOCKED_PROGRAMS.contains(&program);
+        if !is_known {
+            let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+            if let Some(fixed) = corrected_program(program, &args) {
+                why = format!("typed command; read \"{program}\" as \"{fixed}\"");
+                words[0] = fixed.to_string();
+            }
+        }
         // Put quoted values back as single arguments (spaces become ARG_SPACE).
         let (command, _, _) =
-            crate::quoting::restore(&quoted.text, &BTreeMap::new(), &quoted.values);
+            crate::quoting::restore(&words.join(" "), &BTreeMap::new(), &quoted.values);
         // No slots: every word was typed by the user on purpose, options included, so the
         // option-injection rule (which guards values the *model* placed) does not apply.
         Decision::Propose(Proposal {
             command,
             slots: BTreeMap::new(),
-            why: "typed command".to_string(),
+            why,
         })
     }
 }
@@ -1404,7 +1596,10 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert!(say("filter x", &memory).contains("no output to filter"));
-        memory.set_last_output("root 1 init\nmd 42 Firefox\nmd 43 bash\n".to_string());
+        memory.set_last_output(
+            "root 1 init\nmd 42 Firefox\nmd 43 bash\n".to_string(),
+            std::path::Path::new("/"),
+        );
         assert_eq!(
             say("filter firefox", &memory),
             "1 of 3 lines contain \"firefox\":\nmd 42 Firefox"
@@ -1417,6 +1612,77 @@ mod tests {
         assert!(say("filter zzz", &memory).starts_with("None of the 3 lines"));
         assert!(say("filter", &memory).starts_with("Usage"));
         assert!(!FilterTool.claims("filtering the logs"));
+    }
+
+    #[test]
+    fn test_corrected_program() {
+        assert_eq!(corrected_program("gti", &["status"]), Some("git"));
+        assert_eq!(corrected_program("sl", &[]), Some("ls"));
+        assert_eq!(corrected_program("gitt", &["status"]), Some("git"));
+        assert_eq!(corrected_program("catt", &["notes.txt"]), Some("cat"));
+        // "lss" is one letter from ls and ss, but ss starts differently: ls.
+        assert_eq!(corrected_program("lss", &["-la"]), Some("ls"));
+        // Two-letter words are only corrected when swapped ("is google.com up" is English).
+        assert_eq!(corrected_program("is", &["google.com", "up"]), None);
+        assert_eq!(corrected_program("read", &["notes.txt"]), None);
+        assert_eq!(corrected_program("dtae", &[]), Some("date"));
+        // English words one letter from a program stay English; known programs need no fixing.
+        assert_eq!(corrected_program("fine", &[]), None);
+        assert_eq!(corrected_program("get", &["cpu", "info"]), None);
+        assert_eq!(corrected_program("cpu", &["details"]), None);
+        assert_eq!(corrected_program("my", &["ip"]), None);
+        assert_eq!(corrected_program("cd", &["src"]), None);
+        assert_eq!(corrected_program("git", &["status"]), None);
+        assert_eq!(corrected_program("Gti", &["status"]), None);
+        match CommandTool.decide("gti status", &Memory::default()) {
+            Decision::Propose(p) => {
+                assert_eq!(p.command, "git status");
+                assert!(p.why.contains("read \"gti\" as \"git\""), "{}", p.why);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_fix() {
+        use crate::memory::{Entry, Outcome};
+        let dir = std::env::temp_dir().join(format!("cyore-fix-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        std::fs::write(dir.join("src").join("main.rs"), "").unwrap();
+        let mut memory = Memory::default();
+        let decide = |memory: &Memory| FixTool.decide("fix", memory);
+        assert!(matches!(decide(&memory), Decision::Say(t) if t.contains("nothing to fix")));
+        let failed = |command: &str| Entry {
+            command: command.into(),
+            slots: BTreeMap::from([("file".to_string(), "Cargo.tml".to_string())]),
+            outcome: Outcome::Ran(Some(1)),
+        };
+        memory.set_last_output("cat: Cargo.tml: No such file or directory\n".into(), &dir);
+        memory.remember(failed("cat Cargo.tml"));
+        match decide(&memory) {
+            Decision::Propose(p) => {
+                assert_eq!(p.command, "cat Cargo.toml");
+                assert_eq!(p.slots["file"], "Cargo.toml");
+            }
+            other => panic!("{other:?}"),
+        }
+        memory.remember(failed("wc -l src/mian.rs"));
+        match decide(&memory) {
+            Decision::Propose(p) => assert_eq!(p.command, "wc -l src/main.rs"),
+            other => panic!("{other:?}"),
+        }
+        memory.remember(failed("cat nothing-close.txt"));
+        assert!(
+            matches!(decide(&memory), Decision::Say(t) if t.contains("It said: cat: Cargo.tml"))
+        );
+        memory.remember(Entry {
+            command: "pwd".into(),
+            slots: BTreeMap::new(),
+            outcome: Outcome::Ran(Some(0)),
+        });
+        assert!(matches!(decide(&memory), Decision::Say(t) if t.contains("worked")));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -1674,6 +1940,7 @@ mod tests {
             Box::new(ListShortcutsTool { store }),
             Box::new(crate::explain::ExplainTool),
             Box::new(FilterTool),
+            Box::new(FixTool),
             Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),

@@ -43,8 +43,10 @@ pub struct Entry {
 pub struct Memory {
     entries: VecDeque<Entry>,
     /// What the last command that ran printed (stdout then stderr, already capped), for
-    /// `filter <word>`.
+    /// `filter <word>` and `fix`.
     last_output: String,
+    /// The folder the last command ran in, for `fix`.
+    last_cwd: Option<std::path::PathBuf>,
 }
 
 impl Memory {
@@ -55,9 +57,14 @@ impl Memory {
         self.entries.push_back(entry);
     }
 
-    /// Keep what the last command printed, for `filter`.
-    pub fn set_last_output(&mut self, text: String) {
+    /// Keep what the last command printed and where it ran, for `filter` and `fix`.
+    pub fn set_last_output(&mut self, text: String, cwd: &std::path::Path) {
         self.last_output = text;
+        self.last_cwd = Some(cwd.to_path_buf());
+    }
+
+    pub fn last_cwd(&self) -> Option<&std::path::Path> {
+        self.last_cwd.as_deref()
     }
 
     pub fn last_output(&self) -> &str {

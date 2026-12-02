@@ -21,9 +21,9 @@ use crate::safety::check;
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::steps::split_steps;
 use crate::tools::{
-    AgainTool, CdTool, CommandTool, Decision, FilterTool, FolderSearchTool, HelpTool, HistoryTool,
-    Interpreter, LinkTool, ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool, WebTool,
-    WhoisTool,
+    AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, HelpTool,
+    HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool,
+    WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -264,6 +264,8 @@ impl<'r> Agent<'r> {
             Box::new(crate::explain::ExplainTool),
             // "filter firefox": lines of the last output, like `| grep`; runs nothing.
             Box::new(FilterTool),
+            // "fix": the last failed command with the file name that exists (still needs y).
+            Box::new(FixTool),
             // Shortcut phrases can never shadow the tools above or the prefixes below: `teach`
             // refuses such phrases.
             Box::new(TeachTool {
@@ -770,7 +772,7 @@ impl<'r> Agent<'r> {
             | RunOutcome::TimedOut { stdout, stderr } = &result
             {
                 self.memory
-                    .set_last_output(format!("{}{}", stdout.text, stderr.text));
+                    .set_last_output(format!("{}{}", stdout.text, stderr.text), &self.cwd);
             }
             observe(style, &result, checked.program(), timeout, streamed, out)?;
             let outcome = match &result {
