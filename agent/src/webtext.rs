@@ -190,8 +190,10 @@ pub fn make_report(markdown: &str, topic: &str, url: &str) -> String {
             .replace("(; ", "(")
             .replace("( ", "(");
         let text = text.trim();
-        // Prose only: real paragraphs, not "For other uses, see …" notes.
-        if text.split_whitespace().count() >= 12 && !text.contains("redirects here") {
+        let text = drop_pronunciation(text);
+        // Prose only: real paragraphs, not the notes above an article ("This article is about
+        // …", "For other uses, see …", "Not to be confused with …", "… redirects here").
+        if text.split_whitespace().count() >= 12 && !is_note(&text) {
             if sections.is_empty() {
                 lead.push(text.to_string());
             } else {
@@ -226,6 +228,47 @@ pub fn make_report(markdown: &str, topic: &str, url: &str) -> String {
     out
 }
 
+/// Is this sentence (or paragraph) one of the notes above an article rather than content?
+/// "This article is about …", "For other uses, see …", "Not to be confused with …",
+/// "X redirects here." / "X and Y redirect here."
+fn is_note(text: &str) -> bool {
+    [
+        "This article is about",
+        "For other uses",
+        "Not to be confused",
+        "For the ",
+    ]
+    .iter()
+    .any(|n| text.starts_with(n))
+        || text.contains("redirects here")
+        || text.contains("redirect here")
+}
+
+/// Drop a bracket that only holds a pronunciation or an audio link: "(EYE-fəl; French: Tour
+/// Eiffel [tuʁ ɛfɛl] Play audioⓘ)" goes, "(23 June 1912 – 7 June 1954)" stays.
+fn drop_pronunciation(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('(') {
+        let Some(len) = rest[open..].find(')') else {
+            break;
+        };
+        let inside = &rest[open..=open + len];
+        let spoken = inside.contains('ⓘ')
+            || inside.contains("audio")
+            || inside.contains("listen")
+            || inside.contains("pronounced");
+        out.push_str(&rest[..open]);
+        if !spoken {
+            out.push_str(inside);
+        }
+        rest = &rest[open + len + 1..];
+    }
+    out.push_str(rest);
+    // A dropped bracket leaves a double space ("Tower  is").
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Split a paragraph into sentences at ". ", "! " and "? " (good enough for encyclopedia text;
 /// an abbreviation like "St. John" may split a sentence in two).
 fn sentences(paragraph: &str) -> Vec<String> {
@@ -256,8 +299,17 @@ fn sentences(paragraph: &str) -> Vec<String> {
 /// The subject's own name does not count (every sentence says "Turing"), and sentences of the
 /// lead, which encyclopedias write as a summary, get a bonus.
 fn summary(lead: &[String], body: &[String], title: &str, n: usize) -> Vec<String> {
-    let in_lead: usize = lead.iter().map(|p| sentences(p).len()).sum();
-    let all: Vec<String> = lead.iter().chain(body).flat_map(|p| sentences(p)).collect();
+    let in_lead: usize = lead
+        .iter()
+        .map(|p| sentences(p).iter().filter(|s| !is_note(s)).count())
+        .sum();
+    // Notes can share a paragraph with the article's first sentence: drop them one by one.
+    let all: Vec<String> = lead
+        .iter()
+        .chain(body)
+        .flat_map(|p| sentences(p))
+        .filter(|s| !is_note(s))
+        .collect();
     let name: Vec<String> = title
         .split(|c: char| !c.is_alphanumeric())
         .map(|w| w.to_lowercase())
@@ -548,6 +600,23 @@ Rust supports multiple programming paradigms and its memory safety model is enfo
         println!(
             "{}",
             make_report(&page, "topic", "https://example.org/page")
+        );
+    }
+
+    #[test]
+    fn test_notes_and_pronunciation_dropped() {
+        let page = "\"300-metre tower\" and \"Tour Eiffel\" redirect here. For other uses, see Eiffel Tower disambiguation page here and there.\n\n\
+This article is about the landmark in Paris, France. For other uses, see Eiffel Tower disambiguation page here.\n\n\
+The **Eiffel Tower** (EYE-fəl; French: Tour Eiffel Play audioⓘ) is a lattice tower on the Champ de Mars in Paris, France, built from 1887 to 1889.\n";
+        let report = make_report(page, "eiffel", "u");
+        assert!(
+            report.contains("Summary\n  The Eiffel Tower is a lattice tower"),
+            "{report}"
+        );
+        assert!(!report.contains("This article is about"), "{report}");
+        assert_eq!(
+            drop_pronunciation("born (23 June 1912) here"),
+            "born (23 June 1912) here"
         );
     }
 

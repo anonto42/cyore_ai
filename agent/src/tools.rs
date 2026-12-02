@@ -28,6 +28,8 @@ pub enum Decision {
     Propose(Proposal),
     /// Change the folder commands run in (`cd`). Runs no program; the agent checks the folder.
     ChangeDir(String),
+    /// Save the last command's output to this file (the agent shows it, asks y, never overwrites).
+    Save(String),
     /// Like `Propose`, but the page it fetches becomes a report on `topic` (webtext::make_report).
     Report {
         proposal: Proposal,
@@ -417,6 +419,64 @@ impl Tool for ReportTool {
         match WebTool::search(&topic, format!("report on \"{topic}\" from Wikipedia")) {
             Decision::Propose(proposal) => Decision::Report { proposal, topic },
             other => other,
+        }
+    }
+}
+
+/// The file in "save it to report.txt", "save the report as notes.md", "save to out.txt",
+/// "save that in ~/notes/today.txt" (a quoted name may have spaces).
+pub fn save_target(step: &str) -> Option<String> {
+    let rest = after_prefix(step.trim(), "save")?;
+    let quoted = crate::quoting::extract(rest).ok()?;
+    let mut words: Vec<&str> = quoted.text.split_whitespace().collect();
+    // "save [it|that|this|the report|the output|the result|this report] [to|in|as|into] FILE"
+    let objects = [
+        "it", "that", "this", "the", "report", "output", "result", "results", "page", "answer",
+    ];
+    while words.len() > 1 && objects.contains(&words[0].to_ascii_lowercase().as_str()) {
+        words.remove(0);
+    }
+    if words.len() > 1
+        && matches!(
+            words[0].to_ascii_lowercase().as_str(),
+            "to" | "in" | "as" | "into"
+        )
+    {
+        words.remove(0);
+    }
+    let [file] = words.as_slice() else {
+        return None;
+    };
+    let file = quoted
+        .values
+        .iter()
+        .find(|(stand_in, _)| stand_in == file)
+        .map_or(file.to_string(), |(_, v)| v.clone());
+    // A file name, not an English word: it has a dot (notes.txt) or a folder (~/notes/x).
+    (file.contains('.') || file.contains('/')).then_some(file)
+}
+
+/// "save it to report.txt": write what the last command printed (a report, a listing) to a new
+/// file. Cyore writes it itself (no program runs); the agent shows it and asks y, refuses system
+/// folders, and never overwrites a file that exists.
+pub struct SaveTool;
+
+impl Tool for SaveTool {
+    fn name(&self) -> &str {
+        "save"
+    }
+    fn help(&self) -> &str {
+        "save it to <file>: write the last output (a report, a listing) to a new file; never overwrites"
+    }
+    fn claims(&self, step: &str) -> bool {
+        save_target(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        match save_target(step) {
+            Some(file) => Decision::Save(file),
+            None => {
+                Decision::Say("Usage: save it to <file>, e.g. save it to report.txt".to_string())
+            }
         }
     }
 }
@@ -2136,6 +2196,27 @@ mod tests {
     }
 
     #[test]
+    fn test_save_target() {
+        for (step, file) in [
+            ("save it to report.txt", "report.txt"),
+            ("save the report as notes.md", "notes.md"),
+            ("save to out.txt", "out.txt"),
+            ("save that in ~/notes/today.txt", "~/notes/today.txt"),
+            ("save it to \"My Report.txt\"", "My Report.txt"),
+        ] {
+            assert_eq!(save_target(step).as_deref(), Some(file), "{step}");
+        }
+        for step in [
+            "save it",
+            "save money",
+            "save the world to everyone",
+            "saved files",
+        ] {
+            assert_eq!(save_target(step), None, "{step}");
+        }
+    }
+
+    #[test]
     fn test_builtins_claim_exact_words() {
         assert!(HistoryTool.claims("History"));
         assert!(!HistoryTool.claims("show my shell history file"));
@@ -2393,6 +2474,7 @@ mod tests {
             Box::new(FixTool),
             Box::new(FollowUpTool),
             Box::new(ReportTool),
+            Box::new(SaveTool),
             Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),

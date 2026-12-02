@@ -23,7 +23,7 @@ use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, FollowUpTool,
     GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool,
-    ReportTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
+    ReportTool, SaveTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -268,6 +268,8 @@ impl<'r> Agent<'r> {
             Box::new(FollowUpTool),
             // "give me a report about black holes": a Wikipedia article as a report.
             Box::new(ReportTool),
+            // "save it to report.txt": the last output to a new file (asks y, never overwrites).
+            Box::new(SaveTool),
             // "explain ls -la": prints what it does, runs nothing.
             Box::new(crate::explain::ExplainTool),
             // "filter firefox": lines of the last output, like `| grep`; runs nothing.
@@ -505,6 +507,106 @@ impl<'r> Agent<'r> {
         Ok(Some(line))
     }
 
+    /// `save it to <file>`: write the last output to a new file, after showing it and asking y.
+    /// Cyore writes the file itself (no program runs). A file that exists is never overwritten,
+    /// and the root and system folders are refused. Returns false if nothing was saved because of
+    /// a problem (so the rest of the request stops), true if saved or declined.
+    fn save_output(
+        &mut self,
+        file: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let style = self.style();
+        let text = self.memory.last_output().to_string();
+        if text.trim().is_empty() {
+            writeln!(
+                out,
+                "{}",
+                style.error(
+                    "There is nothing to save yet: run a command (or ask for a report) first."
+                )
+            )?;
+            return Ok(false);
+        }
+        let home = self.settings.home.as_deref().filter(|h| !h.is_empty());
+        let path = match (file.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+            (Some(_), None) => {
+                writeln!(
+                    out,
+                    "{}",
+                    style.error("I don't know your home folder (HOME is not set).")
+                )?;
+                return Ok(false);
+            }
+            (None, _) => self.cwd.join(file),
+        };
+        if let Some(problem) = crate::safety::system_path_problem(&path.display().to_string()) {
+            writeln!(out, "{}", style.error(&format!("Refused: {problem}.")))?;
+            return Ok(false);
+        }
+        if path.exists() {
+            writeln!(
+                out,
+                "{}",
+                style.error(&format!(
+                    "{file} already exists, and Cyore never overwrites a file. Choose another name."
+                ))
+            )?;
+            return Ok(false);
+        }
+        let lines = text.lines().count();
+        let what = format!("save {lines} line(s) ({} bytes) to {file}", text.len());
+        writeln!(
+            out,
+            "{}",
+            style.proposal(&what, "Cyore writes the file itself; never overwrites")
+        )?;
+        if self.settings.dry_run {
+            writeln!(
+                out,
+                "{}",
+                style.dim(&style.output("Dry run: not saving it."))
+            )?;
+            return Ok(true);
+        }
+        if !confirm(style, &format!("save {file}"), input, out)? {
+            writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
+            return Ok(true);
+        }
+        // `create_new` fails if the file appeared in the meantime: still never an overwrite.
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut f| {
+                f.write_all(text.as_bytes())?;
+                if !text.ends_with('\n') {
+                    f.write_all(b"\n")?;
+                }
+                Ok(())
+            });
+        match written {
+            Ok(()) => {
+                writeln!(
+                    out,
+                    "{}",
+                    style.status(true, &format!("saved to {}", path.display()))
+                )?;
+                Ok(true)
+            }
+            Err(e) => {
+                writeln!(
+                    out,
+                    "{}",
+                    style.status(false, &format!("could not save {file}: {e}"))
+                )?;
+                Ok(false)
+            }
+        }
+    }
+
     /// `cd`: resolve `target` against the current folder and switch to it if it is a folder.
     /// Returns false (and says why) if it is not, so the rest of the request is skipped.
     fn change_dir(&mut self, target: &str, out: &mut dyn Write) -> io::Result<bool> {
@@ -636,6 +738,7 @@ impl<'r> Agent<'r> {
                     true
                 }
                 Decision::Propose(proposal) => self.act(&proposal, input, out)?,
+                Decision::Save(file) => self.save_output(&file, input, out)?,
                 Decision::Report { proposal, topic } => {
                     self.report_topic = Some(topic);
                     let ok = self.act(&proposal, input, out)?;
@@ -693,6 +796,7 @@ impl<'r> Agent<'r> {
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
             Decision::Help => Err("ask that inside cyore".to_string()),
             Decision::Report { .. } => Err("reports are made inside cyore".to_string()),
+            Decision::Save(_) => Err("saving output works inside cyore".to_string()),
             Decision::Quit => Err("nothing to do".to_string()),
         }
     }
@@ -1302,6 +1406,37 @@ mod tests {
         );
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
         assert_eq!(shell_quote("My Files"), "'My Files'");
+    }
+
+    /// `save it to <file>`: the last output goes to a new file after y; never an overwrite, never
+    /// a system folder, nothing without output first.
+    #[test]
+    fn test_save_output() {
+        let runner = RecordingRunner::default();
+        let (s, root) = folder_settings();
+        let mut agent = Agent::new(Box::new(model()), &runner, s);
+        let mut out = Vec::new();
+        let input = "save it to early.txt\nls\ny\nsave it to listing.txt\ny\nsave it to listing.txt\nsave it to /etc/x.txt\nls and save it to second.txt\ny\nn\n";
+        agent
+            .run_interactive(&mut input.as_bytes(), &mut out, false)
+            .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("nothing to save yet"), "{out}");
+        assert!(out.contains("save 1 line(s)"), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("listing.txt")).unwrap(),
+            "output of ls\n"
+        );
+        assert!(
+            out.contains("already exists, and Cyore never overwrites"),
+            "{out}"
+        );
+        assert!(out.contains("system folder"), "{out}");
+        // "… and save it to …" is its own step; declined here, so no file.
+        assert!(out.contains("Step 2/2: save it to second.txt"), "{out}");
+        assert!(!root.join("second.txt").exists());
+        assert!(!root.join("early.txt").exists());
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

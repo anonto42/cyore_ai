@@ -7,6 +7,19 @@ pub fn split_steps(request: &str) -> Vec<String> {
     for part in request.split(';') {
         let mut current: Vec<&str> = Vec::new();
         for word in part.split_whitespace() {
+            // "… and save it to x.txt": saving is its own step (add-save-output).
+            let save_step = word.eq_ignore_ascii_case("save")
+                && current.len() > 1
+                && current
+                    .last()
+                    .is_some_and(|w| w.eq_ignore_ascii_case("and"));
+            if save_step {
+                current.pop();
+                push(&mut steps, &current);
+                current.clear();
+                current.push(word);
+                continue;
+            }
             if word.eq_ignore_ascii_case("then") {
                 // Drop a connecting "and" ("… and then …") and a trailing comma ("…, then …").
                 if current
@@ -40,6 +53,15 @@ fn push(steps: &mut Vec<String>, words: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_and_save_is_a_step() {
+        assert_eq!(
+            split_steps("give me a report about rust and save it to rust.txt"),
+            ["give me a report about rust", "save it to rust.txt"]
+        );
+        assert_eq!(split_steps("save it to a.txt"), ["save it to a.txt"]);
+    }
 
     #[test]
     fn test_single_step() {

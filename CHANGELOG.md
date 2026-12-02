@@ -6,6 +6,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- `save it to report.txt` (or "… and save it to x.txt"): the last output, such as a report, goes
+  to a new file after `y`; never overwrites, never into system folders. Reports also skip the
+  notes above an article ("… redirect here") and pronunciation brackets.
 - Reports: "give me a report about black holes", "search about 'rust' and give me a report",
   "research X" fetch the Wikipedia article and present a report (summary, key facts, sections,
   source), made by Cyore's own extractive summary, no AI.

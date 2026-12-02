@@ -84,6 +84,8 @@ Follow-ups: after a command, \"now the same for docs\" or \"what about src?\" ru
   new folder, file or word (Cyore remembers the last command; you still answer y).
 Mistakes: a mistyped program is read as the one it was meant to be (gti status → git status,
   sl → ls); after a command fails on a wrong file name, type fix to get it with the right one.
+Save the last output (a report, a listing): save it to report.txt, or in one go: give me a
+  report about X and save it to x.txt. Shown first, needs y, never overwrites a file.
 Filter the last output like | grep: run ps aux, then filter firefox (filter -v drops lines).
 The status line under the box shows the folder and its git branch (on main).
 Keys in the input box: ↑ ↓ earlier requests (also from earlier sessions, kept in

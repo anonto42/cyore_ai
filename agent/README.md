@@ -149,6 +149,11 @@ apply:
   same first letter and 3+ letters, so English stays English ("get cpu info", "is google.com
   up"). After a command fails on a wrong file or folder name, `fix` proposes it with the one
   close name that exists (`cat Cargo.tml` → `cat Cargo.toml`).
+- **Save the last output** (`save it to report.txt`, `save the report as notes.md`, or "… and
+  save it to x.txt" in the same request, which becomes its own step): Cyore writes what the last
+  command printed (a report, a listing) to a new file itself. It shows "save N line(s) to …" and
+  needs `y`; a file that exists is never overwritten (`create_new`), and `/` and system folders
+  are refused.
 - **Filter the last output** (`filter <word>`, `| grep <word>`, `filter -v <word>`): the lines
   of the last command's output with (or without) the word, ignoring case. Nothing runs.
 - **Git branch** in the status line (`on main`), read from `.git/HEAD` without starting git.

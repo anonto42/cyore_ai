@@ -400,6 +400,17 @@ const SYSTEM_DIRS: &[&str] = &[
     "/sys", "/usr", "/var",
 ];
 
+/// Why Cyore may not write `path` (an absolute path, `~` already expanded), if it may not: the
+/// root or a system folder (`SYSTEM_DIRS`).
+pub fn system_path_problem(path: &str) -> Option<String> {
+    let trimmed = path.trim_end_matches('/');
+    let system = trimmed.is_empty()
+        || SYSTEM_DIRS
+            .iter()
+            .any(|d| trimmed == *d || trimmed.starts_with(&format!("{d}/")));
+    system.then(|| format!("`{path}` is the root or in a system folder"))
+}
+
 /// `cp` and `mv`: options only from a short safe list (`-r`, `-R`, `-p`, `-v`, `-n`, combined
 /// like `-rv`), at least a source and a destination, no `/` or system folder. Overwriting is
 /// prevented by the `-n` that `check` adds; `-f`, `-i` (needs input Cyore does not give),
