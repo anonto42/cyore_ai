@@ -6,6 +6,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Ctrl+G in your own zsh or bash: `eval "$(cyore --shell-init zsh)"`, type a request at your
+  prompt, press Ctrl+G, and it becomes the checked command, ready to edit or run with Enter
+  (`cyore --suggest <request>` prints it; nothing runs).
 - Nine new kinds of requests: folder sizes (`du -h -d 1`), big files (`find -size +100M`), files
   changed today (`find -mtime -1`), empty files, the last commit (`git show --stat HEAD`), a
   file's git history, tags, contributors (`git shortlog -sn`) and stashes. 59 kinds in all.

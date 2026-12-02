@@ -28,6 +28,9 @@ Options:
   --threshold P      Minimum model confidence, 0..1        [default: 0.7]
   --timeout SECS     Kill a command after this many seconds [default: 10]
   --dry-run          Show commands but never run them (shortcuts are not saved)
+  --suggest          Print the checked command for your own shell and exit; runs nothing
+  --shell-init SHELL Print the Ctrl+G key binding for zsh or bash:
+                     eval \"$(cyore --shell-init zsh)\" in ~/.zshrc
   --shortcuts FILE   Where `teach` saves shortcuts
                      [default: $XDG_CONFIG_HOME/cyore/shortcuts.txt or ~/.config/cyore/shortcuts.txt]
   --help             Show this message";
@@ -39,8 +42,42 @@ struct Options {
     timeout: u64,
     dry_run: bool,
     shortcuts: Option<PathBuf>,
+    /// `--suggest`: print the checked command for the user's own shell, run nothing.
+    suggest: bool,
+    /// `--shell-init zsh|bash`: print the Ctrl+G key binding.
+    shell_init: Option<String>,
     request: Vec<String>,
 }
+
+/// The Ctrl+G key for zsh: the typed line goes to `cyore --suggest`, and the checked command
+/// replaces it, ready to edit or run with Enter. A reason is shown under the prompt instead.
+const ZSH_INIT: &str = r#"# cyore: type a request, press Ctrl+G, get the checked command on your prompt line.
+_cyore_suggest() {
+  local out
+  if out=$(command cyore --suggest "$BUFFER" 2>/dev/null); then
+    BUFFER=$out
+    CURSOR=${#BUFFER}
+  else
+    zle -M "cyore: $out"
+  fi
+}
+zle -N _cyore_suggest
+bindkey '^G' _cyore_suggest
+"#;
+
+/// The same for bash (readline).
+const BASH_INIT: &str = r#"# cyore: type a request, press Ctrl+G, get the checked command on your prompt line.
+_cyore_suggest() {
+  local out
+  if out=$(command cyore --suggest "$READLINE_LINE" 2>/dev/null); then
+    READLINE_LINE=$out
+    READLINE_POINT=${#READLINE_LINE}
+  else
+    printf 'cyore: %s\n' "$out" >&2
+  fi
+}
+bind -x '"\C-g": _cyore_suggest'
+"#;
 
 /// The default shortcuts file: $XDG_CONFIG_HOME/cyore/shortcuts.txt, or
 /// ~/.config/cyore/shortcuts.txt; none if neither variable is set.
@@ -60,6 +97,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         timeout: 10,
         dry_run: false,
         shortcuts: None,
+        suggest: false,
+        shell_init: None,
         request: Vec::new(),
     };
     let mut iter = args.iter();
@@ -73,6 +112,14 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--help" | "-h" => return Ok(None),
             "--dry-run" => o.dry_run = true,
+            "--suggest" => o.suggest = true,
+            "--shell-init" => {
+                o.shell_init = Some(
+                    iter.next()
+                        .ok_or_else(|| "--shell-init needs a shell: zsh or bash".to_string())?
+                        .to_string(),
+                )
+            }
             "--model" | "--threshold" | "--timeout" | "--shortcuts" | "--brain" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 let bad = || format!("{arg}: invalid value '{value}'");
@@ -167,6 +214,23 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `--shell-init zsh|bash`: print the Ctrl+G key binding (no model needed).
+    if let Some(shell) = &options.shell_init {
+        return match shell.as_str() {
+            "zsh" => {
+                print!("{ZSH_INIT}");
+                ExitCode::SUCCESS
+            }
+            "bash" => {
+                print!("{BASH_INIT}");
+                ExitCode::SUCCESS
+            }
+            other => {
+                eprintln!("error: --shell-init: unknown shell '{other}' (use zsh or bash)");
+                ExitCode::from(2)
+            }
+        };
+    }
     // Stage 4: --model DIR, else the brain's int8 model built into this binary, else its
     // default directory on disk.
     let brain = options.brain;
@@ -226,6 +290,20 @@ fn main() -> ExitCode {
         history_file: agent::history::default_file(),
     };
     let mut agent = Agent::new(interpreter, &runner, settings);
+    // `--suggest` (the Ctrl+G key): only the command line, or the reason, on stdout; nothing
+    // runs and no warnings, so the shell can put the output straight on the prompt line.
+    if options.suggest {
+        return match agent.suggest(&options.request.join(" ")) {
+            Ok(line) => {
+                println!("{line}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                println!("{why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     for warning in agent.warnings() {
         eprintln!("warning: {warning}");
     }

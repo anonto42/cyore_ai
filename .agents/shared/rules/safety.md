@@ -60,10 +60,16 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      init, bench, metadata, version). Never install, publish, login, clean, update, add, remove.
      `cargo run`/`test` run the project's own code: the user typed it and confirms it.
 
-8. **Shell Mode Keeps Every Rule:**
+8. **Suggest Mode (`--suggest`, Ctrl+G):**
+   - Prints the checked command for the user's own shell and runs nothing. The same tools and
+     `safety::check` decide it (refusals print the reason, exit 1); arguments are single-quoted
+     for the shell where needed, so no value is globbed or split. The user sees the line at their
+     prompt and runs it with Enter: that is the confirmation. Built-ins are not suggested.
+
+9. **Shell Mode Keeps Every Rule:**
    - A command the user types (`CommandTool`) skips the model but not `safety::check` or the
      `y`. `cd` runs no program and only changes the folder the runner starts commands in.
 
-9. **No Secrets in the Repo:**
+10. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

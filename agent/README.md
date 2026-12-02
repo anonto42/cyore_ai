@@ -130,6 +130,12 @@ apply:
   completes file and folder names (choices show under the box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
   clears the line, Ctrl-D on an empty line quits. The terminal is in raw mode only while you type
   (restored before the y/n question and before any command runs).
+- **Ctrl+G in your own shell** (`--suggest`, `--shell-init zsh|bash`): add
+  `eval "$(cyore --shell-init zsh)"` to `~/.zshrc` (or `bash` to `~/.bashrc`). Type a request at
+  your normal prompt and press Ctrl+G: the line becomes the checked command (`ls -la agent`),
+  quoted for the shell (`find docs -name '*.md'`), to edit or run with Enter. A refusal or "not
+  sure" is shown under the prompt instead. Cyore runs nothing here; built-ins (scans, whois)
+  are only available inside cyore.
 - **Explain before you run** (`explain.rs`): answer `?` at "Run this? (y/n, ? explains)", or
   type `explain ls -la` / "what does df -h do", to see each part of the command explained from
   a built-in table of every allowed program and its usual options. Nothing runs.

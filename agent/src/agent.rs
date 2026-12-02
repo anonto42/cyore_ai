@@ -133,6 +133,29 @@ pub fn git_branch(dir: &Path) -> Option<String> {
     }
 }
 
+/// Quote one argument for a POSIX shell, only when needed: plain words stay as they are,
+/// anything else goes in single quotes (a `'` inside becomes `'\''`). So `*.txt` reaches the
+/// program as written, exactly as when Cyore runs it without a shell.
+pub fn shell_quote(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./=:,+@%".contains(c));
+    if plain {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+/// A program and its arguments as one shell line.
+fn shell_line(program: &str, args: &[String]) -> String {
+    std::iter::once(program.to_string())
+        .chain(args.iter().map(|a| shell_quote(a)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `4s`, `1m 5s`: how long the last request's commands ran.
 fn format_took(took: Duration) -> String {
     let secs = took.as_secs();
@@ -616,6 +639,44 @@ impl<'r> Agent<'r> {
             }
         }
         Ok(report)
+    }
+
+    /// The checked command for one request, as a line for the user's own shell (`cyore
+    /// --suggest`, the Ctrl+G key). Nothing runs: the user sees the line at their prompt and runs
+    /// it by pressing Enter. `Err` says why there is no command (unsure, refused, a built-in).
+    pub fn suggest(&self, request: &str) -> Result<String, String> {
+        let steps = split_steps(request);
+        let [step] = steps.as_slice() else {
+            return Err("one request at a time, please".to_string());
+        };
+        match self.decide(step) {
+            Decision::Propose(proposal) => {
+                let command = if self.settings.windows {
+                    match translate(&proposal.command) {
+                        Translation::Same => proposal.command.clone(),
+                        Translation::To(command, _) => command,
+                        Translation::Unavailable => {
+                            return Err("not available on Windows".to_string());
+                        }
+                    }
+                } else {
+                    proposal.command.clone()
+                };
+                let checked = check(&command, &proposal.slots, self.settings.home.as_deref())
+                    .map_err(|refusal| format!("refused: {refusal}"))?;
+                if crate::safety::BUILTINS.contains(&checked.program()) {
+                    return Err(format!(
+                        "{} is built into Cyore: run it inside cyore",
+                        checked.program()
+                    ));
+                }
+                Ok(shell_line(checked.program(), checked.args()))
+            }
+            Decision::ChangeDir(target) => Ok(shell_line("cd", &[target])),
+            Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
+            Decision::Help => Err("ask that inside cyore".to_string()),
+            Decision::Quit => Err("nothing to do".to_string()),
+        }
     }
 
     /// Decide: the first tool that claims the step. (The model tool claims everything.)
@@ -1165,6 +1226,43 @@ mod tests {
         assert!(out.contains("-la: -l long list"), "{out}");
         assert_eq!(out.matches("Run this?").count(), 4, "{out}");
         assert_eq!(ran, ["ls -la"]);
+    }
+
+    #[test]
+    fn test_suggest() {
+        let runner = RecordingRunner::default();
+        let agent = Agent::new(Box::new(model()), &runner, settings(false));
+        assert_eq!(
+            agent.suggest("ls -la ~/notes").as_deref(),
+            Ok("ls -la /home/u/notes")
+        );
+        assert_eq!(
+            agent.suggest("find . -name *.txt").as_deref(),
+            Ok("find . -name '*.txt'")
+        );
+        assert_eq!(
+            agent.suggest("cp a.txt b/").as_deref(),
+            Ok("cp -n -v a.txt b/")
+        );
+        assert!(agent.suggest("rm -rf x").unwrap_err().contains("refused"));
+        assert!(
+            agent
+                .suggest("scan ports localhost")
+                .unwrap_err()
+                .contains("built into Cyore")
+        );
+        assert!(
+            agent
+                .suggest("pwd then date")
+                .unwrap_err()
+                .contains("one request")
+        );
+        assert!(
+            runner.ran.borrow().is_empty(),
+            "suggest never runs anything"
+        );
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote("My Files"), "'My Files'");
     }
 
     #[test]

@@ -75,6 +75,9 @@ Allowed programs: ls pwd cat head tail wc file stat sha256sum find grep du mkdir
 Not possible: pipes |, redirection >, &&, $VAR, wildcards expanded by a shell (there is no
   shell), and programs not on the list (rm, sudo, npm, …: refused by name), cargo install,
   publish, clean or update.
+In your own shell: add  eval \"$(cyore --shell-init zsh)\"  to ~/.zshrc (or bash to ~/.bashrc),
+  type a request at your normal prompt and press Ctrl+G: it becomes the checked command, ready to
+  edit or run with Enter (cyore --suggest <request> prints it).
 Understand before you run: answer ? at \"Run this?\" (or type explain ls -la, or \"what does
   df -h do\") to see what each part of the command does.
 Filter the last output like | grep: run ps aux, then filter firefox (filter -v drops lines).
