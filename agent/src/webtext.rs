@@ -141,13 +141,47 @@ const STOPWORDS: &[&str] = &[
 /// Cyore's own code, no AI: the article's first sentence and its most important sentences
 /// (extractive summary: a sentence scores by how often its meaningful words appear in the whole
 /// article), key facts from the info box, the section headings, and the source.
-pub fn make_report(markdown: &str, topic: &str, url: &str) -> String {
+/// How long a report is: "a short report", a normal one, or "a detailed report".
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum ReportSize {
+    Short,
+    #[default]
+    Normal,
+    Detailed,
+}
+
+impl ReportSize {
+    /// (summary sentences, key facts, section names) for this size.
+    fn limits(self) -> (usize, usize, usize) {
+        match self {
+            ReportSize::Short => (3, 4, 6),
+            ReportSize::Normal => (5, 8, 12),
+            ReportSize::Detailed => (9, 14, 24),
+        }
+    }
+}
+
+pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> String {
+    let (n_sentences, n_facts, n_sections) = size.limits();
     let mut facts: Vec<String> = Vec::new();
     let mut sections: Vec<String> = Vec::new();
     let mut lead: Vec<String> = Vec::new(); // paragraphs before the first section
     let mut body: Vec<String> = Vec::new(); // paragraphs after it
     let mut title = None;
-    for raw in markdown.lines() {
+    // The article proper starts with its subject in bold ("**Mount Everest** is …", "The
+    // **Eiffel Tower** is …"). Prose before that line is captions and map notes from the info
+    // box, so it is skipped (key facts are still read from the tables anywhere). Pages without
+    // such a line are read from the top.
+    let opens_article = |line: &str| {
+        let line = line.trim();
+        line.split_whitespace().count() >= 12
+            && line
+                .split_whitespace()
+                .take(4)
+                .any(|w| w.starts_with("**") || w.starts_with("\"**"))
+    };
+    let article_start = markdown.lines().position(opens_article).unwrap_or(0);
+    for (index, raw) in markdown.lines().enumerate() {
         let line = raw.trim();
         if let Some(heading) = line
             .strip_prefix("## ")
@@ -157,7 +191,7 @@ pub fn make_report(markdown: &str, topic: &str, url: &str) -> String {
                 .replace(['*', '_'], "")
                 .trim()
                 .to_string();
-            if !heading.is_empty() && sections.len() < 12 {
+            if !heading.is_empty() && sections.len() < n_sections {
                 sections.push(heading);
             }
             continue;
@@ -165,9 +199,16 @@ pub fn make_report(markdown: &str, topic: &str, url: &str) -> String {
         if line.starts_with('|') {
             // Info box: "| Born | 23 June 1912 … |" → "Born: 23 June 1912 …".
             let row = table_row(line).replace('*', "");
-            if row.contains(": ") && row.len() <= 140 && facts.len() < 8 && !facts.contains(&row) {
+            if row.contains(": ")
+                && row.len() <= 140
+                && facts.len() < n_facts
+                && !facts.contains(&row)
+            {
                 facts.push(row);
             }
+            continue;
+        }
+        if index < article_start {
             continue;
         }
         // List items ("- x", "* x"), other headings, quotes and code are not prose. (Bold text
@@ -209,7 +250,7 @@ pub fn make_report(markdown: &str, topic: &str, url: &str) -> String {
         ));
     } else {
         out.push_str("Summary\n");
-        for sentence in summary(&lead, &body, &title, 5) {
+        for sentence in summary(&lead, &body, &title, n_sentences) {
             out.push_str(&format!("  {sentence}\n"));
         }
     }
@@ -553,7 +594,12 @@ It enforces memory safety without a garbage collector. Rust was designed by Gray
 Rust supports multiple programming paradigms and its memory safety model is enforced by the borrow checker at compile time.\n\n\
 ## History\n\nRust began as a personal project in 2006 and the language memory safety design changed a lot before the first stable release.\n\
 ## Syntax\n";
-        let report = make_report(page, "rust", "https://en.wikipedia.org/x");
+        let report = make_report(
+            page,
+            "rust",
+            "https://en.wikipedia.org/x",
+            ReportSize::Normal,
+        );
         assert!(report.starts_with("Report: Rust\n"), "{report}");
         assert!(
             report.contains("Summary\n  Rust is a general-purpose programming language"),
@@ -587,7 +633,7 @@ Rust supports multiple programming paradigms and its memory safety model is enfo
             "{summary:?}"
         );
         // A search page without an article says so.
-        let empty = make_report("| a |\n", "zzqx", "u");
+        let empty = make_report("| a |\n", "zzqx", "u", ReportSize::Normal);
         assert!(empty.contains("no single article for \"zzqx\""), "{empty}");
     }
 
@@ -599,7 +645,12 @@ Rust supports multiple programming paradigms and its memory safety model is enfo
         let page = std::fs::read_to_string(std::env::var("CYORE_PAGE").unwrap()).unwrap();
         println!(
             "{}",
-            make_report(&page, "topic", "https://example.org/page")
+            make_report(
+                &page,
+                "topic",
+                "https://example.org/page",
+                ReportSize::Normal
+            )
         );
     }
 
@@ -608,7 +659,7 @@ Rust supports multiple programming paradigms and its memory safety model is enfo
         let page = "\"300-metre tower\" and \"Tour Eiffel\" redirect here. For other uses, see Eiffel Tower disambiguation page here and there.\n\n\
 This article is about the landmark in Paris, France. For other uses, see Eiffel Tower disambiguation page here.\n\n\
 The **Eiffel Tower** (EYE-fəl; French: Tour Eiffel Play audioⓘ) is a lattice tower on the Champ de Mars in Paris, France, built from 1887 to 1889.\n";
-        let report = make_report(page, "eiffel", "u");
+        let report = make_report(page, "eiffel", "u", ReportSize::Normal);
         assert!(
             report.contains("Summary\n  The Eiffel Tower is a lattice tower"),
             "{report}"
@@ -618,6 +669,46 @@ The **Eiffel Tower** (EYE-fəl; French: Tour Eiffel Play audioⓘ) is a lattice 
             drop_pronunciation("born (23 June 1912) here"),
             "born (23 June 1912) here"
         );
+    }
+
+    #[test]
+    fn test_captions_before_the_article_are_skipped() {
+        let page = "| Elevation | 8,849 m |\n\
+The major peaks above 7,500 m height in the Himalayas, ranked within the Himalayas alone, are shown on this map.\n\
+North Face of Everest as seen from the path to North Base Camp on a clear and sunny morning.\n\n\
+**Mount Everest** is the highest mountain on Earth above sea level, in the Mahalangur Himal sub-range of the Himalayas.\n";
+        let report = make_report(page, "everest", "u", ReportSize::Normal);
+        assert!(
+            report.contains("Summary\n  Mount Everest is the highest mountain"),
+            "{report}"
+        );
+        assert!(
+            !report.contains("major peaks") && !report.contains("North Face"),
+            "{report}"
+        );
+        assert!(report.contains("Elevation: 8,849 m"), "{report}");
+    }
+
+    #[test]
+    fn test_report_sizes() {
+        let page = (1..=12)
+            .map(|i| format!("Sentence number {i} talks about rockets and engines and fuel and space flight here."))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let count = |size| {
+            let r = make_report(&page, "rockets", "u", size);
+            r.split("Summary\n")
+                .nth(1)
+                .unwrap()
+                .split("\n\n")
+                .next()
+                .unwrap()
+                .lines()
+                .count()
+        };
+        assert_eq!(count(ReportSize::Short), 3);
+        assert_eq!(count(ReportSize::Normal), 5);
+        assert_eq!(count(ReportSize::Detailed), 9);
     }
 
     #[test]

@@ -34,6 +34,7 @@ pub enum Decision {
     Report {
         proposal: Proposal,
         topic: String,
+        size: crate::webtext::ReportSize,
     },
     /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
     /// questions such as "what can you do?" (the model's `about_cyore` intent).
@@ -398,6 +399,33 @@ pub fn report_topic(step: &str) -> Option<String> {
         .then_some(topic)
 }
 
+/// How long a report was asked to be: "a short/brief/quick report", "a detailed/long/full/complete/
+/// in-depth report", "deep research"; otherwise normal.
+pub fn report_size(step: &str) -> crate::webtext::ReportSize {
+    use crate::webtext::ReportSize;
+    let lower = step.to_ascii_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let before_report = words
+        .iter()
+        .position(|w| *w == "report" || *w == "research")
+        .map_or(&words[..], |i| &words[..i]);
+    if before_report
+        .iter()
+        .any(|w| matches!(*w, "short" | "brief" | "quick" | "small" | "tiny"))
+    {
+        ReportSize::Short
+    } else if before_report.iter().any(|w| {
+        matches!(
+            *w,
+            "detailed" | "long" | "full" | "complete" | "in-depth" | "deep" | "thorough" | "big"
+        )
+    }) {
+        ReportSize::Detailed
+    } else {
+        ReportSize::Normal
+    }
+}
+
 /// "give me a report about X": fetch the Wikipedia article (Lightpanda, shown and confirmed like
 /// any web search) and present it as a report made by Cyore's own summary (webtext.rs).
 pub struct ReportTool;
@@ -417,7 +445,11 @@ impl Tool for ReportTool {
             return Decision::Say("Usage: give me a report about <topic>".to_string());
         };
         match WebTool::search(&topic, format!("report on \"{topic}\" from Wikipedia")) {
-            Decision::Propose(proposal) => Decision::Report { proposal, topic },
+            Decision::Propose(proposal) => Decision::Report {
+                proposal,
+                topic,
+                size: report_size(step),
+            },
             other => other,
         }
     }
@@ -668,6 +700,206 @@ impl Tool for FollowUpTool {
             slots,
             why: format!("the same as before, with {value}"),
         })
+    }
+}
+
+/// A change to the last command's options (add-refine-follow-ups).
+#[derive(Debug, PartialEq)]
+enum Refinement {
+    SortBy(&'static str),
+    /// More (`Some(2.0)`), fewer (`Some(0.5)`), or exactly this many lines.
+    Lines(Option<f64>, Option<u32>),
+    OnlyBig,
+    Hidden,
+    Reverse,
+    Recursive,
+}
+
+/// What a follow-up wants changed, if `step` is one that clearly refers to the last result.
+fn refinement(step: &str) -> Option<Refinement> {
+    let lower = step
+        .trim()
+        .trim_end_matches(['?', '!', '.'])
+        .to_ascii_lowercase();
+    let lower = lower
+        .strip_prefix("now ")
+        .unwrap_or(&lower)
+        .trim_end_matches(" please")
+        .to_string();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let it = |w: &str| matches!(w, "it" | "them" | "that" | "those" | "these" | "this");
+    match words.as_slice() {
+        ["sort", pronoun, "by", key] if it(pronoun) => match *key {
+            "size" => Some(Refinement::SortBy("size")),
+            "time" | "date" | "age" => Some(Refinement::SortBy("time")),
+            "name" => Some(Refinement::SortBy("name")),
+            _ => None,
+        },
+        // "show more" alone, or with "lines"/"results": "show more files in src" is a new request.
+        ["show" | "give", "me", "more"]
+        | ["show" | "give", "me", "more", "lines" | "results"]
+        | ["show", "more"]
+        | ["show", "more", "lines" | "results"]
+        | ["more", "lines"]
+        | ["more"] => Some(Refinement::Lines(Some(2.0), None)),
+        ["show" | "give", "me", "fewer" | "less"]
+        | ["show" | "give", "me", "fewer" | "less", "lines" | "results"]
+        | ["show", "fewer" | "less"]
+        | ["show", "fewer" | "less", "lines" | "results"]
+        | ["fewer", "lines"] => Some(Refinement::Lines(Some(0.5), None)),
+        ["show", n, "lines"] | ["show", "me", n, "lines"] => {
+            n.parse().ok().map(|n| Refinement::Lines(None, Some(n)))
+        }
+        ["only", "the", size, "ones" | "files"] | ["only", size, "ones" | "files"]
+            if matches!(*size, "big" | "biggest" | "large" | "largest" | "huge") =>
+        {
+            Some(Refinement::OnlyBig)
+        }
+        ["with" | "including" | "include", "hidden", "files" | "ones"]
+        | [
+            "with" | "including" | "include",
+            "the",
+            "hidden",
+            "files" | "ones",
+        ]
+        | ["show", "hidden", "files" | "ones", "too"] => Some(Refinement::Hidden),
+        ["reverse", pronoun] if it(pronoun) => Some(Refinement::Reverse),
+        ["reverse", "the", "order"] => Some(Refinement::Reverse),
+        ["do", pronoun, "recursively"] if it(pronoun) => Some(Refinement::Recursive),
+        ["recursively"] | ["in", "subfolders", "too"] | ["including", "subfolders"] => {
+            Some(Refinement::Recursive)
+        }
+        _ => None,
+    }
+}
+
+/// The last command changed as asked, and a few words saying how; `None` if it does not apply.
+fn refine(command: &str, change: &Refinement) -> Option<(String, &'static str)> {
+    let mut words: Vec<String> = command.split_whitespace().map(String::from).collect();
+    let program = words.first()?.clone();
+    // The value arguments (not options): for `ls -la src`, `src`.
+    let values: Vec<String> = words[1..]
+        .iter()
+        .filter(|w| !w.starts_with('-'))
+        .cloned()
+        .collect();
+    // ls options as one set of letters ("-la" + "-h" → "lah").
+    let ls_flags = |words: &[String]| -> String {
+        words[1..]
+            .iter()
+            .filter(|w| w.starts_with('-') && !w.starts_with("--"))
+            .flat_map(|w| w[1..].chars())
+            .collect()
+    };
+    let ls_with = |flags: String| -> String {
+        let mut line = format!("ls -{flags}");
+        for v in &values {
+            line.push(' ');
+            line.push_str(v);
+        }
+        line
+    };
+    match (program.as_str(), change) {
+        ("ls", Refinement::SortBy(key)) => {
+            let base: String = ls_flags(&words)
+                .chars()
+                .filter(|c| !"StrX".contains(*c))
+                .collect();
+            let base = if base.contains('l') {
+                base
+            } else {
+                format!("l{base}")
+            };
+            let (flags, how) = match *key {
+                "size" => (format!("{base}hS").replace("hh", "h"), "sorted by size"),
+                "time" => (format!("{base}t"), "sorted by time, newest first"),
+                _ => (base, "sorted by name"),
+            };
+            Some((ls_with(dedup(&flags)), how))
+        }
+        ("ls", Refinement::Hidden) => Some((
+            ls_with(dedup(&format!("{}a", ls_flags(&words)))),
+            "with hidden files",
+        )),
+        ("ls", Refinement::Reverse) => Some((
+            ls_with(dedup(&format!("{}r", ls_flags(&words)))),
+            "in reverse order",
+        )),
+        ("ls", Refinement::Recursive) => Some((
+            ls_with(dedup(&format!("{}R", ls_flags(&words)))),
+            "with subfolders",
+        )),
+        ("ls" | "find", Refinement::OnlyBig) => {
+            let dir = if program == "ls" {
+                values.first().cloned().unwrap_or_else(|| ".".to_string())
+            } else {
+                values.first().cloned().unwrap_or_else(|| ".".to_string())
+            };
+            Some((
+                format!("find {dir} -type f -size +100M"),
+                "only files over 100 MB",
+            ))
+        }
+        (_, Refinement::Lines(factor, exact)) => {
+            // The number after -n (head, tail, git log) or -c (ping).
+            let flag = if program == "ping" { "-c" } else { "-n" };
+            let i = words.iter().position(|w| w == flag)?;
+            let old: u32 = words.get(i + 1)?.parse().ok()?;
+            let new = match (factor, exact) {
+                (_, Some(n)) => *n,
+                (Some(f), None) => ((old as f64 * f).round() as u32).max(1),
+                (None, None) => old,
+            };
+            words[i + 1] = new.to_string();
+            let how = if new > old { "more" } else { "fewer" };
+            Some((words.join(" "), how))
+        }
+        _ => None,
+    }
+}
+
+/// Letters in order, each once ("lalh" → "lah").
+fn dedup(flags: &str) -> String {
+    let mut seen = String::new();
+    for c in flags.chars() {
+        if !seen.contains(c) {
+            seen.push(c);
+        }
+    }
+    seen
+}
+
+/// "sort it by size", "show more", "only the big ones", "with hidden files", "reverse it", "do it
+/// recursively": the last command with its options changed. Cyore's own rules on its own memory;
+/// only phrases that clearly refer to the last result are claimed ("sort by size" alone still
+/// goes to the model). Proposed, checked and confirmed like everything else.
+pub struct RefineTool;
+
+impl Tool for RefineTool {
+    fn name(&self) -> &str {
+        "refine"
+    }
+    fn help(&self) -> &str {
+        "sort it by size / show more / only the big ones / with hidden files: change the last command"
+    }
+    fn claims(&self, step: &str) -> bool {
+        refinement(step).is_some()
+    }
+    fn decide(&self, step: &str, memory: &Memory) -> Decision {
+        let (Some(change), Some(last)) = (refinement(step), memory.last()) else {
+            return Decision::Say("There is no earlier command to change yet.".to_string());
+        };
+        match refine(&last.command, &change) {
+            Some((command, how)) => Decision::Propose(Proposal {
+                command,
+                slots: last.slots.clone(),
+                why: format!("the same as before, {how}"),
+            }),
+            None => Decision::Say(format!(
+                "I can't do that with `{}`.",
+                crate::quoting::display(&last.command)
+            )),
+        }
     }
 }
 
@@ -2154,6 +2386,31 @@ mod tests {
     }
 
     #[test]
+    fn test_report_size() {
+        use crate::webtext::ReportSize;
+        assert_eq!(
+            report_size("give me a short report about rust"),
+            ReportSize::Short
+        );
+        assert_eq!(
+            report_size("write a detailed report on Alan Turing"),
+            ReportSize::Detailed
+        );
+        assert_eq!(
+            report_size("do deep research on black holes"),
+            ReportSize::Detailed
+        );
+        assert_eq!(
+            report_size("give me a report about the long march"),
+            ReportSize::Normal
+        );
+        assert_eq!(
+            report_topic("give me a short report about rust").as_deref(),
+            Some("rust")
+        );
+    }
+
+    #[test]
     fn test_report_topic() {
         for (step, topic) in [
             ("search about rust and give me a report", "rust"),
@@ -2183,7 +2440,9 @@ mod tests {
             assert_eq!(report_topic(step), None, "{step}");
         }
         match ReportTool.decide("give me a report about black holes", &Memory::default()) {
-            Decision::Report { proposal, topic } => {
+            Decision::Report {
+                proposal, topic, ..
+            } => {
                 assert_eq!(topic, "black holes");
                 assert!(
                     proposal.command.ends_with("search=black+holes"),
@@ -2213,6 +2472,60 @@ mod tests {
             "saved files",
         ] {
             assert_eq!(save_target(step), None, "{step}");
+        }
+    }
+
+    #[test]
+    fn test_refinements() {
+        let r =
+            |command: &str, step: &str| refine(command, &refinement(step).unwrap()).map(|(c, _)| c);
+        assert_eq!(
+            r("ls -la src", "sort it by size").as_deref(),
+            Some("ls -lahS src")
+        );
+        assert_eq!(
+            r("ls -la src", "now sort them by time").as_deref(),
+            Some("ls -lat src")
+        );
+        assert_eq!(r("ls -lt", "sort it by name").as_deref(), Some("ls -l"));
+        assert_eq!(
+            r("ls -l src", "with hidden files").as_deref(),
+            Some("ls -la src")
+        );
+        assert_eq!(r("ls -la", "reverse it").as_deref(), Some("ls -lar"));
+        assert_eq!(
+            r("ls -la src", "do it recursively").as_deref(),
+            Some("ls -laR src")
+        );
+        assert_eq!(
+            r("ls -la src", "only the big ones").as_deref(),
+            Some("find src -type f -size +100M")
+        );
+        assert_eq!(
+            r("head -n 20 log.txt", "show more").as_deref(),
+            Some("head -n 40 log.txt")
+        );
+        assert_eq!(
+            r("tail -n 20 log.txt", "show fewer lines").as_deref(),
+            Some("tail -n 10 log.txt")
+        );
+        assert_eq!(
+            r("git log --oneline -n 10", "show me 50 lines").as_deref(),
+            Some("git log --oneline -n 50")
+        );
+        assert_eq!(
+            r("ping -c 4 example.com", "more").as_deref(),
+            Some("ping -c 8 example.com")
+        );
+        assert_eq!(r("df -h", "show more"), None);
+        // Not follow-ups: left to the model.
+        for step in [
+            "sort by size",
+            "sort the files by size",
+            "show more files in src",
+            "hidden files",
+        ] {
+            assert_eq!(refinement(step), None, "{step}");
         }
     }
 
@@ -2475,6 +2788,7 @@ mod tests {
             Box::new(FollowUpTool),
             Box::new(ReportTool),
             Box::new(SaveTool),
+            Box::new(RefineTool),
             Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),

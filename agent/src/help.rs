@@ -81,7 +81,9 @@ In your own shell: add  eval \"$(cyore --shell-init zsh)\"  to ~/.zshrc (or bash
 Understand before you run: answer ? at \"Run this?\" (or type explain ls -la, or \"what does
   df -h do\") to see what each part of the command does.
 Follow-ups: after a command, \"now the same for docs\" or \"what about src?\" runs it again with the
-  new folder, file or word (Cyore remembers the last command; you still answer y).
+  new folder, file or word; \"sort it by size\" (time, name), \"show more\" / \"show fewer\" /
+  \"show 50 lines\", \"only the big ones\", \"with hidden files\", \"reverse it\", \"do it
+  recursively\" change its options (Cyore remembers the last command; you still answer y).
 Mistakes: a mistyped program is read as the one it was meant to be (gti status → git status,
   sl → ls); after a command fails on a wrong file name, type fix to get it with the right one.
 Save the last output (a report, a listing): save it to report.txt, or in one go: give me a
@@ -150,6 +152,7 @@ What you can do:
   google rust programming              (a search verb plus web, internet, online, wikipedia or
                                        google; \"search src for TODO\" stays a local search)
   give me a report about black holes · search about \"rust\" and give me a report · research X
+  a short report about X (3 sentences) · a detailed report on X (9 sentences, more facts)
                                        a report: summary, key facts and sections of the Wikipedia
                                        article, made by Cyore's own summary (no AI)
   who was Napoleon · tell me about black holes   questions about the world go to Wikipedia too

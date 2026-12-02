@@ -143,6 +143,11 @@ apply:
   "again for ~/Downloads" propose the last command with the new value in the slot that fits (a
   file name in `file`, otherwise `dir`, or the only one); for a typed command, its last argument.
   Greetings and thanks get a short answer and never become a command.
+  Option follow-ups (`RefineTool`): "sort it by size|time|name", "show more|fewer", "show 50
+  lines", "only the big ones" (→ `find <dir> -type f -size +100M`), "with hidden files",
+  "reverse it", "do it recursively" change the last command's options (`ls`, `head`/`tail -n`,
+  `git log -n`, `ping -c`). Only phrases that refer to the last result are claimed ("sort by
+  size" alone still goes to the model).
 - **Mistakes** (like thefuck, but it only proposes): a mistyped program name is read as the
   allowed program one edit away (`gti status` → `git status`, `sl` → `ls`), only when the letters
   are swapped or the rest looks like a command (an option, a path, a real subcommand), with the

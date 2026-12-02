@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Follow-ups that change options: "sort it by size", "show more", "show 50 lines", "only the big
+  ones", "with hidden files", "reverse it", "do it recursively".
+- Report sizes: "a short report" (3 sentences), "a detailed report" (9 sentences, more facts and
+  sections). Reports now skip the captions and map notes before an article's opening.
 - `save it to report.txt` (or "… and save it to x.txt"): the last output, such as a report, goes
   to a new file after `y`; never overwrites, never into system folders. Reports also skip the
   notes above an article ("… redirect here") and pronunciation brackets.

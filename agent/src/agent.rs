@@ -23,7 +23,7 @@ use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, FollowUpTool,
     GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool,
-    ReportTool, SaveTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
+    RefineTool, ReportTool, SaveTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -241,7 +241,7 @@ pub struct Agent<'r> {
     /// The help text, also the answer to "what can you do?".
     help: String,
     /// Set while a report request runs: the fetched page becomes a report on this topic.
-    report_topic: Option<String>,
+    report_topic: Option<(String, crate::webtext::ReportSize)>,
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
     #[cfg_attr(not(unix), allow(dead_code))]
     history: Vec<String>,
@@ -270,6 +270,8 @@ impl<'r> Agent<'r> {
             Box::new(ReportTool),
             // "save it to report.txt": the last output to a new file (asks y, never overwrites).
             Box::new(SaveTool),
+            // "sort it by size", "show more": the last command with its options changed.
+            Box::new(RefineTool),
             // "explain ls -la": prints what it does, runs nothing.
             Box::new(crate::explain::ExplainTool),
             // "filter firefox": lines of the last output, like `| grep`; runs nothing.
@@ -739,8 +741,12 @@ impl<'r> Agent<'r> {
                 }
                 Decision::Propose(proposal) => self.act(&proposal, input, out)?,
                 Decision::Save(file) => self.save_output(&file, input, out)?,
-                Decision::Report { proposal, topic } => {
-                    self.report_topic = Some(topic);
+                Decision::Report {
+                    proposal,
+                    topic,
+                    size,
+                } => {
+                    self.report_topic = Some((topic, size));
                     let ok = self.act(&proposal, input, out)?;
                     self.report_topic = None;
                     ok
@@ -889,7 +895,7 @@ impl<'r> Agent<'r> {
             // A report request: the fetched article becomes a report (Cyore's own summary).
             let result = match (&self.report_topic, result) {
                 (
-                    Some(topic),
+                    Some((topic, size)),
                     RunOutcome::Finished {
                         code: Some(0),
                         stdout,
@@ -900,7 +906,7 @@ impl<'r> Agent<'r> {
                     RunOutcome::Finished {
                         code: Some(0),
                         stdout: Captured {
-                            text: crate::webtext::make_report(&stdout.text, topic, &url),
+                            text: crate::webtext::make_report(&stdout.text, topic, &url, *size),
                             ..Captured::default()
                         },
                         stderr,
