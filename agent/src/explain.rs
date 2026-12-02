@@ -162,6 +162,13 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ),
     ("ip", "addr", "the network addresses of this machine"),
     ("ip", "route", "where network traffic is sent"),
+    ("ip", "link", "the network cards and whether each is up"),
+    (
+        "grep",
+        "-c",
+        "count the matching lines instead of showing them",
+    ),
+    ("date", "+%Z", "only the time zone"),
     ("getent", "hosts", "look up a host name"),
     (
         "cp",

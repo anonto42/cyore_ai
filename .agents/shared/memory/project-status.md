@@ -204,6 +204,19 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Six more intents (add-more-intents-2, 2026-12-02)
+
+- network_interfaces (ip link; "network interfaces" stays ip_addresses: validator overlap, own
+  dev sentence reworded before use), dns_servers, current_shell, timezone, count_matches,
+  find_dirs_by_name (new `dirname` pool: file globs taught it wrong; "build"/"vendor" are dir
+  test values, so not trainable). os_release not added: overlaps os_info test "which linux is
+  installed on this box".
+- Dev (422): first build (pattern pool) default pair 94.8/91.0; with dirname pool 93.6/91.7
+  (kept: fixes "find folders named X"); joint→transformer 95.0/91.7.
+- Test: tenth look after the first build: pair 66.4/63.0; eleventh look after the dirname fix
+  (the fix came from a probe, not the test): pair 64.9/62.1, joint 65.4/63.0. 211 sentences.
+- Known: "find folders named build" → missing value (build is a known word); quotes work.
+
 ## Owner's decision: everything Cyore's own (2026-12-02)
 
 - No outside providers or models of any kind: no cloud AI, no Ollama/llama.cpp local LLM, no

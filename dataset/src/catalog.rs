@@ -206,6 +206,26 @@ pub const POOLS: &[SlotPool] = &[
         ],
         test: &["*.go", "*.png", "*.yml", "*.c", "*.mp3", "*.zip"],
     },
+    // Folder names for "find folders named X" (add-more-intents-2): plain words, unlike the file
+    // patterns above, so the model learns that a bare word there is a name to search for.
+    SlotPool {
+        name: "dirname",
+        train: &[
+            "node_modules",
+            "target",
+            "dist",
+            "cache",
+            "packages",
+            "tmp",
+            "deps",
+            "assets",
+            "fonts",
+            "venv",
+            "snapshots",
+            "migrations",
+        ],
+        test: &["out", "bin", "lib", "fixtures", "static", "coverage"],
+    },
     SlotPool {
         name: "text",
         train: &[
@@ -1925,6 +1945,135 @@ pub const INTENTS: &[Intent] = &[
             "list my stashes",
             "do I have anything stashed",
             "show the stash list",
+        ],
+    },
+    // ----- System and search extras (add-more-intents-2) -----
+    // Held-out sentences (tests, dev) were written first, before the phrasings.
+    Intent {
+        name: "network_interfaces",
+        command: Some("ip link"),
+        phrasings: &[
+            "do: (show [me]|list|display) [all] [(my|the)] network (cards|adapters)",
+            "ask: (which|what) network (cards|adapters) (do i have|are there|does this (machine|computer) have)",
+            "ask: (is|are) [my] (network|ethernet|wifi) (card|adapter|link|port) (up|down)",
+            "[the] (network|ethernet) (adapters|link status)",
+            "ip link",
+            "do: (check|show) [the] (link|interface) status",
+        ],
+        tests: &[
+            "which NICs does this box have",
+            "enumerate the network hardware",
+            "is my ethernet port up or down",
+        ],
+        dev: &[
+            "show my network adapters",
+            "what network cards do I have",
+            "show the link status",
+        ],
+    },
+    Intent {
+        name: "dns_servers",
+        command: Some("cat /etc/resolv.conf"),
+        phrasings: &[
+            "ask: (which|what) (dns|name) servers (am i using|do i use|does this (machine|computer) use)",
+            "do: (show [me]|list|display) [(my|the)] (dns servers|dns settings|name servers|resolver settings|nameservers)",
+            "ask: what is my (dns server|nameserver|resolver)",
+            "[(my|the)] (dns servers|dns configuration|resolver configuration|nameservers)",
+            "do: (check|show) [the] resolv.conf",
+        ],
+        tests: &[
+            "who resolves my domain names",
+            "where do my DNS queries go",
+            "print the resolver config",
+        ],
+        dev: &[
+            "which dns servers am I using",
+            "show my dns settings",
+            "what is my nameserver",
+        ],
+    },
+    Intent {
+        name: "current_shell",
+        command: Some("printenv SHELL"),
+        phrasings: &[
+            "ask: (which|what) shell (am i using|do i use|is this|am i (in|running))",
+            "do: (show [me]|print|tell me) [(my|the)] (current|login|default) shell",
+            "ask: (is this|am i using) (bash|zsh|fish) or (bash|zsh|fish)",
+            "[(my|the)] (current|login|default) shell",
+            "ask: what is my (shell|default shell|login shell)",
+        ],
+        tests: &[
+            "what's my terminal's shell program",
+            "find out which shell I log in with",
+            "is this zsh?",
+        ],
+        dev: &[
+            "which shell am I using",
+            "show my login shell",
+            "what is my default shell",
+        ],
+    },
+    Intent {
+        name: "timezone",
+        command: Some("date +%Z"),
+        phrasings: &[
+            "ask: (which|what) (time zone|timezone) (am i in|is this [machine]|is set|is (this|the) (computer|system) (in|using))",
+            "do: (show [me]|print|tell me) [the] [current] (time zone|timezone)",
+            "ask: what is [my] [the] (time zone|timezone)",
+            "[the] [current] (time zone|timezone) [setting]",
+            "ask: (is|am) (this|i) in (utc|gmt)",
+        ],
+        tests: &[
+            "which zone is the clock set to",
+            "are we on UTC here",
+            "tell me the machine's tz",
+        ],
+        dev: &[
+            "what time zone am I in",
+            "show the timezone",
+            "what is the time zone setting",
+        ],
+    },
+    Intent {
+        name: "count_matches",
+        command: Some("grep -c {text} {file}"),
+        phrasings: &[
+            "ask: how many (times|lines) (does|do) {text} (appear|occur|show up) in {file}",
+            "do: count [the] (lines|times|occurrences|matches) (with|of|containing|that contain) {text} in {file}",
+            "ask: how many lines in {file} (contain|mention|have) {text}",
+            "ask: how often (does|do) {text} (appear|occur) in {file}",
+            "[the] number of (lines|matches|occurrences) (with|of) {text} in {file}",
+        ],
+        tests: &[
+            "tally the lines of {file} that say {text}",
+            "in {file}, how frequently is {text} used",
+            "give me a count of {text} matches inside {file}",
+        ],
+        dev: &[
+            "how many times does {text} appear in {file}",
+            "count lines containing {text} in {file}",
+            "how often does {text} occur in {file}",
+        ],
+    },
+    Intent {
+        name: "find_dirs_by_name",
+        command: Some("find {dir=.} -type d -name {dirname}"),
+        phrasings: &[
+            "do: (find|locate|search for) [all] [the] (folders|directories|dirs) (named|called) {dirname} [in {dir}]",
+            "ask: where (is|are) the (folder|folders|directory|directories) (named|called) {dirname} [in {dir}]",
+            "ask: (is there|are there) (a|any) (folder|folders|directory|directories) (named|called) {dirname} [in {dir}]",
+            "[all] (folders|directories|dirs) (named|called) {dirname} [in {dir}]",
+            "do: (look|search) for [a] (folder|directory) (named|called) {dirname} [in {dir}]",
+        ],
+        tests: &[
+            "where can I find a directory with the name {dirname}",
+            "track down every {dirname} folder below {dir}",
+            "any dirs called {dirname} around here?",
+        ],
+        dev: &[
+            "find folders named {dirname}",
+            "where is the directory called {dirname} in {dir}",
+            "locate directories named {dirname}",
         ],
     },
     // ----- About Cyore itself -----

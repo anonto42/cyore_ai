@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Six more kinds of requests (65 in all): network adapters and link status (`ip link`), DNS
+  servers, the current shell, the time zone (`date +%Z`), counting matches in a file
+  (`grep -c`), and finding folders by name (`find -type d -name`). Test (211 sentences): default
+  pair 64.9% / 62.1%.
 - Follow-ups that change options: "sort it by size", "show more", "show 50 lines", "only the big
   ones", "with hidden files", "reverse it", "do it recursively".
 - Report sizes: "a short report" (3 sentences), "a detailed report" (9 sentences, more facts and

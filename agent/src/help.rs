@@ -39,7 +39,7 @@ Every command is shown first and runs only after you answer y. help safety",
         keywords: &["requests", "english", "sentences"],
         summary: "asking in plain English",
         text: "Asking in plain English
-What it does: turns a sentence into one of 59 kinds of commands (files, disk, memory, processes,
+What it does: turns a sentence into one of 65 kinds of commands (files, disk, memory, processes,
   network settings, git) and fills in the names you mention.
 How it works: a small model built into Cyore reads the sentence (the transformer by default, or
   --brain joint). It never runs anything itself: it only proposes a command.
@@ -52,7 +52,7 @@ Examples:
 Typos: a misspelled word of 6+ letters is read as the known word one letter away
   (\"comands\" → \"commands\"); the reason line says so. Names are never changed.
 If it doesn't work: it says \"not sure\" and lists its best guesses: rephrase, type the command
-  yourself, or try --brain transformer. It cannot do what is not in its 59 kinds (copy, move,
+  yourself, or try --brain transformer. It cannot do what is not in its 65 kinds (copy, move,
   delete, install): those are refused. Say \"what can you do\" for the full list.",
     },
     Topic {
