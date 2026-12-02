@@ -711,20 +711,17 @@ single close name that exists.
 - **WHEN** `cat Cargo.tml` failed and the folder has `Cargo.toml`, and the user types `fix`
 - **THEN** the agent proposes `cat Cargo.toml`
 
-### Requirement: Local AI conversation
-When a local AI server is running on this machine and not switched off, a request Cyore's own model
-cannot turn into a command, or a request starting with `ai`, SHALL be sent to it with the current
-folder, the allowed programs and the recent conversation. Its text SHALL be shown; a command in
-its reply SHALL be checked and run only after `y`. Only loopback hosts SHALL be contacted.
+### Requirement: Follow-ups
+A request such as "now the same for X" or "what about X" SHALL propose the last command with X in
+place of its value, checked and confirmed like any other proposal.
 
-#### Scenario: Conversation with a command
-- **WHEN** the user types `ai how big is my code folder` and the local AI replies with `du -sh src`
-- **THEN** the agent shows the AI's words, proposes `du -sh src`, and runs it only after `y`
+#### Scenario: Same for another folder
+- **WHEN** the last command was `du -sh agent` and the user types `now the same for dataset`
+- **THEN** the agent proposes `du -sh dataset`
 
-#### Scenario: AI cannot bypass safety
-- **WHEN** the local AI replies with `rm -rf ~/Downloads`
-- **THEN** the agent refuses it before asking anything
+### Requirement: Greetings are not commands
+Greetings and thanks SHALL get a short answer from Cyore and SHALL NOT be proposed as commands.
 
-#### Scenario: No local AI
-- **WHEN** no local AI is running and the model is unsure
-- **THEN** the agent gives its usual "not sure" answer
+#### Scenario: Hi there
+- **WHEN** the user types `hi there`
+- **THEN** the agent says hello and proposes nothing

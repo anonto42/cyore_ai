@@ -20,7 +20,6 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      panics on bad model output or a failed command.
 
 5. **Network Access Only Through the Web Tool:**
-   - (A local AI server on 127.0.0.1 is not the internet; see rule 8.)
    - The only program that may reach the internet is `lightpanda`, and only as
      `lightpanda <WEB_FLAGS> <one http(s) URL>` (`agent/src/safety.rs`). `WEB_FLAGS` must keep
      `--obey-robots` (respect each site's robots.txt) and `--block-private-networks` (no LAN,
@@ -61,23 +60,16 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      init, bench, metadata, version). Never install, publish, login, clean, update, add, remove.
      `cargo run`/`test` run the project's own code: the user typed it and confirms it.
 
-8. **Local AI (`llm.rs`, add-local-ai):**
-   - Only a server on this machine (127.0.0.1, localhost, ::1) may be contacted; `is_local` is
-     checked before every connection. No cloud AI, no API keys.
-   - A command written by the AI is untrusted text: it goes through `safety::check` (allowlist,
-     blocklist, argument rules, no shell syntax) and needs `y`, with no exemption. It gets no
-     slots, so every argument rule applies to the whole command.
-
-9. **Suggest Mode (`--suggest`, Ctrl+G):**
+8. **Suggest Mode (`--suggest`, Ctrl+G):**
    - Prints the checked command for the user's own shell and runs nothing. The same tools and
      `safety::check` decide it (refusals print the reason, exit 1); arguments are single-quoted
      for the shell where needed, so no value is globbed or split. The user sees the line at their
      prompt and runs it with Enter: that is the confirmation. Built-ins are not suggested.
 
-10. **Shell Mode Keeps Every Rule:**
+9. **Shell Mode Keeps Every Rule:**
    - A command the user types (`CommandTool`) skips the model but not `safety::check` or the
      `y`. `cd` runs no program and only changes the folder the runner starts commands in.
 
-11. **No Secrets in the Repo:**
+10. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

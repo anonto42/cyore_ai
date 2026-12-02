@@ -31,11 +31,6 @@ pub enum Decision {
     /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
     /// questions such as "what can you do?" (the model's `about_cyore` intent).
     Help,
-    /// Ask the local AI (llm.rs), if one is running; otherwise say `otherwise` (add-local-ai).
-    AskAi {
-        request: String,
-        otherwise: String,
-    },
     Quit,
 }
 
@@ -303,7 +298,7 @@ impl Tool for FixTool {
 }
 
 /// Greetings and thanks are conversation, never a command: the joint model once read "hi there"
-/// as `git branch` (0.84). With a local AI they go to it; without, Cyore says hello.
+/// as `git branch` (0.84). Cyore answers them itself.
 pub struct GreetingTool;
 
 const GREETINGS: &[&str] = &[
@@ -333,7 +328,7 @@ impl Tool for GreetingTool {
         "greeting"
     }
     fn help(&self) -> &str {
-        "hi / thanks: say hello (with a local AI, it answers)"
+        "hi / thanks: say hello"
     }
     fn claims(&self, step: &str) -> bool {
         let step = step.trim().trim_end_matches([',', '!', '.', '?']);
@@ -342,46 +337,161 @@ impl Tool for GreetingTool {
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
         let lower = step.to_ascii_lowercase();
-        let otherwise = if lower.contains("thank") || lower.contains("cheers") {
-            "You're welcome! Anything else?"
-        } else if lower.contains("how are you") {
-            "I'm fine, thanks! Tell me what you want to do in the terminal, or type help."
-        } else {
-            "Hello! I turn plain English into terminal commands: try \"how much disk space is left\" or \"show the files in src\", or type help."
-        };
-        Decision::AskAi {
-            request: step.to_string(),
-            otherwise: otherwise.to_string(),
-        }
+        Decision::Say(
+            if lower.contains("thank") || lower.contains("cheers") {
+                "You're welcome! Anything else?"
+            } else if lower.contains("how are you") {
+                "I'm fine, thanks! Tell me what you want to do in the terminal, or type help."
+            } else {
+                "Hello! I turn plain English into terminal commands: try \"how much disk space is left\" or \"show the files in src\", or type help."
+            }
+            .to_string(),
+        )
     }
 }
 
-/// `ai <anything>`: talk to the local AI directly (llm.rs), for conversation or anything Cyore's
-/// own model does not know. Its commands are checked and confirmed like every other.
-pub struct AiTool;
+/// Openings of a follow-up that reuses the last command with a new value.
+const FOLLOW_UP_STARTS: &[&str] = &[
+    "now do the same for",
+    "now do the same in",
+    "now the same for",
+    "now the same in",
+    "do the same for",
+    "do the same in",
+    "do the same with",
+    "the same for",
+    "the same in",
+    "same for",
+    "same in",
+    "same with",
+    "and the same for",
+    "now for",
+    "again for",
+    "again in",
+    "again with",
+    "what about",
+    "how about",
+    "and for",
+    "and in",
+    "now in",
+];
 
-/// What to say when there is no local AI.
-pub const NO_AI: &str = "There is no local AI to talk to. Install Ollama (https://ollama.com), then pull a model, e.g. `ollama pull qwen2.5-coder:3b`; Cyore finds it by itself. More: help ai";
+/// The new value in a follow-up ("now the same for docs" → `docs`), if `step` is one: one value
+/// after the opening (a quoted value may have spaces).
+pub fn follow_up_value(step: &str) -> Option<String> {
+    let step = step.trim().trim_end_matches(['?', '!', '.']);
+    let rest = FOLLOW_UP_STARTS
+        .iter()
+        .find_map(|start| after_prefix(step, start))?;
+    let quoted = crate::quoting::extract(rest).ok()?;
+    let words: Vec<&str> = quoted.text.split_whitespace().collect();
+    let [word] = words.as_slice() else {
+        return None;
+    };
+    let value = quoted
+        .values
+        .iter()
+        .find(|(stand_in, _)| stand_in == word)
+        .map_or(word.to_string(), |(_, v)| v.clone());
+    // "what about it" / "how about now" are not values.
+    let lower = value.to_ascii_lowercase();
+    (!FUNCTION_WORDS.contains(&lower.as_str()) && lower != "that").then_some(value)
+}
 
-impl Tool for AiTool {
+/// "now the same for docs", "what about src?": the last command again with a new value. The
+/// value replaces the slot that fits it (a file name for a `file`, otherwise the folder or the
+/// only value); for a typed command without slots, its last argument. Cyore's own memory of the
+/// conversation, no AI: it only proposes, and `y` is needed as always.
+pub struct FollowUpTool;
+
+impl Tool for FollowUpTool {
     fn name(&self) -> &str {
-        "ai"
+        "follow-up"
     }
     fn help(&self) -> &str {
-        "ai <anything>: talk to the local AI (Ollama), if installed; its commands are checked and need y"
+        "now the same for <x> / what about <x>: the last command again with a new folder, file or word"
     }
     fn claims(&self, step: &str) -> bool {
-        after_prefix(step.trim(), "ai").is_some()
+        follow_up_value(step).is_some()
     }
-    fn decide(&self, step: &str, _: &Memory) -> Decision {
-        match after_prefix(step.trim(), "ai").filter(|r| !r.is_empty()) {
-            Some(request) => Decision::AskAi {
-                request: request.to_string(),
-                otherwise: NO_AI.to_string(),
-            },
-            None => Decision::Say("Usage: ai <anything>, e.g. ai why is my disk full?".to_string()),
+    fn decide(&self, step: &str, memory: &Memory) -> Decision {
+        let Some(value) = follow_up_value(step) else {
+            return Decision::Say("Usage: now the same for <folder or file>".to_string());
+        };
+        let Some(last) = memory.last() else {
+            return Decision::Say(
+                "There is no earlier command to do the same with yet.".to_string(),
+            );
+        };
+        let looks_like_file = value.rsplit_once('.').is_some_and(|(name, ext)| {
+            !name.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        // Which slot gets the new value: a file name goes to `file`, anything else to `dir`,
+        // else the only slot there is.
+        let slot = if looks_like_file && last.slots.contains_key("file") {
+            Some("file")
+        } else if last.slots.contains_key("dir") && !looks_like_file {
+            Some("dir")
+        } else if last.slots.len() == 1 {
+            last.slots.keys().next().map(String::as_str)
+        } else {
+            None
+        };
+        let spaced = value.replace(' ', &crate::safety::ARG_SPACE.to_string());
+        let mut words: Vec<String> = last.command.split_whitespace().map(String::from).collect();
+        let mut slots = last.slots.clone();
+        match slot {
+            Some(slot) => {
+                let old = last.slots[slot].replace(' ', &crate::safety::ARG_SPACE.to_string());
+                match words.iter().rposition(|w| *w == old) {
+                    Some(i) => words[i] = spaced,
+                    None => {
+                        return Decision::Say(format!(
+                            "I can't find the {slot} to change in `{}`.",
+                            crate::quoting::display(&last.command)
+                        ));
+                    }
+                }
+                slots.insert(slot.to_string(), value.clone());
+            }
+            // No slot: a typed command, or a model command with its default value left out
+            // (`ls -la` for "show the files"): change or add the last argument.
+            None if last.slots.is_empty() => {
+                match words
+                    .iter()
+                    .rposition(|w| !w.starts_with('-'))
+                    .filter(|&i| i > 0)
+                {
+                    Some(i)
+                        if words.len() > 1
+                            && i == words.len() - 1
+                            && !is_subcommand(&words[0], &words[i]) =>
+                    {
+                        words[i] = spaced
+                    }
+                    _ => words.push(spaced),
+                }
+            }
+            None => {
+                return Decision::Say(format!(
+                    "`{}` has several values; say which, e.g. type the whole request again.",
+                    crate::quoting::display(&last.command)
+                ));
+            }
         }
+        Decision::Propose(Proposal {
+            command: words.join(" "),
+            slots,
+            why: format!("the same as before, with {value}"),
+        })
     }
+}
+
+/// Is `word` a subcommand of `program` (`git status`), not a value?
+fn is_subcommand(program: &str, word: &str) -> bool {
+    SUBCOMMANDS
+        .iter()
+        .any(|(p, subs)| *p == program && subs.contains(&word))
 }
 
 pub struct QuitTool;
@@ -1526,30 +1636,19 @@ impl Tool for ModelTool {
                     ),
                 })
             }
-            // Cyore's own model has no command: a local AI (if one runs) gets the request, with
-            // this message as the answer when there is none.
             (None, Some(reason)) if reason.starts_with("not sure") => {
                 let guesses: Vec<String> = p
                     .top
                     .iter()
                     .map(|(intent, prob)| format!("{intent} ({prob:.2})"))
                     .collect();
-                Decision::AskAi {
-                    request: step.to_string(),
-                    otherwise: format!(
-                        "I'm not sure what you mean. My best guesses: {}. Could you rephrase?",
-                        guesses.join(", ")
-                    ),
-                }
+                Decision::Say(format!(
+                    "I'm not sure what you mean. My best guesses: {}. Could you rephrase?",
+                    guesses.join(", ")
+                ))
             }
-            (None, Some(reason)) => Decision::AskAi {
-                request: step.to_string(),
-                otherwise: format!("I can't do that: {reason}."),
-            },
-            (None, None) => Decision::AskAi {
-                request: step.to_string(),
-                otherwise: "I can't do that.".to_string(),
-            },
+            (None, Some(reason)) => Decision::Say(format!("I can't do that: {reason}.")),
+            (None, None) => Decision::Say("I can't do that.".to_string()),
         }
     }
 }
@@ -1801,10 +1900,73 @@ mod tests {
         ] {
             assert!(!GreetingTool.claims(step), "{step}");
         }
+        assert!(
+            matches!(GreetingTool.decide("thanks", &Memory::default()), Decision::Say(t) if t.starts_with("You're welcome"))
+        );
+    }
+
+    #[test]
+    fn test_follow_ups() {
+        use crate::memory::{Entry, Outcome};
+        assert_eq!(
+            follow_up_value("now the same for docs").as_deref(),
+            Some("docs")
+        );
+        assert_eq!(follow_up_value("what about src?").as_deref(), Some("src"));
+        assert_eq!(
+            follow_up_value("again for \"My Files\"").as_deref(),
+            Some("My Files")
+        );
+        assert_eq!(follow_up_value("what about it"), None);
+        assert_eq!(follow_up_value("what about the files in src"), None);
+        let mut memory = Memory::default();
+        let propose = |step: &str, memory: &Memory| match FollowUpTool.decide(step, memory) {
+            Decision::Propose(p) => (p.command, p.slots),
+            other => panic!("{step}: {other:?}"),
+        };
         assert!(matches!(
-            GreetingTool.decide("hi", &Memory::default()),
-            Decision::AskAi { .. }
+            FollowUpTool.decide("what about src", &memory),
+            Decision::Say(_)
         ));
+        memory.remember(Entry {
+            command: "ls -la src".into(),
+            slots: BTreeMap::from([("dir".to_string(), "src".to_string())]),
+            outcome: Outcome::Ran(Some(0)),
+        });
+        let (command, slots) = propose("now the same for docs", &memory);
+        assert_eq!(command, "ls -la docs");
+        assert_eq!(slots["dir"], "docs");
+        // A search: the new word goes to the folder unless it looks like a file name.
+        memory.remember(Entry {
+            command: "grep -rn TODO src".into(),
+            slots: BTreeMap::from([
+                ("text".to_string(), "TODO".to_string()),
+                ("dir".to_string(), "src".to_string()),
+            ]),
+            outcome: Outcome::Ran(Some(0)),
+        });
+        assert_eq!(
+            propose("what about agent", &memory).0,
+            "grep -rn TODO agent"
+        );
+        // A typed command: its last argument; a command without one gets it added.
+        for (last, follow, expected) in [
+            ("du -sh target", "same for docs", "du -sh docs"),
+            ("ls -la", "what about src", "ls -la src"),
+            (
+                "wc -l Cargo.toml",
+                "what about README.md",
+                "wc -l README.md",
+            ),
+            ("git status", "what about src", "git status src"),
+        ] {
+            memory.remember(Entry {
+                command: last.into(),
+                slots: BTreeMap::new(),
+                outcome: Outcome::Ran(Some(0)),
+            });
+            assert_eq!(propose(follow, &memory).0, expected, "{last} + {follow}");
+        }
     }
 
     #[test]
@@ -2063,7 +2225,7 @@ mod tests {
             Box::new(crate::explain::ExplainTool),
             Box::new(FilterTool),
             Box::new(FixTool),
-            Box::new(AiTool),
+            Box::new(FollowUpTool),
             Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),

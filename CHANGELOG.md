@@ -6,11 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
-- Talk to a local AI (optional): with Ollama installed, what Cyore's own model cannot answer,
-  chat, and `ai <anything>` go to the local model, which remembers the last 6 exchanges. Its
-  commands are checked and need `y` like every other; only 127.0.0.1 is contacted.
-- Greetings and thanks ("hi there", "thanks!") get a friendly answer (or go to the local AI)
-  instead of being guessed as a command ("hi there" was once read as `git branch`).
+- Follow-ups: "now the same for docs" or "what about src?" proposes the last command again with
+  the new folder, file or word. Cyore's own memory of the conversation, no AI.
+- Greetings and thanks ("hi there", "thanks!") get a short answer instead of being guessed as a
+  command ("hi there" was once read as `git branch`).
 - Mistakes: `gti status` is read as `git status` (and says so); after a command fails on a
   wrong file name, `fix` proposes it with the name that exists (`Cargo.tml` → `Cargo.toml`).
 - Ctrl+G in your own zsh or bash: `eval "$(cyore --shell-init zsh)"`, type a request at your

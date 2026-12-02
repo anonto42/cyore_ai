@@ -48,7 +48,6 @@ pub const RESERVED_WORDS: &[&str] = &[
 ];
 /// Prefixes that tools own; a shortcut phrase may not start with one.
 pub const RESERVED_PREFIXES: &[&str] = &[
-    "ai",
     "cd",
     "explain",
     "filter",

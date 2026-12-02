@@ -80,6 +80,8 @@ In your own shell: add  eval \"$(cyore --shell-init zsh)\"  to ~/.zshrc (or bash
   edit or run with Enter (cyore --suggest <request> prints it).
 Understand before you run: answer ? at \"Run this?\" (or type explain ls -la, or \"what does
   df -h do\") to see what each part of the command does.
+Follow-ups: after a command, \"now the same for docs\" or \"what about src?\" runs it again with the
+  new folder, file or word (Cyore remembers the last command; you still answer y).
 Mistakes: a mistyped program is read as the one it was meant to be (gti status → git status,
   sl → ls); after a command fails on a wrong file name, type fix to get it with the right one.
 Filter the last output like | grep: run ps aux, then filter firefox (filter -v drops lines).
@@ -219,23 +221,6 @@ How it works: saved in ~/.config/cyore/shortcuts.txt. A command is saved only if
   history     the last 20 commands and what happened to each (ok, declined, failed…)
   again       propose the last command again (also: repeat, !!); you confirm it again
 History lasts until you quit.",
-    },
-    Topic {
-        name: "ai",
-        keywords: &["ai", "ollama", "llm", "chat", "conversation"],
-        summary: "talking to a local AI (optional)",
-        text: "Local AI: conversation, for what Cyore's own model does not know (optional)
-What it does: when Cyore's small model has no command for a request (unsure, out of scope,
-  chat such as \"hi\" or \"why is my build slow\"), or you type ai <anything>, the request goes
-  to a local AI model, with your folder, the allowed programs and the last 6 exchanges, so
-  follow-ups like \"now the same for src\" work.
-How to get it: install Ollama (https://ollama.com) and pull a model, e.g.
-  ollama pull qwen2.5-coder:3b     (about 2 GB; needs about 4 GB of free memory)
-  Cyore finds it by itself; --ai MODEL picks one, --no-ai switches it off.
-Safety: only a server on this machine is contacted (127.0.0.1): nothing you type leaves the
-  computer. A command from the AI is a proposal like any other: the allowlist, blocklist and
-  no-shell rules apply, and it runs only after your y.
-Without it: everything else works as before; Cyore's own answers (\"not sure\") are shown.",
     },
     Topic {
         name: "brains",

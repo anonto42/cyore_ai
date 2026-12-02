@@ -204,6 +204,14 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Owner's decision: everything Cyore's own (2026-12-02)
+
+- No outside providers or models of any kind: no cloud AI, no Ollama/llama.cpp local LLM, no
+  AI-written training data (paraphrases). Everything is Cyore's own code and its own small
+  models, for low resource use. The optional local-AI client (add-local-ai, c590ad5) was removed.
+- Conversation is Cyore's own: greetings (GreetingTool), follow-ups that reuse the last command
+  with a new value (FollowUpTool), help topics, explain, fix, filter.
+
 ## NL2Bash phrasings experiment (2026-12-02, not kept)
 
 - NL2Bash data (github.com/TellinaTool/nl2bash, `data/bash` MIT-licensed since 2020; code GPL-3)
