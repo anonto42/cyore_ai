@@ -29,6 +29,9 @@ Options:
   --timeout SECS     Kill a command after this many seconds [default: 10]
   --dry-run          Show commands but never run them (shortcuts are not saved)
   --suggest          Print the checked command for your own shell and exit; runs nothing
+  --ai MODEL         Local AI model for conversation (Ollama), e.g. qwen2.5-coder:3b
+                     [default: the first installed one; none installed = Cyore alone]
+  --no-ai            Never talk to a local AI
   --shell-init SHELL Print the Ctrl+G key binding for zsh or bash:
                      eval \"$(cyore --shell-init zsh)\" in ~/.zshrc
   --shortcuts FILE   Where `teach` saves shortcuts
@@ -44,6 +47,10 @@ struct Options {
     shortcuts: Option<PathBuf>,
     /// `--suggest`: print the checked command for the user's own shell, run nothing.
     suggest: bool,
+    /// `--ai MODEL`: which local AI model to talk to (default: the first installed).
+    ai_model: Option<String>,
+    /// `--no-ai`: never talk to a local AI.
+    no_ai: bool,
     /// `--shell-init zsh|bash`: print the Ctrl+G key binding.
     shell_init: Option<String>,
     request: Vec<String>,
@@ -98,6 +105,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         dry_run: false,
         shortcuts: None,
         suggest: false,
+        ai_model: None,
+        no_ai: false,
         shell_init: None,
         request: Vec::new(),
     };
@@ -113,6 +122,16 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--help" | "-h" => return Ok(None),
             "--dry-run" => o.dry_run = true,
             "--suggest" => o.suggest = true,
+            "--no-ai" => o.no_ai = true,
+            "--ai" => {
+                o.ai_model = Some(
+                    iter.next()
+                        .ok_or_else(|| {
+                            "--ai needs a model name, e.g. qwen2.5-coder:3b".to_string()
+                        })?
+                        .to_string(),
+                )
+            }
             "--shell-init" => {
                 o.shell_init = Some(
                     iter.next()
@@ -288,6 +307,13 @@ fn main() -> ExitCode {
         line_editor: cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal(),
         // ↑ and ↓ reach requests from earlier sessions (~/.config/cyore/history).
         history_file: agent::history::default_file(),
+        // A local AI (Ollama on this machine) for what Cyore's own model cannot answer.
+        ai: (!options.no_ai).then(|| {
+            (
+                agent::llm::DEFAULT_HOST.to_string(),
+                options.ai_model.clone(),
+            )
+        }),
     };
     let mut agent = Agent::new(interpreter, &runner, settings);
     // `--suggest` (the Ctrl+G key): only the command line, or the reason, on stdout; nothing

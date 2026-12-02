@@ -130,6 +130,13 @@ apply:
   completes file and folder names (choices show under the box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
   clears the line, Ctrl-D on an empty line quits. The terminal is in raw mode only while you type
   (restored before the y/n question and before any command runs).
+- **Local AI (optional, `llm.rs`)**: with Ollama installed (`ollama pull qwen2.5-coder:3b`),
+  what Cyore's own model cannot answer (unsure, out of scope, chat) and `ai <anything>` go to
+  the local model, with the folder, the allowed programs and the last 6 exchanges ("now the same
+  for src" works). Its command is a normal proposal: checked by `safety::check` and run only
+  after `y` (an AI `rm -rf` is refused before any question, as is `ls | wc -l`). Only
+  127.0.0.1 is contacted; plain HTTP/1.1 over `std::net`, JSON via `serde_json`, no new
+  dependency. Without Ollama nothing changes. `--ai MODEL`, `--no-ai`; `help ai`.
 - **Ctrl+G in your own shell** (`--suggest`, `--shell-init zsh|bash`): add
   `eval "$(cyore --shell-init zsh)"` to `~/.zshrc` (or `bash` to `~/.bashrc`). Type a request at
   your normal prompt and press Ctrl+G: the line becomes the checked command (`ls -la agent`),

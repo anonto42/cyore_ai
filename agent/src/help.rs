@@ -221,6 +221,23 @@ How it works: saved in ~/.config/cyore/shortcuts.txt. A command is saved only if
 History lasts until you quit.",
     },
     Topic {
+        name: "ai",
+        keywords: &["ai", "ollama", "llm", "chat", "conversation"],
+        summary: "talking to a local AI (optional)",
+        text: "Local AI: conversation, for what Cyore's own model does not know (optional)
+What it does: when Cyore's small model has no command for a request (unsure, out of scope,
+  chat such as \"hi\" or \"why is my build slow\"), or you type ai <anything>, the request goes
+  to a local AI model, with your folder, the allowed programs and the last 6 exchanges, so
+  follow-ups like \"now the same for src\" work.
+How to get it: install Ollama (https://ollama.com) and pull a model, e.g.
+  ollama pull qwen2.5-coder:3b     (about 2 GB; needs about 4 GB of free memory)
+  Cyore finds it by itself; --ai MODEL picks one, --no-ai switches it off.
+Safety: only a server on this machine is contacted (127.0.0.1): nothing you type leaves the
+  computer. A command from the AI is a proposal like any other: the allowlist, blocklist and
+  no-shell rules apply, and it runs only after your y.
+Without it: everything else works as before; Cyore's own answers (\"not sure\") are shown.",
+    },
+    Topic {
         name: "brains",
         keywords: &["brain", "brains", "transformer"],
         summary: "the two models that read your requests",

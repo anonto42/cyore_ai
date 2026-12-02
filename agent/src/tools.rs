@@ -31,6 +31,11 @@ pub enum Decision {
     /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
     /// questions such as "what can you do?" (the model's `about_cyore` intent).
     Help,
+    /// Ask the local AI (llm.rs), if one is running; otherwise say `otherwise` (add-local-ai).
+    AskAi {
+        request: String,
+        otherwise: String,
+    },
     Quit,
 }
 
@@ -294,6 +299,88 @@ impl Tool for FixTool {
             "I don't see a wrong file or folder name to fix in `{}`.{hint}",
             crate::quoting::display(&last.command)
         ))
+    }
+}
+
+/// Greetings and thanks are conversation, never a command: the joint model once read "hi there"
+/// as `git branch` (0.84). With a local AI they go to it; without, Cyore says hello.
+pub struct GreetingTool;
+
+const GREETINGS: &[&str] = &[
+    "hi",
+    "hello",
+    "hey",
+    "hi there",
+    "hello there",
+    "hey there",
+    "yo",
+    "hiya",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "thanks",
+    "thank you",
+    "thanks a lot",
+    "thank you so much",
+    "cheers",
+    "ok thanks",
+    "how are you",
+    "how are you doing",
+];
+
+impl Tool for GreetingTool {
+    fn name(&self) -> &str {
+        "greeting"
+    }
+    fn help(&self) -> &str {
+        "hi / thanks: say hello (with a local AI, it answers)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        let step = step.trim().trim_end_matches([',', '!', '.', '?']);
+        let step = step.trim_end_matches(" cyore").trim_end_matches(',');
+        is_word(step, GREETINGS)
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let lower = step.to_ascii_lowercase();
+        let otherwise = if lower.contains("thank") || lower.contains("cheers") {
+            "You're welcome! Anything else?"
+        } else if lower.contains("how are you") {
+            "I'm fine, thanks! Tell me what you want to do in the terminal, or type help."
+        } else {
+            "Hello! I turn plain English into terminal commands: try \"how much disk space is left\" or \"show the files in src\", or type help."
+        };
+        Decision::AskAi {
+            request: step.to_string(),
+            otherwise: otherwise.to_string(),
+        }
+    }
+}
+
+/// `ai <anything>`: talk to the local AI directly (llm.rs), for conversation or anything Cyore's
+/// own model does not know. Its commands are checked and confirmed like every other.
+pub struct AiTool;
+
+/// What to say when there is no local AI.
+pub const NO_AI: &str = "There is no local AI to talk to. Install Ollama (https://ollama.com), then pull a model, e.g. `ollama pull qwen2.5-coder:3b`; Cyore finds it by itself. More: help ai";
+
+impl Tool for AiTool {
+    fn name(&self) -> &str {
+        "ai"
+    }
+    fn help(&self) -> &str {
+        "ai <anything>: talk to the local AI (Ollama), if installed; its commands are checked and need y"
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), "ai").is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        match after_prefix(step.trim(), "ai").filter(|r| !r.is_empty()) {
+            Some(request) => Decision::AskAi {
+                request: request.to_string(),
+                otherwise: NO_AI.to_string(),
+            },
+            None => Decision::Say("Usage: ai <anything>, e.g. ai why is my disk full?".to_string()),
+        }
     }
 }
 
@@ -1439,19 +1526,30 @@ impl Tool for ModelTool {
                     ),
                 })
             }
+            // Cyore's own model has no command: a local AI (if one runs) gets the request, with
+            // this message as the answer when there is none.
             (None, Some(reason)) if reason.starts_with("not sure") => {
                 let guesses: Vec<String> = p
                     .top
                     .iter()
                     .map(|(intent, prob)| format!("{intent} ({prob:.2})"))
                     .collect();
-                Decision::Say(format!(
-                    "I'm not sure what you mean. My best guesses: {}. Could you rephrase?",
-                    guesses.join(", ")
-                ))
+                Decision::AskAi {
+                    request: step.to_string(),
+                    otherwise: format!(
+                        "I'm not sure what you mean. My best guesses: {}. Could you rephrase?",
+                        guesses.join(", ")
+                    ),
+                }
             }
-            (None, Some(reason)) => Decision::Say(format!("I can't do that: {reason}.")),
-            (None, None) => Decision::Say("I can't do that.".to_string()),
+            (None, Some(reason)) => Decision::AskAi {
+                request: step.to_string(),
+                otherwise: format!("I can't do that: {reason}."),
+            },
+            (None, None) => Decision::AskAi {
+                request: step.to_string(),
+                otherwise: "I can't do that.".to_string(),
+            },
         }
     }
 }
@@ -1683,6 +1781,30 @@ mod tests {
         });
         assert!(matches!(decide(&memory), Decision::Say(t) if t.contains("worked")));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn test_greetings() {
+        for step in [
+            "hi there",
+            "Hello!",
+            "thanks, cyore",
+            "good morning",
+            "how are you?",
+        ] {
+            assert!(GreetingTool.claims(step), "{step}");
+        }
+        for step in [
+            "hi there show files",
+            "hello.txt",
+            "thanks for the list of files",
+        ] {
+            assert!(!GreetingTool.claims(step), "{step}");
+        }
+        assert!(matches!(
+            GreetingTool.decide("hi", &Memory::default()),
+            Decision::AskAi { .. }
+        ));
     }
 
     #[test]
@@ -1941,6 +2063,7 @@ mod tests {
             Box::new(crate::explain::ExplainTool),
             Box::new(FilterTool),
             Box::new(FixTool),
+            Box::new(AiTool),
             Box::new(CdTool),
             Box::new(ShodanTool),
             Box::new(ScanTool),

@@ -10,6 +10,7 @@
 // model, or real processes.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -21,9 +22,9 @@ use crate::safety::check;
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::steps::split_steps;
 use crate::tools::{
-    AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, HelpTool,
-    HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool, ScanTool, ShodanTool, Tool,
-    WebTool, WhoisTool,
+    AgainTool, AiTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool,
+    GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool,
+    ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -212,6 +213,8 @@ pub struct Settings {
     /// Where typed requests are kept between sessions for ↑ and ↓ (history.rs); `None` keeps
     /// them for this session only.
     pub history_file: Option<PathBuf>,
+    /// The local AI to talk to: (host, model or None for the first installed). `None` = off.
+    pub ai: Option<(String, Option<String>)>,
 }
 
 /// What happened to one request.
@@ -240,6 +243,10 @@ pub struct Agent<'r> {
     took: Duration,
     /// The help text, also the answer to "what can you do?".
     help: String,
+    /// The local AI (llm.rs), if not switched off with --no-ai.
+    ai: Option<crate::llm::LocalAi>,
+    /// The last call to the local AI failed (none running): fall back to Cyore's own answer.
+    last_ai_failed: bool,
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
     #[cfg_attr(not(unix), allow(dead_code))]
     history: Vec<String>,
@@ -260,6 +267,10 @@ impl<'r> Agent<'r> {
             Box::new(HistoryTool),
             Box::new(AgainTool),
             Box::new(QuitTool),
+            // "ai why is my disk full?": the local AI, if one runs (llm.rs).
+            Box::new(AiTool),
+            // "hi there": conversation, never a command.
+            Box::new(GreetingTool),
             // "explain ls -la": prints what it does, runs nothing.
             Box::new(crate::explain::ExplainTool),
             // "filter firefox": lines of the last output, like `| grep`; runs nothing.
@@ -303,6 +314,10 @@ impl<'r> Agent<'r> {
                 kinds: request_kinds().1,
             }),
         );
+        let settings_ai = settings
+            .ai
+            .as_ref()
+            .map(|(host, model)| crate::llm::LocalAi::new(host.clone(), model.clone()));
         // Earlier sessions' requests, for ↑ and ↓.
         let history = settings
             .history_file
@@ -320,6 +335,8 @@ impl<'r> Agent<'r> {
             took: Duration::ZERO,
             help: text,
             history,
+            ai: settings_ai,
+            last_ai_failed: false,
         }
     }
 
@@ -626,6 +643,14 @@ impl<'r> Agent<'r> {
                     writeln!(out, "{}", self.style().say(&self.help))?;
                     true
                 }
+                Decision::AskAi { request, otherwise } => match self.ask_ai(&request, out)? {
+                    Some(proposal) => self.act(&proposal, input, out)?,
+                    None if self.ai.is_none() || self.last_ai_failed => {
+                        writeln!(out, "{}", self.style().say(&otherwise))?;
+                        true
+                    }
+                    None => true,
+                },
                 Decision::Propose(proposal) => self.act(&proposal, input, out)?,
             };
             if !ok {
@@ -641,6 +666,57 @@ impl<'r> Agent<'r> {
             }
         }
         Ok(report)
+    }
+
+    /// Ask the local AI. Its answer text is shown; a command in it comes back as a proposal (the
+    /// caller checks and confirms it like any other). `None` = nothing to run (an answer only, or
+    /// no AI: then `last_ai_failed` is set so the caller shows Cyore's own message).
+    fn ask_ai(&mut self, request: &str, out: &mut dyn Write) -> io::Result<Option<Proposal>> {
+        self.last_ai_failed = false;
+        let Some(ai) = &self.ai else {
+            return Ok(None);
+        };
+        let style = self.style();
+        let programs: Vec<&str> = crate::safety::ALLOWLIST
+            .iter()
+            .copied()
+            .filter(|p| !crate::safety::WINDOWS_PROGRAMS.contains(p) && *p != "lightpanda")
+            .collect();
+        let folder = display_dir(&self.cwd, self.settings.home.as_deref());
+        let system = crate::llm::system_prompt(&folder, &programs);
+        // At a terminal, say that the AI is thinking (it can take seconds on a CPU), then clear
+        // that line for the answer. Piped output gets no control codes.
+        let at_terminal = self.settings.color;
+        if at_terminal {
+            write!(out, "{}", style.dim("  ⋯ asking the local AI…"))?;
+            out.flush()?;
+        }
+        let answer = ai.ask(&system, request);
+        if at_terminal {
+            write!(out, "\r\x1b[K")?;
+        }
+        let (model, reply) = match answer {
+            Ok(answer) => answer,
+            Err(_) => {
+                self.last_ai_failed = true;
+                return Ok(None);
+            }
+        };
+        if !reply.text.is_empty() {
+            writeln!(out, "{}", style.say(&reply.text))?;
+        }
+        Ok(reply.command.map(|command| {
+            // Quoted values ("My Files", '*.rs') stay one argument, as for typed commands.
+            let command = match crate::quoting::extract(&command) {
+                Ok(q) => crate::quoting::restore(&q.text, &BTreeMap::new(), &q.values).0,
+                Err(_) => command,
+            };
+            Proposal {
+                command,
+                slots: BTreeMap::new(),
+                why: format!("local AI {model}"),
+            }
+        }))
     }
 
     /// The checked command for one request, as a line for the user's own shell (`cyore
@@ -677,6 +753,8 @@ impl<'r> Agent<'r> {
             Decision::ChangeDir(target) => Ok(shell_line("cd", &[target])),
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
             Decision::Help => Err("ask that inside cyore".to_string()),
+            // Ctrl+G cannot show a conversation: only Cyore's own answer.
+            Decision::AskAi { otherwise, .. } => Err(otherwise),
             Decision::Quit => Err("nothing to do".to_string()),
         }
     }
@@ -1071,6 +1149,7 @@ mod tests {
             width: Some(0),
             line_editor: false,
             history_file: None,
+            ai: None,
         }
     }
 
@@ -1265,6 +1344,99 @@ mod tests {
         );
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
         assert_eq!(shell_quote("My Files"), "'My Files'");
+    }
+
+    /// A fake Ollama on 127.0.0.1 that answers each chat request with the next of `answers`.
+    fn fake_ai(answers: &'static [&'static str]) -> String {
+        use std::io::{BufRead, BufReader, Read};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            for answer in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap();
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let mut body = vec![0u8; length];
+                reader.read_exact(&mut body).unwrap();
+                let json = serde_json::json!({"message": {"role": "assistant", "content": answer}})
+                    .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{json}",
+                    json.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        host
+    }
+
+    fn ai_session(host: Option<String>, input: &str) -> (String, Vec<String>) {
+        let runner = RecordingRunner::default();
+        let mut s = settings(false);
+        s.ai = host.map(|h| (h, Some("test-model".to_string())));
+        let mut agent = Agent::new(Box::new(model()), &runner, s);
+        let mut out = Vec::new();
+        agent
+            .run_interactive(&mut input.as_bytes(), &mut out, false)
+            .unwrap();
+        let ran = runner.ran.borrow().clone();
+        (String::from_utf8(out).unwrap(), ran)
+    }
+
+    /// The local AI's command is a proposal like any other: shown, checked, run only after y.
+    #[test]
+    fn test_local_ai_command_needs_yes() {
+        let host = fake_ai(&[
+            "```sh\ndu -sh src\n```\nShows how big src is.",
+            "Hello! How can I help?",
+        ]);
+        let (out, ran) = ai_session(Some(host), "ai how big is my code folder\ny\nai hi there\n");
+        assert!(out.contains("Shows how big src is."), "{out}");
+        assert!(out.contains("● du -sh src  (local AI test-model)"), "{out}");
+        assert!(out.contains("Hello! How can I help?"), "{out}");
+        assert_eq!(ran, ["du -sh src"]);
+    }
+
+    /// A dangerous command from the AI is refused by the safety check, before any question.
+    #[test]
+    fn test_local_ai_cannot_bypass_safety() {
+        let host = fake_ai(&[
+            "```sh\nrm -rf ~/Downloads\n```\nDeletes it.",
+            "```sh\nls | wc -l\n```",
+        ]);
+        let (out, ran) = ai_session(Some(host), "ai clean my downloads\nai count files\n");
+        assert!(out.contains("`rm` is blocked"), "{out}");
+        assert!(out.contains("shell syntax `|`"), "{out}");
+        assert!(!out.contains("Run this?"), "{out}");
+        assert!(ran.is_empty());
+    }
+
+    /// Without a local AI, Cyore answers as before (or says how to get one for `ai …`).
+    #[test]
+    fn test_no_local_ai() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let (out, _) = ai_session(
+            Some(format!("127.0.0.1:{port}")),
+            "something vague\nai hello\n",
+        );
+        assert!(out.contains("I'm not sure what you mean"), "{out}");
+        assert!(out.contains("Install Ollama"), "{out}");
+        let (out, _) = ai_session(None, "something vague\n");
+        assert!(out.contains("I'm not sure what you mean"), "{out}");
     }
 
     #[test]

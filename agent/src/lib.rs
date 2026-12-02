@@ -9,6 +9,7 @@ pub mod embedded;
 pub mod explain;
 pub mod help;
 pub mod history;
+pub mod llm;
 pub mod memory;
 pub mod quoting;
 pub mod runner;
