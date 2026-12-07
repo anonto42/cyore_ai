@@ -348,7 +348,17 @@ pub fn report_topic(step: &str) -> Option<String> {
         .iter()
         .find_map(|p| after_prefix(text, p))
     {
-        rest.split_whitespace().collect()
+        // "research about facebook": the topic is "facebook", not "about facebook".
+        let mut rest: Vec<&str> = rest.split_whitespace().collect();
+        if rest.len() > 1
+            && matches!(
+                rest[0].to_ascii_lowercase().as_str(),
+                "about" | "on" | "into" | "of"
+            )
+        {
+            rest.remove(0);
+        }
+        rest
     } else {
         // "search about X and give me a report", "look up X and write a report on it".
         let verb = [
@@ -2053,6 +2063,42 @@ impl Interpreter for TransformerInterpreter {
     }
 }
 
+/// The topic in the model's research label `cyore research <topic>` (add-web-research).
+fn research_label_topic(command: &str) -> Option<String> {
+    let topic = command.strip_prefix("cyore research ")?.trim();
+    (!topic.is_empty()).then(|| topic.to_string())
+}
+
+/// Whether `step` asks how to do something ("how can I use facebook to get good captions", "tips
+/// for instagram") rather than for facts: Cyore can only read about the topic, so it says so.
+fn is_how_to(step: &str) -> bool {
+    let lower = step.trim().to_ascii_lowercase();
+    lower.starts_with("how ")
+        || lower.contains("how to ")
+        || lower.contains(" tips ")
+        || lower.contains(" pointers ")
+}
+
+/// The Wikipedia report on `topic` for a research request (`step` decides the length and
+/// whether it was a how-to question).
+fn research_report(topic: &str, step: &str) -> Decision {
+    let why = if is_how_to(step) {
+        format!(
+            "research \"{topic}\": I can only read about it on Wikipedia, I can't write tips or captions"
+        )
+    } else {
+        format!("research \"{topic}\": a report from Wikipedia")
+    };
+    match WebTool::search(topic, why) {
+        Decision::Propose(proposal) => Decision::Report {
+            proposal,
+            topic: topic.to_string(),
+            size: report_size(step),
+        },
+        other => other,
+    }
+}
+
 /// The model as a tool: claims every step no built-in claimed.
 pub struct ModelTool {
     pub interpreter: Box<dyn Interpreter>,
@@ -2110,6 +2156,17 @@ impl Tool for ModelTool {
                 Some(topic) => Decision::Say(topic.text.to_string()),
                 None => Decision::Help,
             };
+        }
+        // "find out about instagram", "how can I use facebook to get good captions": the model
+        // recognises research and its topic; `cyore research <topic>` is a label, never run. It
+        // becomes the same Wikipedia report as "give me a report about <topic>" (shown, needs y).
+        if p.intent == dataset::catalog::WEB_RESEARCH
+            && let Some(command) = &p.command
+        {
+            let (command, _, _) = crate::quoting::restore(command, &p.slots, &quoted.values);
+            if let Some(topic) = research_label_topic(&command) {
+                return research_report(&topic, step);
+            }
         }
         // A question about the world the model cannot answer ("who is Alan Turing"): look it up
         // on the web instead (still shown, still needs y). Only when the model has nothing.
@@ -2513,6 +2570,8 @@ mod tests {
                 "the Roman Empire",
             ),
             ("research quantum computing", "quantum computing"),
+            ("research about facebook", "facebook"),
+            ("research into black holes", "black holes"),
             ("look up Napoleon and write a report", "Napoleon"),
             ("report on climate change", "climate change"),
         ] {
@@ -2907,6 +2966,11 @@ mod tests {
             for sentence in sentences {
                 let sentence = fill(&sentence);
                 for tool in &tools {
+                    // "research facebook": the report tool and the model's `web_research` give
+                    // the same Wikipedia report, so it does not matter which one answers.
+                    if tool.name() == "report" && intent.name == dataset::catalog::WEB_RESEARCH {
+                        continue;
+                    }
                     assert!(
                         !tool.claims(&sentence),
                         "{} claims the {} sentence \"{sentence}\"",
@@ -3454,6 +3518,51 @@ mod tests {
         }
         match tool(Some("who")).decide("who is Alan Turing", &Memory::default()) {
             Decision::Propose(p) => assert_eq!(p.command, "who"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A `web_research` prediction (add-web-research) becomes the Wikipedia report on its topic;
+    /// the label `cyore research …` is never proposed as a command.
+    #[test]
+    fn test_model_research_becomes_report() {
+        let steps = [
+            ("find out about instagram", "cyore research instagram"),
+            (
+                "how can i use facebook to get good captions",
+                "cyore research facebook",
+            ),
+        ];
+        let tool = ModelTool {
+            interpreter: Box::new(Table(
+                steps
+                    .iter()
+                    .map(|(t, c)| (*t, dataset::catalog::WEB_RESEARCH, Some(*c)))
+                    .collect(),
+            )),
+        };
+        match tool.decide(steps[0].0, &Memory::default()) {
+            Decision::Report {
+                proposal, topic, ..
+            } => {
+                assert_eq!(topic, "instagram");
+                assert!(proposal.command.starts_with("lightpanda "));
+                assert!(proposal.command.ends_with("search=instagram"));
+                assert!(!proposal.why.contains("can't write"), "{}", proposal.why);
+            }
+            other => panic!("{other:?}"),
+        }
+        match tool.decide(steps[1].0, &Memory::default()) {
+            Decision::Report {
+                proposal, topic, ..
+            } => {
+                assert_eq!(topic, "facebook");
+                assert!(
+                    proposal.why.contains("can't write tips"),
+                    "{}",
+                    proposal.why
+                );
+            }
             other => panic!("{other:?}"),
         }
     }

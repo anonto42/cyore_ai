@@ -473,7 +473,7 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
 - It can also describe common offensive tools (metasploit, sqlmap, hydra, nmap, …) offline when
   asked ("what is sqlmap"), without running them: `help security-tools`.
 - It understands the 79 commands in the dataset (plus questions about itself, which it answers
-  with its help) and nothing else, and about a third of unfamiliar phrasings are misread (the
+  with its help, and research requests, which it answers with a Wikipedia report) and nothing else, and about a third of unfamiliar phrasings are misread (the
   default pair's test accuracy is 67.5%). That is why every command is
   shown and confirmed.
 - Typos (`typo.rs`): a plain lowercase word of 6+ letters that the model does not know is read

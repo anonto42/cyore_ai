@@ -13,6 +13,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- Research requests in plain English: "research about facebook", "find out about instagram",
+  "how can I use facebook to get good captions". A new dataset intent (`web_research`, with a
+  one-word topic) teaches the model these requests once it is retrained; the agent answers with
+  the Wikipedia report on the topic (Lightpanda, shown, needs `y`). For a how-to question it says
+  plainly that it can only read about the topic and cannot write tips or captions.
+  `research about X` now searches for X instead of "about X".
 - Cyore can now describe the common offensive tools from its own built-in knowledge, offline:
   "what is sqlmap", "how does hydra work", "what is nmap" and the like get a short factual
   explanation of what the tool is and how it works (`help security-tools`). It still refuses to

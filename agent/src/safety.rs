@@ -1326,8 +1326,11 @@ mod tests {
             let Some(source) = intent.command else {
                 continue;
             };
-            // `cyore help` is answered by the agent itself and never run.
-            if intent.name == dataset::catalog::ABOUT_CYORE {
+            // `cyore help` and `cyore research <topic>` are labels the agent answers itself; they
+            // are never run.
+            if intent.name == dataset::catalog::ABOUT_CYORE
+                || intent.name == dataset::catalog::WEB_RESEARCH
+            {
                 continue;
             }
             let template = Template::parse(source).unwrap();

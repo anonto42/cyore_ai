@@ -26,7 +26,7 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **`mnist/`** (Stage 1, done): a 784→128→10 dense network (sigmoid hidden, softmax output,
   cross-entropy, mini-batch SGD) trained on MNIST from the raw IDX files; ≈98% test accuracy.
 - **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 79 safe
-  command intents (14 Kali-style inspection/recon tools: add-inspection-tools, add-searchsploit) + `about_cyore` (questions about Cyore, answered with its help) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
+  command intents (14 Kali-style inspection/recon tools: add-inspection-tools, add-searchsploit) + `about_cyore` (questions about Cyore, answered with its help) + `web_research` ("research X", "how do I use X …", answered with a Wikipedia report: add-web-research) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
 - **`intent/`** (Stage 2; the 70% test target was met at v0.8.0, missed again after
   add-brain-fallback: default pair 67.5%): the joint intent + slot model on Burn 0.22.1 (`flex` CPU

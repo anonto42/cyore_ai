@@ -328,6 +328,52 @@ pub const POOLS: &[SlotPool] = &[
             "CVE-2013-2028",
         ],
     },
+    // What to research on the web (add-web-research): websites, apps and subjects. One token, no
+    // spaces; none of them is a program in the `program` pool, so "how do I use X" stays
+    // unambiguous. The agent's own rules handle multi-word or quoted topics.
+    SlotPool {
+        name: "topic",
+        train: &[
+            "facebook",
+            "instagram",
+            "youtube",
+            "tiktok",
+            "twitter",
+            "linkedin",
+            "reddit",
+            "pinterest",
+            "snapchat",
+            "whatsapp",
+            "bitcoin",
+            "blockchain",
+            "photography",
+            "marketing",
+            "blogging",
+            "javascript",
+            "kubernetes",
+            "excel",
+            "canva",
+            "chatgpt",
+            "netflix",
+            "seo",
+            "copywriting",
+            "gardening",
+        ],
+        test: &[
+            "telegram",
+            "discord",
+            "twitch",
+            "ethereum",
+            "figma",
+            "shopify",
+            "quora",
+            "tumblr",
+            "podcasting",
+            "budgeting",
+            "mastodon",
+            "vlogging",
+        ],
+    },
 ];
 
 pub const ALLOWLIST: &[&str] = &[
@@ -382,13 +428,18 @@ pub const ALLOWLIST: &[&str] = &[
     // Offline search of a local Exploit-DB copy (add-searchsploit); search only.
     "searchsploit",
     // Not a program that runs: `cyore help` is the answer for `about_cyore` ("what can you do?"),
-    // which the agent shows itself (add-model-knowledge).
+    // which the agent shows itself (add-model-knowledge), and `cyore research <topic>` the label
+    // for `web_research`, which the agent turns into a Wikipedia report (add-web-research).
     "cyore",
 ];
 
 /// The intent for questions about Cyore itself. Its command `cyore help` is never run: the agent
 /// answers with its own list of tools and requests instead.
 pub const ABOUT_CYORE: &str = "about_cyore";
+
+/// The intent for "research X" and "how do I use X …" requests. Its command
+/// `cyore research {topic}` is never run: the agent proposes the Wikipedia report for the topic.
+pub const WEB_RESEARCH: &str = "web_research";
 
 // ---------------------------------------------------------------------------------------------
 
@@ -2470,6 +2521,50 @@ pub const INTENTS: &[Intent] = &[
             "find exploits for {exploit_term}",
             "are there known exploits for {exploit_term}",
             "which exploits affect {exploit_term}",
+        ],
+    },
+    // ----- Research on the web -----
+    // "research about facebook", "how can I use facebook to get good captions" (add-web-research).
+    // The model only recognises the request and the topic; the agent fetches the Wikipedia
+    // article (Lightpanda, shown, needs y) and makes a report. It cannot write tips or captions.
+    // No "search …", "look up …" (dns_lookup) or "what is / tell me about …" (the agent's
+    // world questions) and no "teach …" (the `teach` shortcut command) here, so these phrasings
+    // never collide with other requests.
+    Intent {
+        name: WEB_RESEARCH,
+        command: Some("cyore research {topic}"),
+        phrasings: &[
+            "do: research [(about|on|into)] {topic}",
+            "do: (do|run) [(some|a bit of|a little)] research (on|about|into) {topic}",
+            "do: find out [more] about {topic}",
+            "do: (dig|look) into {topic}",
+            "do: (learn|read) [more] about {topic}",
+            "ask: (can|could) you (research|look into|read about|find out about) {topic}",
+            "do: (get|give me|fetch|find me) [some] (info|information|facts|details) (on|about) {topic}",
+            "do: (give me|share) (some|a few) (tips|pointers) (for|on|about) {topic}",
+            "(i want|i need|i would like) to (learn|know) [more] about {topic}",
+            "(i want|i need|i would like) to (learn|know) how to use {topic}",
+            "ask: how (do|can|should) i use {topic} [to (get|write|make|grow) (good|better|more) (captions|posts|followers|views|sales|content)]",
+            "ask: how (do|can|should) i use {topic} for (marketing|business|work|school|captions)",
+            "ask: how does {topic} work",
+            "research on {topic}",
+        ],
+        tests: &[
+            // Written before the phrasings (add-web-research).
+            "please do a little research on {topic}",
+            "how should I use {topic} to grow my followers",
+            "I want to know more about {topic}",
+            "dig into {topic} and tell me what you find",
+            "give me some info about {topic}",
+        ],
+        dev: &[
+            // Written before the phrasings (add-web-research).
+            "research about {topic}",
+            "can you find out more about {topic}",
+            "how can i use {topic} to get better captions",
+            "i'd like to learn about {topic}",
+            "do some research into {topic} for me",
+            "how does {topic} work",
         ],
     },
     // ----- About Cyore itself -----

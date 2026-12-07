@@ -152,6 +152,9 @@ What you can do:
   google rust programming              (a search verb plus web, internet, online, wikipedia or
                                        google; \"search src for TODO\" stays a local search)
   give me a report about black holes · search about \"rust\" and give me a report · research X
+  find out about instagram · how can I use facebook to get good captions
+                                       research requests: a Wikipedia report on the topic (Cyore
+                                       reads facts; it can't write tips or captions)
   a short report about X (3 sentences) · a detailed report on X (9 sentences, more facts)
                                        a report: summary, key facts and sections of the Wikipedia
                                        article, made by Cyore's own summary (no AI)
