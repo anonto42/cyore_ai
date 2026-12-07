@@ -3258,7 +3258,13 @@ mod tests {
         }
         wrong.sort();
         wrong.dedup();
-        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        // On Windows, typed commands are translated to Windows programs (windows.rs maps, e.g.,
+        // `getent hosts` → `nslookup`), so a typed command intentionally does not keep its Unix
+        // dataset program. This invariant is therefore Unix-only; Windows still checks that typed
+        // commands are claimed at all (below).
+        if cfg!(unix) {
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        }
         // Command-like phrasings ("pwd", "git log", "head data.csv") are claimed, and that is fine.
         assert!(claimed > 0);
     }

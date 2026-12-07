@@ -2037,7 +2037,16 @@ mod tests {
         let (s, root) = folder_settings();
         let mut agent = Agent::new(Box::new(model()), &runner, s);
         let mut out = Vec::new();
-        let input = "save it to early.txt\nls\ny\nsave it to listing.txt\ny\nsave it to listing.txt\nsave it to /etc/x.txt\nls and save it to second.txt\ny\nn\n";
+        // The system-folder refusal is Unix-specific (safety::SYSTEM_DIRS are Unix paths like
+        // `/etc`), so only exercise that step on Unix; the rest of the save flow is platform-neutral.
+        let sys_step = if cfg!(unix) {
+            "save it to /etc/x.txt\n"
+        } else {
+            ""
+        };
+        let input = format!(
+            "save it to early.txt\nls\ny\nsave it to listing.txt\ny\nsave it to listing.txt\n{sys_step}ls and save it to second.txt\ny\nn\n"
+        );
         agent
             .run_interactive(&mut input.as_bytes(), &mut out, false)
             .unwrap();
@@ -2052,7 +2061,9 @@ mod tests {
             out.contains("already exists, and Cyore never overwrites"),
             "{out}"
         );
-        assert!(out.contains("system folder"), "{out}");
+        if cfg!(unix) {
+            assert!(out.contains("system folder"), "{out}");
+        }
         // "… and save it to …" is its own step; declined here, so no file.
         assert!(out.contains("Step 2/2: save it to second.txt"), "{out}");
         assert!(!root.join("second.txt").exists());
