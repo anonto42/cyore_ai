@@ -75,7 +75,7 @@ impl Tool for HelpTool {
         "help: show this list"
     }
     fn claims(&self, step: &str) -> bool {
-        is_word(step, &["help", "?"]) || crate::help::asked_topic(step).is_some()
+        is_word(step, &["help"]) || crate::help::asked_topic(step).is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
         match crate::help::asked_topic(step) {

@@ -41,6 +41,31 @@ const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 const CARGO_TIMEOUT: Duration = Duration::from_secs(600);
 /// Copying or moving a big folder takes a while.
 const COPY_TIMEOUT: Duration = Duration::from_secs(300);
+/// What `?` shows: the keys of the input box and the slash commands.
+const KEYS_AND_COMMANDS: &str = "Shortcuts
+  ↑ ↓            earlier requests (also from earlier sessions)
+  Tab            complete a file or folder name
+  Ctrl-A / E     start / end of the line;  Ctrl-U / K / W  delete before / after / a word
+  Ctrl-C         clear the line;  Ctrl-D on an empty line: quit
+  Esc            while a command runs: stop it;  in the permission box: No
+  Ctrl-G         in your own shell (cyore --shell-init zsh|bash): request → command
+Commands
+  /help [topic]  what Cyore can do (help scan, help web, …)
+  /status        brain, folder, branch, files, Lightpanda
+  /clear         clear the screen and start a fresh conversation
+  /history       the last commands;  /output  the last output in full
+  /shortcuts     your shortcuts;  /exit  leave Cyore";
+
+/// At a terminal, output longer than `FOLD_AT` lines shows its first `FOLD_SHOW` and a note;
+/// `/output` prints all of it (claude-code-style-ui).
+const FOLD_AT: usize = 12;
+const FOLD_SHOW: usize = 10;
+
+/// The note under folded output.
+fn fold_note(hidden: usize) -> String {
+    format!("… +{hidden} lines (/output to see all)")
+}
+
 /// Commands that ran at least this long show `took …` in the next prompt (like starship).
 const SHOW_TOOK_AFTER: Duration = Duration::from_secs(2);
 
@@ -224,6 +249,8 @@ pub struct Settings {
     /// Where typed requests are kept between sessions for ↑ and ↓ (history.rs); `None` keeps
     /// them for this session only.
     pub history_file: Option<PathBuf>,
+    /// Which brain reads requests, for `/status` (e.g. "transformer, embedded int8 (250 KB)").
+    pub brain_info: String,
 }
 
 /// What happened to one request.
@@ -355,20 +382,21 @@ impl<'r> Agent<'r> {
 
     /// The welcome box shown once at an interactive start.
     pub fn banner(&self, brain: &str) -> String {
+        // Short, like Claude Code's welcome: the details are one /status away. (`brain` is
+        // shown by /status; kept as a parameter for callers that describe it.)
+        let _ = brain;
         let mut lines = vec![
-            "Type plain English or a command.".to_string(),
             String::new(),
-            format!("brain: {brain}"),
+            "/help for help, /status for your current setup".to_string(),
+            String::new(),
             format!(
-                "cwd:   {}",
+                "cwd: {}",
                 display_dir(&self.cwd, self.settings.home.as_deref())
             ),
         ];
         if self.settings.dry_run {
             lines.push("dry run: nothing will be executed".to_string());
         }
-        lines.push(String::new());
-        lines.push("Nothing runs until you answer y.".to_string());
         self.style().banner(
             &format!("Cyore v{}", env!("CARGO_PKG_VERSION")),
             &lines,
@@ -401,10 +429,9 @@ impl<'r> Agent<'r> {
     /// commands ran, like the footer of an agent's input box.
     fn status_line(&self) -> String {
         let style = self.style();
-        let mut parts = vec![
-            style.accent("cyore"),
-            display_dir(&self.cwd, self.settings.home.as_deref()),
-        ];
+        // Left: the hint; right: where you are. Lengths are counted before painting.
+        let left = "? for shortcuts";
+        let mut parts = vec![display_dir(&self.cwd, self.settings.home.as_deref())];
         // Like a shell prompt: the git branch of the folder you are in.
         if let Some(branch) = git_branch(&self.cwd) {
             parts.push(format!("on {branch}"));
@@ -415,8 +442,17 @@ impl<'r> Agent<'r> {
         if self.settings.dry_run {
             parts.push("dry run".to_string());
         }
-        parts.push("help · quit".to_string());
-        format!("  {}", style.dim(&parts.join(" · ")))
+        let right = parts.join(" · ");
+        let width = self.box_width();
+        let gap = width
+            .saturating_sub(2 + left.chars().count() + right.chars().count() + 1)
+            .max(2);
+        format!(
+            "  {}{}{}",
+            style.dim(left),
+            " ".repeat(gap),
+            style.dim(&right)
+        )
     }
 
     /// Read one request at a terminal, agent style:
@@ -439,12 +475,19 @@ impl<'r> Agent<'r> {
     ) -> io::Result<Option<String>> {
         let style = self.style();
         let width = self.box_width();
-        let rule = style.rule(width);
         let status = self.status_line();
+        // The rounded input box (claude-code-style-ui): drawn whole, then the cursor goes back
+        // up to just after "│ > ".
+        let inner = width.saturating_sub(2);
         write!(
             out,
-            "\n{rule}\n{} \n{rule}\n{status}\x1b[2A\r\x1b[2C",
+            "\n{}\n{} {} {}{}\n{}\n{status}\x1b[2A\r\x1b[4C",
+            style.dim(&format!("╭{}╮", "─".repeat(inner))),
+            style.dim("│"),
             style.bold(">"),
+            " ".repeat(inner.saturating_sub(3)),
+            style.dim("│"),
+            style.dim(&format!("╰{}╯", "─".repeat(inner))),
         )?;
         out.flush()?;
         #[cfg(unix)]
@@ -478,7 +521,7 @@ impl<'r> Agent<'r> {
         width: usize,
         status: &str,
     ) -> io::Result<Option<String>> {
-        let room = width.saturating_sub(3).max(1); // columns after "> "
+        let room = width.saturating_sub(6).max(1); // columns between "│ > " and " │"
         let home = self.settings.home.clone();
         let mut draw = |editor: &crate::editor::LineEditor| -> io::Result<()> {
             let (shown, column) = crate::editor::visible(&editor.buffer, editor.cursor, room);
@@ -489,11 +532,15 @@ impl<'r> Agent<'r> {
             };
             // Save the cursor, rewrite the status row, come back; then rewrite the input row and
             // put the cursor where it belongs.
+            let pad = room.saturating_sub(shown.chars().count());
             write!(
                 out,
-                "\x1b7\x1b[2B\r\x1b[K{below}\x1b8\r\x1b[K{} {shown}\r\x1b[{}C",
+                "\x1b7\x1b[2B\r\x1b[K{below}\x1b8\r\x1b[K{} {} {shown}{} {}\r\x1b[{}C",
+                style.dim("│"),
                 style.bold(">"),
-                column + 2
+                " ".repeat(pad),
+                style.dim("│"),
+                column + 4
             )?;
             out.flush()
         };
@@ -519,6 +566,112 @@ impl<'r> Agent<'r> {
             }
         }
         Ok(Some(line))
+    }
+
+    /// `/help`, `/status`, `/clear`, `/history`, `/output`, `/shortcuts`, `/exit`.
+    fn slash(
+        &mut self,
+        command: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<RequestReport> {
+        let style = self.style();
+        let (name, rest) = command.split_once(' ').unwrap_or((command, ""));
+        match name.to_ascii_lowercase().as_str() {
+            // The same as the words, so they share one implementation.
+            "help" | "history" | "shortcuts" => {
+                let words = format!("{name} {rest}");
+                return self.handle(words.trim(), input, out);
+            }
+            "exit" | "quit" => {
+                return Ok(RequestReport {
+                    quit: true,
+                    ..RequestReport::default()
+                });
+            }
+            "output" => {
+                let text = self.memory.last_output();
+                if text.trim().is_empty() {
+                    writeln!(out, "{}", style.say("No output yet: run a command first."))?;
+                } else {
+                    writeln!(out, "{}", style.output(text))?;
+                }
+            }
+            "clear" => {
+                // A fresh conversation: the screen, the follow-up memory and the last output.
+                // The ↑ history of typed requests stays.
+                if self.settings.line_editor {
+                    write!(out, "\x1b[2J\x1b[H")?;
+                }
+                self.memory = Memory::default();
+                writeln!(out, "{}", style.say("Cleared: a fresh conversation."))?;
+            }
+            "status" => writeln!(out, "{}", style.say(&self.status_text()))?,
+            other => writeln!(
+                out,
+                "{}",
+                style.error(&format!(
+                    "Unknown command /{other}. Commands: /help /status /clear /history /output /shortcuts /exit"
+                ))
+            )?,
+        }
+        Ok(RequestReport::default())
+    }
+
+    /// What `/status` shows: Cyore's own setup.
+    fn status_text(&self) -> String {
+        let on_path = |program: &str| {
+            std::env::var_os("PATH").is_some_and(|path| {
+                std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+            })
+        };
+        let home = self.settings.home.as_deref();
+        let file = |f: &Option<PathBuf>| {
+            f.as_ref()
+                .map_or("none (this session only)".to_string(), |p| {
+                    display_dir(p, home)
+                })
+        };
+        let mut lines = vec![
+            format!("Cyore v{}", env!("CARGO_PKG_VERSION")),
+            format!(
+                "  brain:      {}",
+                if self.settings.brain_info.is_empty() {
+                    "(not given)"
+                } else {
+                    &self.settings.brain_info
+                }
+            ),
+            format!("  folder:     {}", display_dir(&self.cwd, home)),
+        ];
+        if let Some(branch) = git_branch(&self.cwd) {
+            lines.push(format!("  git branch: {branch}"));
+        }
+        lines.push(format!(
+            "  shortcuts:  {}",
+            file(&self.settings.shortcuts_file)
+        ));
+        lines.push(format!(
+            "  history:    {}",
+            file(&self.settings.history_file)
+        ));
+        lines.push(format!(
+            "  web:        {}",
+            if on_path("lightpanda") {
+                "Lightpanda found"
+            } else {
+                "Lightpanda not installed (web, shodan and reports need it)"
+            }
+        ));
+        lines.push(format!(
+            "  mode:       {}",
+            if self.settings.dry_run {
+                "dry run: nothing is executed"
+            } else {
+                "every command is shown and needs your choice"
+            }
+        ));
+        lines.join("\n")
     }
 
     /// Ask whether to run `command`. At a terminal: the permission box with a menu (Yes /
@@ -797,6 +950,14 @@ impl<'r> Agent<'r> {
     ) -> io::Result<RequestReport> {
         let mut report = RequestReport::default();
         self.took = Duration::ZERO;
+        // Slash commands are about Cyore itself, not requests (claude-code-style-ui).
+        if let Some(command) = request.trim().strip_prefix('/') {
+            return self.slash(command, input, out);
+        }
+        if request.trim() == "?" {
+            writeln!(out, "{}", self.style().say(KEYS_AND_COMMANDS))?;
+            return Ok(report);
+        }
         let steps = split_steps(request);
         for (i, step) in steps.iter().enumerate() {
             if steps.len() > 1 {
@@ -975,6 +1136,11 @@ impl<'r> Agent<'r> {
                 .settings
                 .line_editor
                 .then(|| crate::activity::Activity::start(cancel.clone(), self.settings.color));
+            // Fold long output at a terminal, but never a report (it is the answer itself).
+            let fold = self.settings.line_editor && self.report_topic.is_none();
+            let mut shown_lines = 0;
+            let mut held: Vec<String> = Vec::new();
+            let mut hidden = 0;
             let (result, streamed) = if checked.program() == "lightpanda" {
                 self.runner
                     .run_cancellable(&checked, &self.cwd, timeout, None, &cancel)
@@ -984,6 +1150,17 @@ impl<'r> Agent<'r> {
                     if let Some(activity) = &activity {
                         activity.quiet();
                     }
+                    // Folding: the first lines as they come; two more are held back (if the
+                    // command ends there, they are shown after all); the rest only counted.
+                    if fold && shown_lines >= FOLD_SHOW {
+                        if held.len() < FOLD_AT - FOLD_SHOW {
+                            held.push(line.to_string());
+                        } else {
+                            hidden += 1;
+                        }
+                        return;
+                    }
+                    shown_lines += 1;
                     // A failed write to the terminal must not stop the command: ignore it.
                     let _ = writeln!(out, "{}", style.output_line(line, first));
                     let _ = out.flush();
@@ -993,6 +1170,14 @@ impl<'r> Agent<'r> {
                     .run_cancellable(&checked, &self.cwd, timeout, Some(&mut live), &cancel)
             };
             drop(activity); // the spinner line goes, the terminal is back to normal
+            if hidden > 0 {
+                let note = fold_note(held.len() + hidden);
+                writeln!(out, "{}", style.dim(&style.output_line(&note, false)))?;
+            } else {
+                for line in &held {
+                    writeln!(out, "{}", style.output_line(line, false))?;
+                }
+            }
             self.took += started.elapsed();
             // Web pages and Shodan answers are made readable (webtext.rs); only what is shown
             // changes, never what ran.
@@ -1026,7 +1211,15 @@ impl<'r> Agent<'r> {
                 self.memory
                     .set_last_output(format!("{}{}", stdout.text, stderr.text), &self.cwd);
             }
-            observe(style, &result, checked.program(), timeout, streamed, out)?;
+            observe(
+                style,
+                &result,
+                checked.program(),
+                timeout,
+                streamed,
+                fold,
+                out,
+            )?;
             let outcome = match &result {
                 RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
                 RunOutcome::TimedOut { .. } => Outcome::TimedOut,
@@ -1092,6 +1285,7 @@ fn show(
     stdout: &Captured,
     stderr: &Captured,
     streamed: bool,
+    fold: bool,
     out: &mut dyn Write,
 ) -> io::Result<()> {
     if streamed {
@@ -1109,7 +1303,16 @@ fn show(
         return Ok(());
     }
     let text = shown(stdout) + &shown(stderr);
-    if !text.trim().is_empty() {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    if fold && lines.len() > FOLD_AT {
+        let head = lines[..FOLD_SHOW].join("\n");
+        writeln!(out, "{}", style.output(&head))?;
+        let note = fold_note(lines.len() - FOLD_SHOW);
+        writeln!(out, "{}", style.dim(&style.output_line(&note, false)))?;
+    } else {
         writeln!(out, "{}", style.output(&text))?;
     }
     Ok(())
@@ -1122,6 +1325,7 @@ fn observe(
     program: &str,
     timeout: Duration,
     streamed: bool,
+    fold: bool,
     out: &mut dyn Write,
 ) -> io::Result<()> {
     match result {
@@ -1130,7 +1334,7 @@ fn observe(
             stdout,
             stderr,
         } => {
-            show(style, stdout, stderr, streamed, out)?;
+            show(style, stdout, stderr, streamed, fold, out)?;
             // A silent success is worth saying out loud: e.g. Lightpanda prints nothing when a
             // site's robots.txt refuses the page.
             let silent = stdout.text.is_empty() && stderr.text.is_empty();
@@ -1160,12 +1364,12 @@ fn observe(
             }
         }
         RunOutcome::TimedOut { stdout, stderr } => {
-            show(style, stdout, stderr, streamed, out)?;
+            show(style, stdout, stderr, streamed, fold, out)?;
             let text = format!("stopped: still running after {} s", timeout.as_secs());
             writeln!(out, "{}", style.status(false, &text))
         }
         RunOutcome::Stopped { stdout, stderr } => {
-            show(style, stdout, stderr, streamed, out)?;
+            show(style, stdout, stderr, streamed, fold, out)?;
             writeln!(out, "{}", style.status(false, "stopped (Esc)"))
         }
         RunOutcome::FailedToStart(message) => {
@@ -1328,6 +1532,7 @@ mod tests {
             width: Some(0),
             line_editor: false,
             history_file: None,
+            brain_info: String::new(),
         }
     }
 
@@ -1454,16 +1659,19 @@ mod tests {
             .run_interactive(&mut "help\nquit\n".as_bytes(), &mut out, true)
             .unwrap();
         let out = String::from_utf8(out).unwrap();
-        let rule = "─".repeat(40);
-        // The box: a rule, `> `, a rule, the status line, then the cursor goes back up.
+        let line = "─".repeat(38);
+        // The rounded box: top, "│ > … │", bottom, then the footer; the cursor goes back up.
         assert!(
             out.starts_with(&format!(
-                "\n{rule}\n> \n{rule}\n  cyore · ~/Code · help · quit\x1b[2A"
+                "\n╭{line}╮\n│ > {}│\n╰{line}╯\n  ? for shortcuts",
+                " ".repeat(35)
             )),
             "{out:?}"
         );
+        // The footer has the folder on the right.
+        assert!(out.contains("~/Code\x1b[2A\r\x1b[4C"), "{out:?}");
         // After Enter the box is wiped and the request is echoed as `> help`.
-        assert!(out.contains("\x1b[2A\r\x1b[J> help\n● I have "), "{out:?}");
+        assert!(out.contains("\x1b[2A\r\x1b[J> help\n● I have"), "{out:?}");
         assert!(!out.contains("\x1b[1m"), "no colour when color is off");
     }
 
@@ -1474,7 +1682,8 @@ mod tests {
         let banner = agent.banner("joint model");
         assert!(banner.starts_with("╭"), "{banner}");
         assert!(banner.contains("✻ Cyore v"), "{banner}");
-        assert!(banner.contains("cwd:   ~"), "{banner}");
+        assert!(banner.contains("cwd: ~"), "{banner}");
+        assert!(banner.contains("/help for help, /status"), "{banner}");
         assert!(banner.contains("dry run"), "{banner}");
     }
 
@@ -1555,6 +1764,28 @@ mod tests {
         assert!(!root.join("second.txt").exists());
         assert!(!root.join("early.txt").exists());
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn test_slash_commands() {
+        let runner = RecordingRunner::default();
+        let input = "/status\n?\nls\ny\n/output\n/clear\n/output\n/help\n/bogus\n/exit\npwd\n";
+        let (out, ran) = session(&runner, false, input);
+        assert!(out.contains("Cyore v") && out.contains("folder:"), "{out}");
+        assert!(
+            out.contains("Shortcuts\n") && out.contains("/status"),
+            "{out}"
+        );
+        assert!(
+            out.matches("output of ls").count() >= 2,
+            "/output repeats it: {out}"
+        );
+        assert!(out.contains("Cleared: a fresh conversation."), "{out}");
+        assert!(out.contains("No output yet"), "after /clear: {out}");
+        assert!(out.contains("I have "), "/help: {out}");
+        assert!(out.contains("Unknown command /bogus"), "{out}");
+        // /exit ends the session: pwd never runs.
+        assert_eq!(ran, ["ls"]);
     }
 
     #[test]

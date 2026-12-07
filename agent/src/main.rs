@@ -288,6 +288,7 @@ fn main() -> ExitCode {
         line_editor: cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal(),
         // ↑ and ↓ reach requests from earlier sessions (~/.config/cyore/history).
         history_file: agent::history::default_file(),
+        brain_info: embedded::describe(&source, brain),
     };
     let mut agent = Agent::new(interpreter, &runner, settings);
     // `--suggest` (the Ctrl+G key): only the command line, or the reason, on stdout; nothing

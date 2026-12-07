@@ -125,6 +125,15 @@ apply:
   Cyore says you are already in it.
 - **One-shot.** Everything after the first request word belongs to the request, so options pass
   through: `cyore git log --oneline -5`, `cyore ls -h`. Cyore's own options go first.
+- **Claude Code-style screen** (claude-code-style-ui), at a terminal: a short welcome box; each
+  action as a named tool call (`● Shell(df -h)`, `Web(url)`, `Scan(…)`, `Whois(…)`, `Save(…)`)
+  with what it does and why; a **permission box** with a menu (`❯ 1. Yes / 2. Explain it first /
+  3. No`: ↑/↓ and Enter, a number, `y`/`n`, Esc = No; no "don't ask again"); a spinner
+  `✻ Working… (Ns · esc to stop)` until output arrives, and **Esc stops** a running process;
+  output over 12 lines folded to 10 and `… +N lines (/output to see all)`; slash commands
+  `/help /status /clear /history /output /shortcuts /exit` and `?` for the keys; a rounded input
+  box with `? for shortcuts` and the folder and branch in the footer. Piped input keeps plain
+  lines and the one-line question. Cyore keeps its own name and colours.
 - **Keys** (`editor.rs`, at a terminal on Unix): ↑ ↓ earlier requests (the last 500 are kept
   in `~/.config/cyore/history`, readable only by you; `quit` is not saved), ← → Home End, Tab
   completes file and folder names (choices show under the box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C

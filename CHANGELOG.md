@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- A Claude Code-style screen: named tool calls (`● Shell(df -h)`), a permission box with a menu
+  (arrow keys, numbers, Esc = No), a spinner with Esc to stop a running command, long output
+  folded (`/output` shows all), slash commands (`/help /status /clear /history /output
+  /shortcuts /exit`), `?` for shortcuts, and a rounded input box with a footer.
 - Six more kinds of requests (65 in all): network adapters and link status (`ip link`), DNS
   servers, the current shell, the time zone (`date +%Z`), counting matches in a file
   (`grep -c`), and finding folders by name (`find -type d -name`). Test (211 sentences): default
