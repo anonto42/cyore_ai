@@ -190,6 +190,175 @@ const BLOCKED_PATTERNS: &[&str] = &["/dev/sd", ":(){", "chmod -R 777 /", "rm -rf
 /// template we wrote, so something is wrong: refuse rather than guess.
 const SHELL_METACHARACTERS: &[&str] = &["|", ">", "<", ";", "&", "$(", "`"];
 
+/// Programs that can never be learned with `learn` (add-learn-tool), because a fixed form of
+/// them still hands control to something Cyore cannot check: shells and interpreters (run any
+/// code), privilege and program launchers (run another program), package managers (install and
+/// run scripts as root), schedulers and service managers (run programs later, without a `y`),
+/// and debuggers. The blocklist (`BLOCKED_PROGRAMS`) is never learnable either.
+pub const NEVER_LEARN: &[&str] = &[
+    // Shells.
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "fish",
+    "ksh",
+    "csh",
+    "tcsh",
+    "busybox",
+    "pwsh",
+    "powershell",
+    "cmd",
+    // Interpreters.
+    "python",
+    "python2",
+    "python3",
+    "perl",
+    "ruby",
+    "node",
+    "nodejs",
+    "php",
+    "lua",
+    "tclsh",
+    "awk",
+    "gawk",
+    "mawk",
+    "osascript",
+    "deno",
+    "bun",
+    // Privilege and program launchers.
+    "doas",
+    "pkexec",
+    "runuser",
+    "sudoedit",
+    "env",
+    "xargs",
+    "nohup",
+    "nice",
+    "ionice",
+    "timeout",
+    "time",
+    "watch",
+    "setsid",
+    "chroot",
+    "unshare",
+    "nsenter",
+    "script",
+    "expect",
+    "exec",
+    "eval",
+    "parallel",
+    "flock",
+    "stdbuf",
+    "taskset",
+    "firejail",
+    // Package managers and build runners (they run install scripts and recipes).
+    "apt",
+    "apt-get",
+    "dpkg",
+    "pip",
+    "pip3",
+    "pipx",
+    "npm",
+    "npx",
+    "yarn",
+    "pnpm",
+    "snap",
+    "flatpak",
+    "brew",
+    "dnf",
+    "yum",
+    "pacman",
+    "zypper",
+    "apk",
+    "make",
+    "gem",
+    "go",
+    // Schedulers and service managers.
+    "systemctl",
+    "service",
+    "crontab",
+    "at",
+    "batch",
+    "launchctl",
+    // Debuggers and tracers (they start and control other programs).
+    "gdb",
+    "lldb",
+    "strace",
+    "ltrace",
+];
+
+/// Remote shells: what follows the destination is run on the other machine, where Cyore cannot
+/// check it. A learned form of these may name at most one destination and no command.
+pub const REMOTE_SHELLS: &[&str] = &["ssh", "rsh", "rlogin", "telnet", "mosh", "sshpass"];
+
+/// Why `program` can never be learned, if it cannot (add-learn-tool).
+pub fn not_learnable(program: &str) -> Option<String> {
+    if !dataset::learned::is_tool_name(program) {
+        return Some(format!(
+            "`{program}` is not a plain program name (letters, digits, `._+-`, no path)"
+        ));
+    }
+    if BLOCKED_PROGRAMS.contains(&program) || program.starts_with("mkfs.") {
+        return Some(format!(
+            "`{program}` is blocked: it can destroy data or stop the system"
+        ));
+    }
+    if NEVER_LEARN.contains(&program) {
+        return Some(format!(
+            "`{program}` can run other programs or code that Cyore cannot check, so it can never be learned"
+        ));
+    }
+    if ALLOWLIST.contains(&program) || BUILTINS.contains(&program) {
+        return Some(format!(
+            "Cyore already knows `{program}`: teach a shortcut for it instead"
+        ));
+    }
+    None
+}
+
+/// Why a learned form (a command whose program is not on the allowlist) may not be used, if it
+/// may not: the program is not learnable, or a remote shell form would run a command on the
+/// other machine (more than one word that is not an option).
+pub fn learned_form_problem(form: &str) -> Option<String> {
+    let words: Vec<&str> = form.split_whitespace().collect();
+    let (&program, args) = words.split_first()?;
+    if let Some(why) = not_learnable(program) {
+        return Some(why);
+    }
+    if REMOTE_SHELLS.contains(&program) && args.iter().filter(|a| !a.starts_with('-')).count() > 1 {
+        return Some(format!(
+            "a {program} form may name one destination and no command: a command after it would run on the other machine, where Cyore cannot check it"
+        ));
+    }
+    // `-o ProxyCommand=…`, `-o LocalCommand=…` and another config file (`-F`) make ssh start a
+    // local program of its own, outside the confirmed command.
+    if REMOTE_SHELLS.contains(&program)
+        && args
+            .iter()
+            .any(|a| a.starts_with("-o") || a.starts_with("-F"))
+    {
+        return Some(format!(
+            "a {program} form may not use -o or -F: they can make {program} start other programs"
+        ));
+    }
+    None
+}
+
+/// Is `words` (program and arguments) exactly the learned form `form`? Fixed words must be equal;
+/// a `{name}` word must equal the request's value for `name`, as one word (a quoted value with
+/// spaces is refused, so a value can never become several arguments of a learned program).
+fn matches_form(words: &[&str], form: &str, slots: &BTreeMap<String, String>) -> bool {
+    let pattern: Vec<&str> = form.split_whitespace().collect();
+    pattern.len() == words.len()
+        && pattern.iter().zip(words).all(|(p, w)| {
+            match p.strip_prefix('{').and_then(|p| p.strip_suffix('}')) {
+                Some(name) => slots.get(name).is_some_and(|v| v == w) && !w.contains(ARG_SPACE),
+                None => p == w,
+            }
+        })
+}
+
 /// Why a command was refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refusal(pub String);
@@ -732,11 +901,23 @@ fn check_whois(args: &[&str]) -> Result<(), Refusal> {
 }
 
 /// Check a proposed command. `slots` are the values taken from the user's request; `home` is
-/// the home directory used for `~` expansion.
+/// the home directory used for `~` expansion. No learned tools: see `check_with`.
 pub fn check(
     command: &str,
     slots: &BTreeMap<String, String>,
     home: Option<&str>,
+) -> Result<CheckedCommand, Refusal> {
+    check_with(command, slots, home, &[])
+}
+
+/// `check`, where `learned` holds the forms the owner taught for learned tools (add-learn-tool,
+/// skills.rs). A program that is not on the allowlist passes step 3 only when the command is
+/// exactly one of those forms and the program can be learned; every other step still applies.
+pub fn check_with(
+    command: &str,
+    slots: &BTreeMap<String, String>,
+    home: Option<&str>,
+    learned: &[String],
 ) -> Result<CheckedCommand, Refusal> {
     // 1. Split into program and arguments.
     let words: Vec<&str> = command.split_whitespace().collect();
@@ -756,11 +937,21 @@ pub fn check(
             "the command contains the blocked pattern `{pattern}`"
         )));
     }
-    // 3. Allowlist or built-in (by exact name; a path like /usr/bin/ls is not on the list).
+    // 3. Allowlist or built-in (by exact name; a path like /usr/bin/ls is not on the list), or
+    // exactly a form the owner taught for a learned tool.
     if !ALLOWLIST.contains(&program) && !BUILTINS.contains(&program) {
-        return Err(Refusal(format!(
-            "`{program}` is not on the allowlist of programs Cyore may run"
-        )));
+        let form = learned
+            .iter()
+            .find(|form| matches_form(&words, form, slots));
+        match form.map(|form| learned_form_problem(form)) {
+            Some(None) => {}
+            Some(Some(why)) => return Err(Refusal(why)),
+            None => {
+                return Err(Refusal(format!(
+                    "`{program}` is not on the allowlist of programs Cyore may run"
+                )));
+            }
+        }
     }
     // 3b. Programs with an argument rule: they can do far more than Cyore needs, so only the
     // exact argument shapes its tools write are accepted.
@@ -831,6 +1022,66 @@ mod tests {
 
     fn no_slots() -> BTreeMap<String, String> {
         BTreeMap::new()
+    }
+
+    /// Learned tools (add-learn-tool): only the exact taught forms pass, and every other rule
+    /// still applies.
+    #[test]
+    fn test_learned_forms() {
+        let learned = vec!["ssh -V".to_string(), "ssh -G {host}".to_string()];
+        let host = slots(&[("host", "myserver")]);
+        let ok = |c: &str, s: &BTreeMap<String, String>| check_with(c, s, None, &learned).is_ok();
+        assert!(ok("ssh -V", &no_slots()));
+        assert!(ok("ssh -G myserver", &host));
+        // Not without the learned forms, and not in any other shape.
+        assert!(check("ssh -V", &no_slots(), None).is_err());
+        assert!(!ok("ssh -v", &no_slots()));
+        assert!(!ok("ssh -V extra", &no_slots()));
+        // A {name} word must be the request's value, one word, not an option.
+        assert!(!ok("ssh -G myserver", &no_slots()));
+        assert!(!ok(
+            "ssh -G -oProxyCommand=x",
+            &slots(&[("host", "-oProxyCommand=x")])
+        ));
+        let spaced = format!("a{ARG_SPACE}b");
+        assert!(!ok(
+            &format!("ssh -G {spaced}"),
+            &slots(&[("host", &spaced)])
+        ));
+        // Shell syntax is refused even in a hand-edited form.
+        let piped = vec!["ssh -V | sh".to_string()];
+        assert!(check_with("ssh -V | sh", &no_slots(), None, &piped).is_err());
+    }
+
+    #[test]
+    fn test_never_learnable() {
+        for program in [
+            "bash",
+            "python3",
+            "sudo",
+            "rm",
+            "env",
+            "apt",
+            "systemctl",
+            "/bin/ssh",
+        ] {
+            assert!(not_learnable(program).is_some(), "{program}");
+            let forms = vec![format!("{program} -c x")];
+            assert!(
+                check_with(&forms[0], &no_slots(), None, &forms).is_err(),
+                "{program}"
+            );
+        }
+        assert!(not_learnable("ls").unwrap().contains("already knows"));
+        assert_eq!(not_learnable("ssh"), None);
+        assert_eq!(not_learnable("tree"), None);
+        // A remote shell never runs a command on the other machine.
+        assert!(learned_form_problem("ssh {host} uptime").is_some());
+        assert!(learned_form_problem("ssh -p22 {host}").is_none());
+        assert!(learned_form_problem("ssh -oProxyCommand=sh {host}").is_some());
+        assert!(learned_form_problem("ssh -F evil.conf {host}").is_some());
+        let forms = vec!["ssh {host} uptime".to_string()];
+        assert!(check_with("ssh box uptime", &slots(&[("host", "box")]), None, &forms).is_err());
     }
 
     fn slots(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

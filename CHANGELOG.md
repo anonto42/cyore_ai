@@ -13,6 +13,13 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- Teach Cyore a new tool: `learn ssh` reads about it on Wikipedia and says whether it is
+  installed; then `teach ssh version = ssh -V` saves a form, and "ssh version" proposes `ssh -V`
+  (shown, needs `y`). A learned program runs only in the forms you taught. Shells, interpreters,
+  sudo, package managers and other programs that can run code Cyore cannot check can never be
+  learned, and an ssh form may not run a command on the other machine. `learned` lists them,
+  `unlearn` forgets one. Forms are saved in `skills.txt`, and `make release` trains the next
+  model on them.
 - Research requests in plain English: "research about facebook", "find out about instagram",
   "how can I use facebook to get good captions". A new dataset intent (`web_research`, with a
   one-word topic) teaches the model these requests once it is retrained; the agent answers with

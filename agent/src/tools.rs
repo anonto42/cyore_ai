@@ -35,6 +35,8 @@ pub enum Decision {
         proposal: Proposal,
         topic: String,
         size: crate::webtext::ReportSize,
+        /// Said after the report (e.g. how to teach a tool just read about: `learn`).
+        after: Option<String>,
     },
     /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
     /// questions such as "what can you do?" (the model's `about_cyore` intent).
@@ -459,6 +461,7 @@ impl Tool for ReportTool {
                 proposal,
                 topic,
                 size: report_size(step),
+                after: None,
             },
             other => other,
         }
@@ -1339,7 +1342,11 @@ impl Tool for FolderSearchTool {
 /// A command typed by the user (`ls -la`, `git clone <url>`): proposed exactly as typed, without
 /// the model, which would rewrite it into one of its 50 templates. Checked, shown and confirmed
 /// like everything else.
-pub struct CommandTool;
+#[derive(Default)]
+pub struct CommandTool {
+    /// Learned tools (skills.rs): their names are real programs, never typos to correct.
+    pub skills: Option<crate::skills::SharedSkills>,
+}
 
 impl Tool for CommandTool {
     fn name(&self) -> &str {
@@ -1368,7 +1375,11 @@ impl Tool for CommandTool {
         let mut words: Vec<String> = quoted.text.split_whitespace().map(String::from).collect();
         let mut why = "typed command".to_string();
         let is_known = crate::safety::ALLOWLIST.contains(&program)
-            || crate::safety::BLOCKED_PROGRAMS.contains(&program);
+            || crate::safety::BLOCKED_PROGRAMS.contains(&program)
+            || self
+                .skills
+                .as_ref()
+                .is_some_and(|skills| skills.borrow().is_learning(program));
         if !is_known {
             let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
             if let Some(fixed) = corrected_program(program, &args) {
@@ -2094,6 +2105,7 @@ fn research_report(topic: &str, step: &str) -> Decision {
             proposal,
             topic: topic.to_string(),
             size: report_size(step),
+            after: None,
         },
         other => other,
     }
@@ -2392,7 +2404,7 @@ mod tests {
         assert_eq!(corrected_program("cd", &["src"]), None);
         assert_eq!(corrected_program("git", &["status"]), None);
         assert_eq!(corrected_program("Gti", &["status"]), None);
-        match CommandTool.decide("gti status", &Memory::default()) {
+        match CommandTool::default().decide("gti status", &Memory::default()) {
             Decision::Propose(p) => {
                 assert_eq!(p.command, "git status");
                 assert!(p.why.contains("read \"gti\" as \"git\""), "{}", p.why);
@@ -2923,12 +2935,17 @@ mod tests {
 
         use crate::shortcuts::{ListShortcutsTool, ShortcutStore, TeachTool};
         let store = std::rc::Rc::new(std::cell::RefCell::new(ShortcutStore::load(None, false).0));
+        let skills = std::rc::Rc::new(std::cell::RefCell::new(
+            crate::skills::SkillStore::load(None, false).0,
+        ));
         let tools: Vec<Box<dyn Tool>> = vec![
             Box::new(TeachTool {
                 store: store.clone(),
+                skills: skills.clone(),
                 home: None,
             }),
             Box::new(ListShortcutsTool { store }),
+            Box::new(crate::skills::LearnTool { skills }),
             Box::new(crate::explain::ExplainTool),
             Box::new(FilterTool),
             Box::new(FixTool),
@@ -3035,21 +3052,21 @@ mod tests {
     #[test]
     fn test_command_tool_keeps_the_command_as_typed() {
         assert_eq!(
-            typed(&CommandTool, "git log --oneline -5"),
+            typed(&CommandTool::default(), "git log --oneline -5"),
             "git log --oneline -5"
         );
         // A quoted value stays one argument (shown quoted, passed without quotes).
         assert_eq!(
-            typed(&CommandTool, "git commit -m \"fix the bug\""),
+            typed(&CommandTool::default(), "git commit -m \"fix the bug\""),
             "git commit -m \"fix the bug\""
         );
         for step in ["./target/dist/cyore", "cyore --dry-run"] {
             assert!(
-                matches!(CommandTool.decide(step, &Memory::default()), Decision::Say(t) if t.contains("already in Cyore")),
+                matches!(CommandTool::default().decide(step, &Memory::default()), Decision::Say(t) if t.contains("already in Cyore")),
                 "{step}"
             );
         }
-        match CommandTool.decide("ls -la", &Memory::default()) {
+        match CommandTool::default().decide("ls -la", &Memory::default()) {
             Decision::Propose(p) => assert!(p.slots.is_empty() && p.why == "typed command"),
             other => panic!("{other:?}"),
         }

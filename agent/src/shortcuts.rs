@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::memory::Memory;
-use crate::safety::check;
+use crate::safety::{check_with, learned_form_problem, not_learnable};
 use crate::tools::{Decision, Proposal, Tool, after_prefix, is_word};
 
 /// Whole steps that built-in tools own; a shortcut may not take them over.
@@ -45,6 +45,7 @@ pub const RESERVED_WORDS: &[&str] = &[
     "hi",
     "hello",
     "thanks",
+    "learned",
 ];
 /// Prefixes that tools own; a shortcut phrase may not start with one.
 pub const RESERVED_PREFIXES: &[&str] = &[
@@ -64,13 +65,15 @@ pub const RESERVED_PREFIXES: &[&str] = &[
     "shodan",
     "map",
     "dork",
+    "learn",
+    "unlearn",
 ];
 
 const TEACH_USAGE: &str = "Usage: \"teach <phrase> = <command>\", e.g. teach deploy site = git push origin main, or with a value: teach backup {file} = cp {file} backup/. \"forget <phrase>\" removes one; \"shortcuts\" lists them.";
 
 /// The `{name}` placeholders of a phrase or command, in order. `None` if a brace is not part of
 /// a well-formed placeholder (lowercase letters and `_`).
-fn placeholders(text: &str) -> Option<Vec<String>> {
+pub(crate) fn placeholders(text: &str) -> Option<Vec<String>> {
     let mut names = Vec::new();
     let mut rest = text;
     while let Some(open) = rest.find(['{', '}']) {
@@ -96,7 +99,7 @@ fn placeholder_word(word: &str) -> Option<&str> {
 /// Why a phrase/command pair with placeholders cannot be saved, if it cannot: every placeholder
 /// in the phrase is a whole word and appears once, the phrase has at least one fixed word (so it
 /// cannot swallow every request), and the command uses only the phrase's placeholders.
-fn placeholder_problem(phrase: &str, command: &str) -> Option<String> {
+pub(crate) fn placeholder_problem(phrase: &str, command: &str) -> Option<String> {
     let in_phrase = placeholders(phrase)?;
     let Some(in_command) = placeholders(command) else {
         return Some("a `{` or `}` in the command is not a {name} placeholder".to_string());
@@ -128,7 +131,7 @@ fn placeholder_problem(phrase: &str, command: &str) -> Option<String> {
 
 /// Fill a command's placeholders. Spaces inside a value become `ARG_SPACE`, so the safety check
 /// keeps the value one argument.
-fn fill(command: &str, values: &BTreeMap<String, String>) -> String {
+pub(crate) fn fill(command: &str, values: &BTreeMap<String, String>) -> String {
     let mut out = command.to_string();
     for (name, value) in values {
         out = out.replace(
@@ -151,7 +154,7 @@ pub fn normalise(phrase: &str) -> String {
 }
 
 /// Why `phrase` (normalised) may not be a shortcut, if it may not.
-fn reserved(phrase: &str) -> Option<String> {
+pub(crate) fn reserved(phrase: &str) -> Option<String> {
     if is_word(phrase, RESERVED_WORDS) {
         return Some(format!("\"{phrase}\" is a built-in command"));
     }
@@ -191,46 +194,7 @@ impl ShortcutStore {
     /// wins; otherwise the phrase with placeholders that fits word for word, the one with the
     /// most fixed words first.
     pub fn lookup(&self, step: &str) -> Option<(String, String, BTreeMap<String, String>)> {
-        if let Some(command) = self.get(step) {
-            return Some((normalise(step), command.clone(), BTreeMap::new()));
-        }
-        // Quoted values ("My Notes.txt") are one word while matching.
-        let quoted = crate::quoting::extract(step).ok()?;
-        let text = quoted.text.trim().trim_end_matches(['?', '!', '.']);
-        let words: Vec<&str> = text.split_whitespace().collect();
-        let real = |word: &str| {
-            quoted
-                .values
-                .iter()
-                .find(|(stand_in, _)| stand_in == word)
-                .map_or(word.to_string(), |(_, value)| value.clone())
-        };
-        let mut best: Option<(usize, &String, &String, BTreeMap<String, String>)> = None;
-        for (phrase, command) in &self.map {
-            let pattern: Vec<&str> = phrase.split_whitespace().collect();
-            if pattern.len() != words.len() || !phrase.contains('{') {
-                continue;
-            }
-            let mut values = BTreeMap::new();
-            let fits = pattern
-                .iter()
-                .zip(&words)
-                .all(|(p, w)| match placeholder_word(p) {
-                    Some(name) => {
-                        values.insert(name.to_string(), real(w));
-                        true
-                    }
-                    None => p.eq_ignore_ascii_case(w),
-                });
-            let fixed = pattern
-                .iter()
-                .filter(|p| placeholder_word(p).is_none())
-                .count();
-            if fits && best.as_ref().is_none_or(|(f, ..)| fixed > *f) {
-                best = Some((fixed, phrase, command, values));
-            }
-        }
-        best.map(|(_, phrase, command, values)| (phrase.clone(), fill(command, &values), values))
+        lookup_in(&self.map, step)
     }
 
     pub fn entries(&self) -> impl Iterator<Item = (&String, &String)> {
@@ -275,6 +239,55 @@ impl ShortcutStore {
     }
 }
 
+/// The phrase in `map` a request uses, if any: (phrase, filled command, values). An exact phrase
+/// wins; otherwise the phrase with placeholders that fits word for word, the one with the most
+/// fixed words first. Shared by shortcuts and learned tools (skills.rs).
+pub(crate) fn lookup_in(
+    map: &BTreeMap<String, String>,
+    step: &str,
+) -> Option<(String, String, BTreeMap<String, String>)> {
+    if let Some(command) = map.get(&normalise(step)) {
+        return Some((normalise(step), command.clone(), BTreeMap::new()));
+    }
+    // Quoted values ("My Notes.txt") are one word while matching.
+    let quoted = crate::quoting::extract(step).ok()?;
+    let text = quoted.text.trim().trim_end_matches(['?', '!', '.']);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let real = |word: &str| {
+        quoted
+            .values
+            .iter()
+            .find(|(stand_in, _)| stand_in == word)
+            .map_or(word.to_string(), |(_, value)| value.clone())
+    };
+    let mut best: Option<(usize, &String, &String, BTreeMap<String, String>)> = None;
+    for (phrase, command) in map {
+        let pattern: Vec<&str> = phrase.split_whitespace().collect();
+        if pattern.len() != words.len() || !phrase.contains('{') {
+            continue;
+        }
+        let mut values = BTreeMap::new();
+        let fits = pattern
+            .iter()
+            .zip(&words)
+            .all(|(p, w)| match placeholder_word(p) {
+                Some(name) => {
+                    values.insert(name.to_string(), real(w));
+                    true
+                }
+                None => p.eq_ignore_ascii_case(w),
+            });
+        let fixed = pattern
+            .iter()
+            .filter(|p| placeholder_word(p).is_none())
+            .count();
+        if fits && best.as_ref().is_none_or(|(f, ..)| fixed > *f) {
+            best = Some((fixed, phrase, command, values));
+        }
+    }
+    best.map(|(_, phrase, command, values)| (phrase.clone(), fill(command, &values), values))
+}
+
 /// Parse the file format. Blank lines and `#` comments are ignored; other lines without
 /// `phrase = command` are skipped with a warning.
 fn parse(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
@@ -303,6 +316,8 @@ fn parse(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
 /// `teach <phrase> = <command>` and `forget <phrase>`.
 pub struct TeachTool {
     pub store: SharedStore,
+    /// Learned tools (skills.rs): a command for a tool being learned is saved there instead.
+    pub skills: crate::skills::SharedSkills,
     /// Home directory for `~` expansion in the teach-time safety check.
     pub home: Option<String>,
 }
@@ -329,8 +344,25 @@ impl TeachTool {
             .into_iter()
             .map(|name| (name, "sample".to_string()))
             .collect();
-        if let Err(refusal) = check(&fill(command, &samples), &samples, self.home.as_deref()) {
-            return format!("Not saved: {refusal}.");
+        let program = command.split_whitespace().next().unwrap_or_default();
+        // A command for a tool being learned (`learn ssh`) is a learned form, not a shortcut.
+        if self.skills.borrow().is_learning(program) {
+            return self.teach_form(program, &phrase, command, &samples);
+        }
+        let learned = self.skills.borrow().forms();
+        if let Err(refusal) = check_with(
+            &fill(command, &samples),
+            &samples,
+            self.home.as_deref(),
+            &learned,
+        ) {
+            // A program Cyore could learn: say how, instead of only "not on the allowlist".
+            let hint = if not_learnable(program).is_none() {
+                format!(" To teach me {program}, type `learn {program}` first")
+            } else {
+                String::new()
+            };
+            return format!("Not saved: {refusal}.{hint}");
         }
         let mut store = self.store.borrow_mut();
         let saves = store.saves();
@@ -340,6 +372,57 @@ impl TeachTool {
             ),
             Ok(()) => format!(
                 "Learned for this session only (not saved to disk): \"{phrase}\" → `{command}`."
+            ),
+            Err(e) => format!("Learned for this session, but {e}."),
+        }
+    }
+
+    /// Save a form for a tool being learned, after the safety check with this form allowed
+    /// (so every other rule still applies: shell syntax, option injection, never-learnable
+    /// programs, remote commands).
+    fn teach_form(
+        &self,
+        program: &str,
+        phrase: &str,
+        command: &str,
+        samples: &BTreeMap<String, String>,
+    ) -> String {
+        if let Some(why) = learned_form_problem(command) {
+            return format!("Not saved: {why}.");
+        }
+        let mut forms = self.skills.borrow().forms();
+        forms.push(command.to_string());
+        if let Err(refusal) = check_with(
+            &fill(command, samples),
+            samples,
+            self.home.as_deref(),
+            &forms,
+        ) {
+            return format!("Not saved: {refusal}.");
+        }
+        // Only values named after a dataset pool can become training sentences.
+        let untrainable: Vec<String> = placeholders(phrase)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|name| !dataset::catalog::POOLS.iter().any(|p| p.name == name))
+            .map(|name| format!("{{{name}}}"))
+            .collect();
+        let note = if untrainable.is_empty() {
+            " The next `make release` trains the model on it.".to_string()
+        } else {
+            format!(
+                " It works now, but {} is not one of the dataset's names (file, dir, host, text, pattern, program, process), so it won't be used for training.",
+                untrainable.join(", ")
+            )
+        };
+        let mut skills = self.skills.borrow_mut();
+        let saves = skills.saves();
+        match skills.add_form(program, phrase, command) {
+            Ok(()) if saves => format!(
+                "Learned for {program}: \"{phrase}\" → `{command}`. Type the phrase to use it (you still confirm with y).{note}"
+            ),
+            Ok(()) => format!(
+                "Learned for {program}, for this session only (not saved to disk): \"{phrase}\" → `{command}`."
             ),
             Err(e) => format!("Learned for this session, but {e}."),
         }
@@ -438,6 +521,7 @@ impl Tool for ShortcutTool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::safety::check;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A fresh file path in the system temp directory (the file itself is not created).
@@ -454,6 +538,9 @@ pub(crate) mod tests {
         let store = Rc::new(RefCell::new(ShortcutStore::load(file, save).0));
         let teach = TeachTool {
             store: store.clone(),
+            skills: std::rc::Rc::new(std::cell::RefCell::new(
+                crate::skills::SkillStore::load(None, false).0,
+            )),
             home: Some("/home/u".into()),
         };
         (

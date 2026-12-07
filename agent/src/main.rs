@@ -27,12 +27,14 @@ Options:
                      (without a built-in model: data/models/intent or data/models/seq2seq)
   --threshold P      Minimum model confidence, 0..1        [default: 0.7]
   --timeout SECS     Kill a command after this many seconds [default: 10]
-  --dry-run          Show commands but never run them (shortcuts are not saved)
+  --dry-run          Show commands but never run them (shortcuts and learned tools are not saved)
   --suggest          Print the checked command for your own shell and exit; runs nothing
   --shell-init SHELL Print the Ctrl+G key binding for zsh or bash:
                      eval \"$(cyore --shell-init zsh)\" in ~/.zshrc
   --shortcuts FILE   Where `teach` saves shortcuts
                      [default: $XDG_CONFIG_HOME/cyore/shortcuts.txt or ~/.config/cyore/shortcuts.txt]
+  --skills FILE      Where `learn` saves learned tools and their taught forms
+                     [default: skills.txt in the same folder]
   --help             Show this message";
 
 struct Options {
@@ -42,6 +44,8 @@ struct Options {
     timeout: u64,
     dry_run: bool,
     shortcuts: Option<PathBuf>,
+    /// Where `learn` saves learned tools.
+    skills: Option<PathBuf>,
     /// `--suggest`: print the checked command for the user's own shell, run nothing.
     suggest: bool,
     /// `--shell-init zsh|bash`: print the Ctrl+G key binding.
@@ -79,14 +83,24 @@ _cyore_suggest() {
 bind -x '"\C-g": _cyore_suggest'
 "#;
 
-/// The default shortcuts file: $XDG_CONFIG_HOME/cyore/shortcuts.txt, or
-/// ~/.config/cyore/shortcuts.txt; none if neither variable is set.
-fn default_shortcuts_file() -> Option<PathBuf> {
+/// A file in Cyore's settings folder: $XDG_CONFIG_HOME/cyore/<name>, or ~/.config/cyore/<name>;
+/// none if neither variable is set.
+fn config_file(name: &str) -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(config.join("cyore").join("shortcuts.txt"))
+    Some(config.join("cyore").join(name))
+}
+
+/// The default shortcuts file (`teach`).
+fn default_shortcuts_file() -> Option<PathBuf> {
+    config_file("shortcuts.txt")
+}
+
+/// The default learned-tools file (`learn`, add-learn-tool).
+fn default_skills_file() -> Option<PathBuf> {
+    config_file("skills.txt")
 }
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
@@ -97,6 +111,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         timeout: 10,
         dry_run: false,
         shortcuts: None,
+        skills: None,
         suggest: false,
         shell_init: None,
         request: Vec::new(),
@@ -120,7 +135,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                         .to_string(),
                 )
             }
-            "--model" | "--threshold" | "--timeout" | "--shortcuts" | "--brain" => {
+            "--model" | "--threshold" | "--timeout" | "--shortcuts" | "--skills" | "--brain" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 let bad = || format!("{arg}: invalid value '{value}'");
                 match arg.as_str() {
@@ -131,6 +146,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                         })?
                     }
                     "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
+                    "--skills" => o.skills = Some(PathBuf::from(value)),
                     "--threshold" => {
                         o.threshold = value
                             .parse()
@@ -271,6 +287,7 @@ fn main() -> ExitCode {
         dry_run: options.dry_run,
         home: std::env::var("HOME").ok(),
         shortcuts_file: options.shortcuts.clone().or_else(default_shortcuts_file),
+        skills_file: options.skills.clone().or_else(default_skills_file),
         windows: cfg!(windows),
         // `cd` starts from where cyore was started; "." if that folder is gone.
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),

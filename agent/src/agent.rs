@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use crate::memory::{Entry, Memory, Outcome};
 use crate::runner::{Captured, RunOutcome, Runner};
-use crate::safety::{CheckedCommand, check};
+use crate::safety::{CheckedCommand, check_with};
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
+use crate::skills::{LearnTool, SharedSkills, SkillStore, SkillTool};
 use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, FollowUpTool,
@@ -234,6 +235,8 @@ pub struct Settings {
     pub home: Option<String>,
     /// Where user shortcuts are saved; `None` keeps them in memory only.
     pub shortcuts_file: Option<PathBuf>,
+    /// Where learned tools are saved (`learn`, skills.rs); `None` keeps them in memory only.
+    pub skills_file: Option<PathBuf>,
     /// Translate Unix commands to Windows programs before checking them (windows.rs). The
     /// program sets this on Windows; tests set it anywhere.
     pub windows: bool,
@@ -265,6 +268,8 @@ pub struct RequestReport {
 
 pub struct Agent<'r> {
     tools: Vec<Box<dyn Tool>>,
+    /// Learned tools: their forms are the only shapes in which a learned program may run.
+    skills: SharedSkills,
     runner: &'r dyn Runner,
     memory: Memory,
     settings: Settings,
@@ -294,9 +299,14 @@ impl<'r> Agent<'r> {
         settings: Settings,
     ) -> Self {
         // Shortcuts: saved to disk unless this is a dry run.
-        let (store, warnings) =
+        let (store, mut warnings) =
             ShortcutStore::load(settings.shortcuts_file.clone(), !settings.dry_run);
         let store = Rc::new(RefCell::new(store));
+        // Learned tools (`learn ssh`): saved to disk unless this is a dry run.
+        let (skills, skill_warnings) =
+            SkillStore::load(settings.skills_file.clone(), !settings.dry_run);
+        warnings.extend(skill_warnings);
+        let skills = Rc::new(RefCell::new(skills));
         // Order matters: built-ins claim exact words first, the model takes everything else.
         let mut tools: Vec<Box<dyn Tool>> = vec![
             Box::new(HistoryTool),
@@ -322,12 +332,21 @@ impl<'r> Agent<'r> {
             // refuses such phrases.
             Box::new(TeachTool {
                 store: store.clone(),
+                skills: skills.clone(),
                 home: settings.home.clone(),
             }),
             Box::new(ListShortcutsTool {
                 store: store.clone(),
             }),
             Box::new(ShortcutTool { store }),
+            // "learn ssh", then "teach ssh version = ssh -V": a learned tool runs only in the
+            // forms taught (safety::check_with); "ssh version" then proposes `ssh -V`.
+            Box::new(LearnTool {
+                skills: skills.clone(),
+            }),
+            Box::new(SkillTool {
+                skills: skills.clone(),
+            }),
             // Explicit prefixes ("cd …", "scan ports …", "web …"), so they go before the model,
             // which claims everything. None of them claims a sentence from the dataset (tested).
             Box::new(CdTool),
@@ -339,7 +358,9 @@ impl<'r> Agent<'r> {
             Box::new(WebTool),
             // A typed command (`ls -la`, `git log`) skips the model, which would rewrite it into
             // one of its templates. Only claims steps that read like a command (tested).
-            Box::new(CommandTool),
+            Box::new(CommandTool {
+                skills: Some(skills.clone()),
+            }),
             // "grep src for TODO": an exact shape both models sometimes misread (tested
             // against every dataset sentence it matches).
             Box::new(FolderSearchTool),
@@ -366,6 +387,7 @@ impl<'r> Agent<'r> {
             .unwrap_or_default();
         Agent {
             tools,
+            skills,
             runner,
             memory: Memory::default(),
             cwd: settings.cwd.clone(),
@@ -654,6 +676,22 @@ impl<'r> Agent<'r> {
         lines.push(format!(
             "  shortcuts:  {}",
             file(&self.settings.shortcuts_file)
+        ));
+        let learned: Vec<String> = self
+            .skills
+            .borrow()
+            .tools()
+            .iter()
+            .map(|t| format!("{} ({})", t.name, crate::skills::count_forms(t.forms.len())))
+            .collect();
+        lines.push(format!(
+            "  learned:    {} · {}",
+            if learned.is_empty() {
+                "none".to_string()
+            } else {
+                learned.join(", ")
+            },
+            file(&self.settings.skills_file)
         ));
         lines.push(format!(
             "  history:    {}",
@@ -993,10 +1031,15 @@ impl<'r> Agent<'r> {
                     proposal,
                     topic,
                     size,
+                    after,
                 } => {
                     self.report_topic = Some((topic, size));
                     let ok = self.act(&proposal, input, out)?;
                     self.report_topic = None;
+                    // Said whether or not the page was fetched (`learn` explains how to teach).
+                    if let Some(after) = after {
+                        writeln!(out, "{}", self.style().say(&after))?;
+                    }
                     ok
                 }
             };
@@ -1036,8 +1079,13 @@ impl<'r> Agent<'r> {
                 } else {
                     proposal.command.clone()
                 };
-                let checked = check(&command, &proposal.slots, self.settings.home.as_deref())
-                    .map_err(|refusal| format!("refused: {refusal}"))?;
+                let checked = check_with(
+                    &command,
+                    &proposal.slots,
+                    self.settings.home.as_deref(),
+                    &self.skills.borrow().forms(),
+                )
+                .map_err(|refusal| format!("refused: {refusal}"))?;
                 if crate::safety::BUILTINS.contains(&checked.program()) {
                     return Err(format!(
                         "{} is built into Cyore: run it inside cyore",
@@ -1090,7 +1138,13 @@ impl<'r> Agent<'r> {
         } else {
             (proposal.command.clone(), None)
         };
-        let checked = match check(&command, &proposal.slots, self.settings.home.as_deref()) {
+        let learned = self.skills.borrow().forms();
+        let checked = match check_with(
+            &command,
+            &proposal.slots,
+            self.settings.home.as_deref(),
+            &learned,
+        ) {
             Ok(checked) => checked,
             Err(refusal) => {
                 let text = format!(
@@ -1533,6 +1587,7 @@ mod tests {
             dry_run,
             home: Some("/home/u".into()),
             shortcuts_file: None,
+            skills_file: None,
             windows: false,
             cwd: PathBuf::from("/home/u"),
             color: false,
@@ -2217,6 +2272,49 @@ mod tests {
             text.contains("deploy site  →  git push origin main"),
             "{text}"
         );
+    }
+
+    /// add-learn-tool: learn a tool (the Wikipedia read is declined here), teach it one form,
+    /// use it (needs y), and nothing else of that program runs.
+    #[test]
+    fn test_learn_teach_use_needs_yes() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(
+            &runner,
+            false,
+            "learn ssh\nn\nteach ssh version = ssh -V\nssh version\ny\nssh -v\ny\nlearned\n",
+        );
+        assert!(text.contains("I'm ready to learn ssh"), "{text}");
+        assert!(text.contains("Learned for ssh"), "{text}");
+        assert!(text.contains("learned ssh: \"ssh version\""), "{text}");
+        assert_eq!(ran, ["ssh -V"]);
+        assert!(text.contains("not on the allowlist"), "{text}");
+        assert!(text.contains("ssh version  →  ssh -V"), "{text}");
+    }
+
+    /// A hand-edited skills file gets nothing past the safety check.
+    #[test]
+    fn test_hand_edited_skills_still_checked() {
+        let file = crate::shortcuts::tests::temp_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "[bash]\nshell it = bash -c id\n[ssh]\nremote = ssh box uptime\n",
+        )
+        .unwrap();
+        let runner = RecordingRunner::default();
+        let mut settings = settings(false);
+        settings.skills_file = Some(file);
+        let mut agent = Agent::new(Box::new(model()), &runner, settings);
+        let mut out = Vec::new();
+        agent
+            .run_interactive(&mut "shell it\ny\nremote\ny\n".as_bytes(), &mut out, false)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("can never be learned"), "{text}");
+        assert!(text.contains("other machine"), "{text}");
+        assert!(runner.ran.borrow().is_empty());
+        assert!(!text.contains("Run this?"));
     }
 
     #[test]

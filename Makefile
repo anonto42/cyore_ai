@@ -12,6 +12,9 @@ MNIST_DIR := data/mnist
 MNIST_FILES := train-images-idx3-ubyte train-labels-idx1-ubyte t10k-images-idx3-ubyte t10k-labels-idx1-ubyte
 # Extra options for `make mnist`, e.g. make mnist ARGS="--epochs 2"
 ARGS ?=
+# The agent's learned tools (cyore `learn`, add-learn-tool): when the file exists, each taught form
+# becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
+SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
 .PHONY: help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data intent-train intent-eval intent-predict intent-quantize seq2seq-train seq2seq-quantize intent-eval-human human-add agent agent-run release cross-arm64
 
@@ -29,7 +32,7 @@ help:
 	@printf '%s\n' '  make spec          Validate OpenSpec specs and changes (strict)'
 	@printf '%s\n' '  make mnist-data    Download and unpack the MNIST dataset into data/mnist/'
 	@printf '%s\n' '  make mnist         Train the MNIST classifier (release); pass options via ARGS="..."'
-	@printf '%s\n' '  make commands-data Generate the Stage 2 command dataset into data/commands/'
+	@printf '%s\n' '  make commands-data Generate the Stage 2 command dataset into data/commands/ (+ learned tools: SKILLS=file)'
 	@printf '%s\n' '  make intent-train  Train the intent + slot model into data/models/intent/'
 	@printf '%s\n' '  make intent-eval   Evaluate the trained model on the hand-written test set'
 	@printf '%s\n' '  make intent-predict ARGS="show me the files"  Turn one request into a command'
@@ -102,7 +105,7 @@ mnist:
 	@$(CARGO) run --release -p mnist -- $(ARGS)
 
 commands-data:
-	@$(CARGO) run --release -q -p dataset -- $(ARGS)
+	@$(CARGO) run --release -q -p dataset -- $(if $(SKILLS),--skills $(SKILLS)) $(ARGS)
 
 intent-train:
 	@$(CARGO) run --release -q -p intent -- train $(ARGS)

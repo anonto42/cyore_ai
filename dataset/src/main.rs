@@ -15,7 +15,9 @@ use std::process::ExitCode;
 
 use generate::{Example, generate_dev, generate_test, generate_train, intent_infos};
 use random::Rng;
-use validate::{check_dev_test_disjoint, check_disjoint, counts_per_intent, prepare};
+use validate::{
+    check_dev_test_disjoint, check_disjoint, counts_per_intent, prepare, prepare_learned,
+};
 
 const USAGE: &str = "\
 Generate the command dataset (intents, slots, phrasings) for the Stage 2 models.
@@ -27,6 +29,8 @@ Options:
   --seed <N>          Random seed (same seed = same files) [default: 42]
   --per-intent <N>    Training examples per intent        [default: 300]
   --human <FILE>      Human-written test set              [default: dataset/human_test.txt]
+  --skills <FILE>     The agent's learned tools (cyore `learn`): each form becomes a
+                      training intent                      [default: none]
   --help              Show this message";
 
 #[derive(Debug, PartialEq)]
@@ -36,6 +40,8 @@ struct Config {
     per_intent: usize,
     /// A test set written by a person (see src/human.rs); may be missing or comments only.
     human: PathBuf,
+    /// The agent's learned tools (add-learn-tool), if given.
+    skills: Option<PathBuf>,
 }
 
 /// None means "--help was given".
@@ -45,6 +51,7 @@ fn parse_args(args: &[String]) -> Result<Option<Config>, String> {
         human: PathBuf::from("dataset/human_test.txt"),
         seed: 42,
         per_intent: 300,
+        skills: None,
     };
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
@@ -53,7 +60,7 @@ fn parse_args(args: &[String]) -> Result<Option<Config>, String> {
         }
         if !matches!(
             flag.as_str(),
-            "--out" | "--seed" | "--per-intent" | "--human"
+            "--out" | "--seed" | "--per-intent" | "--human" | "--skills"
         ) {
             return Err(format!("unknown option '{flag}'"));
         }
@@ -61,6 +68,7 @@ fn parse_args(args: &[String]) -> Result<Option<Config>, String> {
         match flag.as_str() {
             "--out" => config.out = PathBuf::from(value),
             "--human" => config.human = PathBuf::from(value),
+            "--skills" => config.skills = Some(PathBuf::from(value)),
             "--seed" => {
                 config.seed = value
                     .parse()
@@ -149,7 +157,21 @@ fn write_human(dir: &Path, human: &[Example]) -> Result<(), String> {
 
 fn run(config: &Config) -> Result<(), Vec<String>> {
     let catalog = catalog::catalog();
-    let intents = prepare(&catalog)?;
+    let mut intents = prepare(&catalog)?;
+    // The owner's learned tools: training intents only (add-learn-tool).
+    let mut learned_count = 0;
+    if let Some(file) = &config.skills {
+        let text = fs::read_to_string(file)
+            .map_err(|e| vec![format!("could not read {}: {e}", file.display())])?;
+        let (tools, mut warnings) = dataset::learned::parse(&text);
+        let (learned, more) = prepare_learned(&tools, catalog.pools, &intents);
+        warnings.extend(more);
+        for warning in warnings {
+            eprintln!("warning: {warning}");
+        }
+        learned_count = learned.len();
+        intents.extend(learned);
+    }
 
     // Separate generators so adding held-out sentences never changes the training data
     // (and adding development sentences never changes the test data).
@@ -209,6 +231,12 @@ fn run(config: &Config) -> Result<(), Vec<String>> {
         intents.len(),
         intents.len() - 1
     );
+    if let Some(file) = &config.skills {
+        println!(
+            "  learned forms:      {learned_count} (from {})",
+            file.display()
+        );
+    }
     println!("  distinct phrasings: {phrasings}");
     println!(
         "  training examples:  {} ({min}–{max} per intent, seed {})",

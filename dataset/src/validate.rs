@@ -347,6 +347,82 @@ pub fn prepare(catalog: &Catalog) -> Result<Vec<Prepared>, Vec<String>> {
     }
 }
 
+/// The owner's learned forms (add-learn-tool, `dataset::learned`) as extra intents, one per
+/// form: `learned_<tool>_<n>`, the taught phrase as its only phrasing, no held-out sentences.
+/// A form is skipped, with a warning, when it cannot be trained: a placeholder that is not a
+/// pool name, a phrase that does not match the command's placeholders, a command with shell
+/// syntax or a blocked program, or a phrase that already belongs to a catalog intent. The
+/// allowlist is not checked here: a learned program is by definition not on it, and the agent's
+/// safety check decides on every use whether a learned form may run.
+pub fn prepare_learned(
+    tools: &[dataset::learned::LearnedTool],
+    pools: &[SlotPool],
+    catalog: &[Prepared],
+) -> (Vec<Prepared>, Vec<String>) {
+    let taken: BTreeSet<String> = catalog
+        .iter()
+        .flat_map(|i| i.phrasings.iter().map(|p| p.text.to_lowercase()))
+        .collect();
+    let mut prepared = Vec::new();
+    let mut warnings = Vec::new();
+    for tool in tools {
+        for (n, (phrase, command)) in tool.forms.iter().enumerate() {
+            // The intents.json label; leaked once per form, so it lives as long as the
+            // catalog's own `&'static` names (this is a short-lived command-line program).
+            let name: &'static str = Box::leak(format!("learned_{}_{}", tool.name, n + 1).into());
+            let mut errors = Vec::new();
+            let template = match Template::parse(command) {
+                Ok(t) => {
+                    check_command(name, &t, &[t.program()], &mut errors);
+                    if t.program() != tool.name {
+                        errors.push(format!(
+                            "{name}: `{command}` does not start with {}",
+                            tool.name
+                        ));
+                    }
+                    Some(t)
+                }
+                Err(e) => {
+                    errors.push(format!("{name}: {e}"));
+                    None
+                }
+            };
+            check_slots(name, phrase, template.as_ref(), pools, &mut errors);
+            if taken.contains(phrase) {
+                errors.push(format!(
+                    "{name}: \"{phrase}\" is already a catalog phrasing"
+                ));
+            }
+            if let Some(error) = errors.first() {
+                warnings.push(format!("learned form skipped for training: {error}"));
+                continue;
+            }
+            // Questions get question wrappers ("hey, …?"), everything else instruction ones.
+            let first = phrase.split_whitespace().next().unwrap_or_default();
+            let kind = if matches!(
+                first,
+                "what" | "which" | "who" | "where" | "when" | "how" | "is" | "are" | "do" | "does"
+            ) {
+                Kind::Ask
+            } else {
+                Kind::Do
+            };
+            prepared.push(Prepared {
+                name,
+                template,
+                phrasings: vec![Phrasing {
+                    kind,
+                    text: phrase.clone(),
+                }],
+                lines: vec![vec![0]],
+                tests: Vec::new(),
+                dev: Vec::new(),
+            });
+        }
+    }
+    (prepared, warnings)
+}
+
 /// People often type the command itself ("wc notes.txt", "git remote"). Give each intent its
 /// template's spoken forms as one extra phrasing line, unless the words are ambiguous: owned by
 /// another intent's grammar, or derived by two intents (`df -h` and `df -i` both give "df").
@@ -480,6 +556,38 @@ mod tests {
 
     fn has(errors: &[String], needle: &str) -> bool {
         errors.iter().any(|e| e.contains(needle))
+    }
+
+    #[test]
+    fn test_learned_forms() {
+        use dataset::learned::parse;
+        let catalog = prepare(&crate::catalog::catalog()).unwrap();
+        // A phrasing the catalog already owns (no placeholders, so it is a valid phrase).
+        let owned = catalog
+            .iter()
+            .flat_map(|i| &i.phrasings)
+            .find(|p| !p.text.contains('{'))
+            .unwrap()
+            .text
+            .to_lowercase();
+        let (tools, _) = parse(&format!(
+            "[ssh]\nssh version = ssh -V\ncheck {{host}} = ssh -G {{host}}\n\
+             bad {{thing}} = ssh -G {{thing}}\n{owned} = ssh -V\npipe it = ssh -V | cat\n"
+        ));
+        let (learned, warnings) = prepare_learned(&tools, crate::catalog::POOLS, &catalog);
+        let names: Vec<&str> = learned.iter().map(|i| i.name).collect();
+        assert_eq!(names, ["learned_ssh_1", "learned_ssh_2"]);
+        assert_eq!(
+            learned[1].template.as_ref().unwrap().source,
+            "ssh -G {host}"
+        );
+        assert!(
+            learned
+                .iter()
+                .all(|i| i.tests.is_empty() && i.dev.is_empty())
+        );
+        // {thing} has no pool, `owned` is a catalog phrasing, a pipe is shell syntax.
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
     }
 
     #[test]

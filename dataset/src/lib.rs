@@ -7,5 +7,6 @@
 pub mod catalog;
 pub mod grammar;
 pub mod human;
+pub mod learned;
 pub mod template;
 pub mod tokenize;

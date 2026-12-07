@@ -394,6 +394,43 @@ Not saved: `rm` is blocked: it can destroy data or stop the system.
   one `phrase = command` per line; `--shortcuts FILE` picks another file. In `--dry-run` nothing
   is saved.
 
+## Teaching Cyore a new tool (`learn`)
+
+Cyore's model only knows the commands it was trained on, and Cyore never widens its own
+allowlist. To add a tool, you teach it:
+
+```text
+cyore> learn ssh
+  $ lightpanda … https://en.wikipedia.org/wiki/Special:Search?search=ssh   (read about it first)
+Run this? (y/n) y
+  … a short report on Secure Shell …
+ssh is installed at /usr/bin/ssh.
+I'm ready to learn ssh. Teach me the ways you use it, one at a time, …
+cyore> teach ssh version = ssh -V
+Learned for ssh: "ssh version" → `ssh -V`. Type the phrase to use it (you still confirm with y).
+cyore> teach ssh settings for {host} = ssh -G {host}
+cyore> ssh settings for myserver
+  $ ssh -G myserver             (learned ssh: "ssh settings for {host}")
+Run this? (y/n)
+cyore> teach run uptime on {host} = ssh {host} uptime
+Not saved: a ssh form may name one destination and no command: …
+```
+
+- `learn <tool>` (also `learn the tool X`, `learn to use X`), `learned` (list), `unlearn <tool>`.
+- A learned program runs **only in the forms you taught**, each shown and confirmed with `y`
+  (`ssh -v` is refused when only `ssh -V` was taught). Every other safety rule still applies.
+- Some programs can never be learned, because even a fixed form hands control to something
+  Cyore cannot check: shells, interpreters (python, node, …), `sudo`, `env`, `xargs`, package
+  managers, `make`, `systemctl`, `crontab`, debuggers. For ssh, a form may not run a command on
+  the other machine, or use `-o`/`-F`.
+- Saved in `skills.txt` next to `shortcuts.txt` (`--skills FILE` picks another); nothing is saved
+  in `--dry-run`.
+- **Training:** `make release` (and `make commands-data`) reads that file when it exists and turns
+  each form into training sentences (`learned_<tool>_<n>`), so the next model also understands
+  rewordings ("please ssh settings for github.com"). Name values after the dataset's slots
+  (`{file}`, `{dir}`, `{host}`, `{text}`, `{pattern}`, `{program}`, `{process}`) or the form is
+  used only as an exact phrase, not for training. `SKILLS=` turns this off.
+
 ## Values with spaces
 
 Put a value with spaces in quotes: `how big is "Project X"` → `du -sh "Project X"`.

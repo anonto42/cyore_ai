@@ -15,6 +15,7 @@ pub mod quoting;
 pub mod runner;
 pub mod safety;
 pub mod shortcuts;
+pub mod skills;
 pub mod steps;
 pub mod tools;
 pub mod typo;

@@ -17,6 +17,12 @@ cargo run -p dataset -- --help
 | `--out <DIR>` | output directory | `data/commands` |
 | `--seed <N>` | random seed (same seed → byte-identical files) | 42 |
 | `--per-intent <N>` | training examples per intent | 150 |
+| `--skills <FILE>` | the agent's learned tools: each taught form becomes training data | none (the Makefile passes `~/.config/cyore/skills.txt` if it exists) |
+
+`--skills FILE` adds the agent's learned tools (cyore `learn`, add-learn-tool): each taught form
+becomes an intent `learned_<tool>_<n>` with training sentences only, made from its phrase with the
+usual wrappers. The Makefile passes `~/.config/cyore/skills.txt` when it exists (`SKILLS=` turns
+it off). Forms whose `{name}` is not a pool name are skipped, with a warning.
 
 With the defaults: 82 intents (79 commands, `about_cyore`, `web_research` and `unknown`), 24,900
 training examples (300 per intent, 600 for `unknown`, which is a catch-all with far more variety),

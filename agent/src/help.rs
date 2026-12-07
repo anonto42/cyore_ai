@@ -272,7 +272,10 @@ If it is missing: install it (sudo apt install exploitdb). Updating is manual (s
                                                with -)
 How it works: saved in ~/.config/cyore/shortcuts.txt. A command is saved only if the safety
   check accepts it, and it is checked again every time, so editing the file cannot get around
-  the rules. A phrase may not hide a built-in (help, cd, scan ports, web, …).",
+  the rules. A phrase may not hide a built-in (help, cd, scan ports, web, …).
+New tools: learn ssh (reads about it, then you teach it: teach ssh version = ssh -V). A learned
+  tool runs only in the forms you taught; shells, sudo, interpreters and package managers can
+  never be learned. learned lists them, unlearn ssh forgets one. make release trains on them.",
     },
     Topic {
         name: "history",

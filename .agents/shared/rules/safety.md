@@ -100,6 +100,21 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      exploit in a pager (`-x`), copy or download a file (`-m`, `-p`) or update the database over
      the network (`-u`) are refused (`check_searchsploit`). No exploit is fetched, opened or run.
 
-13. **No Secrets in the Repo:**
+13. **Learned Tools Run Only in Taught Forms (add-learn-tool):**
+   - `learn <tool>` + `teach <phrase> = <command>` let the owner add a program that is not on
+     the allowlist. `check_with` (`agent/src/safety.rs`) accepts it only when the command is
+     exactly a taught form (fixed words equal; each `{name}` word equals that request value, one
+     word, not starting with `-`), after the blocklist and before every other rule. Forms live
+     in `skills.txt` and are re-checked on every use, so editing the file gets nothing more.
+   - Never learnable (`NEVER_LEARN`, plus the blocklist): shells, interpreters, privilege and
+     program launchers (`env`, `xargs`, `timeout`, …), package managers and build runners,
+     schedulers and service managers, debuggers. Allowlisted programs are not "learned" (use a
+     shortcut). Cyore never adds a tool or form by itself: the owner types each one.
+   - Remote shells (`REMOTE_SHELLS`: ssh, telnet, …) may be learned, so a learned form may reach
+     the network (an exception to rule 5), but a form names at most one destination and no
+     command (what follows would run on the other machine, unchecked), and may not use `-o` or
+     `-F` (they can start local programs, e.g. `ProxyCommand`).
+
+14. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.
