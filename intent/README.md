@@ -136,6 +136,14 @@ more generated sentences make both models fit the grammar's style better (develo
 in that style) and the test set's free paraphrases worse. The real check is the human-written
 test set, still to be written.
 
+`improve-topic-coverage` (2026-12-07) found a concrete case of exactly this. `web_research` scored
+0 of its 6 development sentences on both brains: its `{topic}` training pool was all brands, so the
+model had memorised the intent as those tokens and failed on every unseen topic. Widening the pool
+to a broad spread of subjects fixed it — all 6 dev sentences classify correctly, development intent
+accuracy is 94.2% on both brains, and the transformer's out-of-scope recall rises to 93.5%. The
+table above is the pre-change measurement; the test numbers are refreshed on the owner's next
+rebuild and one test look.
+
 After `add-model-knowledge` (150 per intent): joint 64.5% / 60.2%, transformer 71.1% / 67.5%.
 
 Before that change:

@@ -1,6 +1,20 @@
 # Project Status & Design Decisions
 
-Last updated: 2026-11-29
+Last updated: 2026-12-07
+
+## improve-topic-coverage (2026-12-07)
+
+- Diagnosis: `web_research` scored 0 of 6 dev sentences on BOTH brains (joint → file_info / unknown
+  / about_cyore / dir_size; transformer → cpu_info / virus_scan / which_program / git_status …),
+  though overall dev was ~93%. Cause: the `{topic}` train pool was 24 brand tokens only, so the
+  model memorised the intent as those tokens and failed on the unseen dev/test topic tokens
+  (mastodon, figma, ethereum …). A general memorisation-vs-generalisation failure.
+- Fix (dev-guided, rule-clean): widened the `{topic}` train pool to ~52 single-word subjects across
+  science/places/history/hobbies/ideas; none an allowlist program (so the which_program boundary is
+  unchanged), none in the held-out pool. Guard test `test_topic_pool_is_broad_and_not_programs`.
+- Dev after retrain (seed 42): joint 93.8→94.2 intent / 89.8→91.0 command; transformer 92.7→94.2 /
+  89.4→91.0, unknown P/R 92.3/77.4 → 93.5/93.5. All 6 web_research dev sentences now correct at
+  0.99–1.00 on both brains. NO test look taken — owner's call to rebuild and look once, recorded here.
 
 ## Milestones (see README.md for the full plan)
 

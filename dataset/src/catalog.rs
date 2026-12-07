@@ -334,6 +334,7 @@ pub const POOLS: &[SlotPool] = &[
     SlotPool {
         name: "topic",
         train: &[
+            // Brands and consumer subjects (the original pool).
             "facebook",
             "instagram",
             "youtube",
@@ -358,6 +359,40 @@ pub const POOLS: &[SlotPool] = &[
             "seo",
             "copywriting",
             "gardening",
+            // A much wider spread of real research subjects (improve-topic-coverage): science,
+            // places, history, hobbies and ideas, none of them allowlist program names. The old
+            // pool was all brands, so the model learned `web_research` = {those tokens} instead of
+            // the phrasing, and fell apart on unseen topics. Variety here forces it to route by the
+            // wording ("research/learn/find out about X") whatever X is. None of these appear in the
+            // held-out topic pool, so dev and test stay unseen.
+            "astronomy",
+            "volcanoes",
+            "genetics",
+            "dinosaurs",
+            "chemistry",
+            "climate",
+            "renaissance",
+            "egypt",
+            "rome",
+            "japan",
+            "everest",
+            "meditation",
+            "chess",
+            "origami",
+            "investing",
+            "nutrition",
+            "calligraphy",
+            "beekeeping",
+            "philosophy",
+            "jazz",
+            "archaeology",
+            "robotics",
+            "psychology",
+            "economics",
+            "mythology",
+            "sharks",
+            "coffee",
+            "cosmology",
         ],
         test: &[
             "telegram",

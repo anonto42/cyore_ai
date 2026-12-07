@@ -27,8 +27,11 @@ it off). Forms whose `{name}` is not a pool name are skipped, with a warning.
 With the defaults: 82 intents (79 commands, `about_cyore`, `web_research` and `unknown`), 24,900
 training examples (300 per intent, 600 for `unknown`, which is a catch-all with far more variety),
 480 hand-written development examples, and 266 hand-written test examples. `web_research` covers
-"research about facebook" and "how can I use facebook to get good captions"; its command
-`cyore research {topic}` is a label the agent turns into a Wikipedia report (add-web-research). `about_cyore` covers
+"research about astronomy" and "how can I use canva to get good captions"; its command
+`cyore research {topic}` is a label the agent turns into a Wikipedia report (add-web-research). The
+`{topic}` training vocabulary is deliberately broad — brands, sciences, places, history, hobbies and
+ideas — so the model learns `web_research` from the wording, not from memorising a handful of topic
+tokens (improve-topic-coverage); held-out topics stay unseen in training. `about_cyore` covers
 questions about Cyore itself ("what can you do?"); its command `cyore help` is a label the agent
 answers with its help, never a program that runs.
 

@@ -828,6 +828,31 @@ mod tests {
     }
 
     #[test]
+    fn test_topic_pool_is_broad_and_not_programs() {
+        // improve-topic-coverage: the research topic vocabulary must be varied (so the model learns
+        // `web_research` by wording, not by memorising tokens) and must never be a program name (so
+        // the boundary with `which_program` is unchanged). Single-word and held-out-disjointness are
+        // already enforced for every pool; this guards the two topic-specific rules.
+        let cat = catalog();
+        let topic = cat
+            .pools
+            .iter()
+            .find(|p| p.name == "topic")
+            .expect("a topic slot pool");
+        assert!(
+            topic.train.len() >= 40,
+            "topic training vocabulary should be broad, got {}",
+            topic.train.len()
+        );
+        for value in topic.train {
+            assert!(
+                !cat.allowlist.contains(value),
+                "topic \"{value}\" is a program name; it belongs in which_program, not web_research"
+            );
+        }
+    }
+
+    #[test]
     fn test_bad_grammar_reported() {
         const INTENTS: &[Intent] = &[Intent {
             name: "a",

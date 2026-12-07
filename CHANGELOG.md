@@ -12,6 +12,15 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   writes, `bisect run`, `submodule foreach`, `rebase --exec`, `difftool`). Each needed a `y`
   before; now they are refused outright.
 
+### Changed
+- Better research recognition. The `{topic}` training vocabulary was all brands (facebook,
+  instagram, …), so the model had memorised `web_research` = those tokens and misread every unseen
+  topic — it got 0 of its 6 development sentences right on both brains. Widening the pool to a broad
+  spread of real subjects (science, places, history, hobbies, ideas) forces it to route by the
+  wording instead: development intent accuracy rises to 94.2% on both brains (from 93.8% / 92.7%),
+  `web_research` now classifies all its dev sentences correctly, and the transformer's out-of-scope
+  recall jumps from 77% to 94%. Held-out topics stay unseen; no new dependency.
+
 ### Added
 - Deeper research — follow a trail across pages, and group it into sessions. Reports now end with a
   "Read more" list of the article's most-referenced other Wikipedia topics, so one report leads to
