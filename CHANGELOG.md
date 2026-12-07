@@ -13,6 +13,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- A notebook so Cyore remembers what it finds. `remember <title>` saves the last answer (a
+  Wikipedia report, a listing, any command's output) to a small file in `~/.config/cyore/notes/`;
+  `recall <query>` searches those notes by keyword and shows the matches, and `recall` alone lists
+  them. This is memory, not learning: the brain never changes — the notes are plain local text,
+  searched with the standard library (no database, no extra RAM), shown and never run. Bounded to
+  200 notes (oldest pruned); nothing is saved in `--dry-run`; `--notes DIR` chooses the folder.
 - One-line install and easy updates. Linux and macOS:
   `curl -fsSL https://github.com/anonto42/cyore_ai/releases/latest/download/install.sh | sh`;
   Windows: `irm https://github.com/anonto42/cyore_ai/releases/latest/download/install.ps1 | iex`.

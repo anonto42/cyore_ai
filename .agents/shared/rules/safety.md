@@ -47,6 +47,9 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      `agent/src/windows.rs`; `check_windows` refuses every other form.
    - User shortcuts (`teach`) are saved only if `safety::check` accepts them and are re-checked
      on every use.
+   - Notes (`remember`/`recall`, `notes.rs`) are data: they store the last answer as local text
+     and are only ever shown. A note is never executed and its text is never read as a command;
+     `remember` writes nothing in `--dry-run`, and the notebook is bounded (`MAX_NOTES`).
    - Services whose policy forbids bots (OpenStreetMap search, Google) get a printed link, never
      a fetch.
    - API-key services (Shodan, Hunter.io) and anything returning personal data need a separate

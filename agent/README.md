@@ -431,6 +431,31 @@ Not saved: a ssh form may name one destination and no command: …
   (`{file}`, `{dir}`, `{host}`, `{text}`, `{pattern}`, `{program}`, `{process}`) or the form is
   used only as an exact phrase, not for training. `SKILLS=` turns this off.
 
+## Notebook (`remember` / `recall`)
+
+Cyore can keep what it finds, so you can read it again later:
+
+```
+cyore> research rust
+  … a report from Wikipedia …
+  Tip: "remember rust" keeps this in your notebook.
+cyore> remember rust
+  Saved to memory: "rust". Try "recall rust" later.
+cyore> recall rust              (next session, or any time)
+  ● rust  (2026-12-07)
+    Rust is a multi-paradigm, general-purpose programming language …
+```
+
+- `remember <title>` saves the **last answer** — a report, a listing, any command's output — as a
+  note under that title. Re-remembering a title updates its note.
+- `recall <query>` ranks your notes by keyword overlap and shows the best matches with a snippet;
+  `recall` on its own lists them.
+- **Memory, not learning.** The model never changes. Notes are plain Markdown files in
+  `~/.config/cyore/notes/` (`--notes DIR` picks another folder), searched with the standard
+  library — no database, no embedding model, no extra RAM. A note is only ever shown; it is never
+  executed. Nothing is saved in `--dry-run`, and the notebook is bounded (the oldest of 200 notes
+  are pruned).
+
 ## Values with spaces
 
 Put a value with spaces in quotes: `how big is "Project X"` → `du -sh "Project X"`.

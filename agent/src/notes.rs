@@ -1,0 +1,563 @@
+// The notebook (add-agent-memory): Cyore remembers what it finds, so you can recall it later.
+//
+// The owner wanted research to persist — look something up today, read it again tomorrow — and
+// for it to be resource-friendly. The light answer is *memory, not learning*: the brain is frozen
+// in the binary and never changes at runtime. Instead, `remember <title>` saves the last answer
+// (a Wikipedia report, a listing, any command's output) to a small Markdown file under
+// `~/.config/cyore/notes/`, and `recall <query>` ranks those files by plain keyword overlap and
+// shows the matches. No vector database, no embedding model, no new crate: standard library only,
+// kilobytes on disk, nothing generated, nothing executed.
+//
+// It mirrors shortcuts.rs: one store shared by two tools, atomic writes, nothing saved in a dry
+// run (but notes still live for the session so `recall` works), and a bound on how much is kept.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::memory::Memory;
+use crate::tools::{Decision, Tool, after_prefix};
+
+/// Keep at most this many notes; saving a new one past the limit prunes the oldest. A bound so the
+/// notebook never grows without limit on a small machine (reports are already capped at ~20 KB).
+pub const MAX_NOTES: usize = 200;
+
+/// One saved note.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub title: String,
+    /// The day it was saved, `YYYY-MM-DD`.
+    pub date: String,
+    /// Where the text came from, if known (a Wikipedia URL); empty otherwise.
+    pub source: String,
+    pub body: String,
+    /// The file on disk (none for an in-memory note, e.g. a dry run or tests without a folder).
+    pub path: Option<PathBuf>,
+    /// When it was saved, for ordering and pruning.
+    pub saved_at: SystemTime,
+}
+
+pub type SharedNotes = Rc<RefCell<NoteStore>>;
+
+pub struct NoteStore {
+    /// Newest last.
+    notes: Vec<Note>,
+    /// Where notes are saved; `None` keeps them in memory only (tests, no home directory).
+    dir: Option<PathBuf>,
+    /// False in dry-run mode: notes work for the session but are never written.
+    save: bool,
+}
+
+impl NoteStore {
+    /// Load every `*.md` note in `dir` (if it exists), oldest first.
+    pub fn load(dir: Option<PathBuf>, save: bool) -> Self {
+        let mut notes = Vec::new();
+        if let Some(dir) = &dir
+            && let Ok(entries) = fs::read_dir(dir)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(&path) {
+                    let saved_at = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .unwrap_or(UNIX_EPOCH);
+                    notes.push(parse_note(&text, path, saved_at));
+                }
+            }
+        }
+        notes.sort_by_key(|a| a.saved_at);
+        NoteStore { notes, dir, save }
+    }
+
+    /// Is a save written to disk? False in a dry run or with no folder.
+    pub fn saves(&self) -> bool {
+        self.save && self.dir.is_some()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    /// Every note, newest first.
+    pub fn notes(&self) -> impl Iterator<Item = &Note> {
+        self.notes.iter().rev()
+    }
+
+    /// Save `body` under `title`. A note with the same title is replaced. Writes a file (and
+    /// prunes the oldest past `MAX_NOTES`) only when `saves()`; otherwise the note lives for the
+    /// session only. Returns an error only if writing the file failed.
+    pub fn remember(&mut self, title: &str, body: &str, source: &str) -> Result<(), String> {
+        let now = SystemTime::now();
+        let note = Note {
+            title: title.to_string(),
+            date: ymd(now),
+            source: source.to_string(),
+            body: body.to_string(),
+            path: None,
+            saved_at: now,
+        };
+        // Replace any note with the same title (delete its old file too).
+        if let Some(old) = self.notes.iter().position(|n| n.title == note.title) {
+            if let Some(path) = &self.notes[old].path {
+                let _ = fs::remove_file(path);
+            }
+            self.notes.remove(old);
+        }
+        self.notes.push(note);
+        if self.saves() {
+            self.persist_last()?;
+            self.prune();
+        } else {
+            // In memory only: still honour the bound.
+            while self.notes.len() > MAX_NOTES {
+                self.notes.remove(0);
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes whose text matches `query`, best first; empty if none match.
+    pub fn search(&self, query: &str) -> Vec<&Note> {
+        let terms: BTreeSet<String> = tokens(query).into_iter().collect();
+        if terms.is_empty() {
+            return Vec::new();
+        }
+        let mut scored: Vec<(usize, &Note)> = self
+            .notes
+            .iter()
+            .map(|n| (score(n, &terms), n))
+            .filter(|(s, _)| *s > 0)
+            .collect();
+        // Best score first; ties broken by recency (newest first).
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.saved_at.cmp(&a.1.saved_at)));
+        scored.into_iter().map(|(_, n)| n).collect()
+    }
+
+    /// Write the most recently added note to its file. Atomic: temp file then rename.
+    fn persist_last(&mut self) -> Result<(), String> {
+        let dir = self.dir.clone().expect("saves() checked the folder");
+        fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+        let note = self.notes.last_mut().expect("just pushed a note");
+        let path = dir.join(format!("{}.md", slug(&note.title)));
+        let text = render_note(note);
+        let temp = path.with_extension("md.tmp");
+        fs::write(&temp, text)
+            .and_then(|_| fs::rename(&temp, &path))
+            .map_err(|e| format!("could not save {}: {e}", path.display()))?;
+        note.path = Some(path);
+        Ok(())
+    }
+
+    /// Drop the oldest notes (and their files) past the limit.
+    fn prune(&mut self) {
+        while self.notes.len() > MAX_NOTES {
+            let old = self.notes.remove(0);
+            if let Some(path) = old.path {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// How well a note matches the query terms: a title hit counts triple a body hit.
+fn score(note: &Note, terms: &BTreeSet<String>) -> usize {
+    let hit = |text: &str| {
+        tokens(text)
+            .into_iter()
+            .filter(|t| terms.contains(t))
+            .count()
+    };
+    hit(&note.title) * 3 + hit(&note.body)
+}
+
+/// Lowercase alphanumeric words. The whole of the matching, pure standard library.
+fn tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_ascii_lowercase())
+        .collect()
+}
+
+/// A short, file-safe name from a title: lowercase, non-alphanumerics become `-`. Never empty.
+fn slug(title: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.extend(c.to_lowercase());
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "note".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// A snippet of `body` around the first word that matches a term, whitespace collapsed, ~160 chars.
+pub fn snippet(note: &Note, query: &str) -> String {
+    let terms: BTreeSet<String> = tokens(query).into_iter().collect();
+    let collapsed: String = note.body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return String::new();
+    }
+    let lower = collapsed.to_ascii_lowercase();
+    // The earliest position where any term appears as a run of alphanumerics.
+    let start = terms
+        .iter()
+        .filter_map(|t| lower.find(t.as_str()))
+        .min()
+        .unwrap_or(0);
+    // Back up a little so the match is not glued to the left edge.
+    let from = collapsed[..start]
+        .char_indices()
+        .rev()
+        .nth(30)
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let mut out: String = collapsed[from..].chars().take(160).collect();
+    if from > 0 {
+        out.insert(0, '…');
+    }
+    if collapsed[from..].chars().count() > 160 {
+        out.push('…');
+    }
+    out
+}
+
+/// Render a note to its file: a Markdown header then the body.
+fn render_note(note: &Note) -> String {
+    let mut text = format!("# {}\nsaved: {}\n", note.title, note.date);
+    if !note.source.is_empty() {
+        text.push_str(&format!("source: {}\n", note.source));
+    }
+    text.push('\n');
+    text.push_str(note.body.trim_end());
+    text.push('\n');
+    text
+}
+
+/// Parse a note file written by `render_note` (tolerant of hand edits).
+fn parse_note(text: &str, path: PathBuf, saved_at: SystemTime) -> Note {
+    let mut title = slug_to_title(&path);
+    let mut date = ymd(saved_at);
+    let mut source = String::new();
+    let mut lines = text.lines();
+    if let Some(first) = lines.next()
+        && let Some(t) = first.strip_prefix("# ")
+    {
+        title = t.trim().to_string();
+    }
+    // Header lines (`key: value`) up to the first blank line.
+    let mut body_lines: Vec<&str> = Vec::new();
+    let mut in_body = false;
+    for line in lines {
+        if in_body {
+            body_lines.push(line);
+        } else if line.is_empty() {
+            in_body = true;
+        } else if let Some(v) = line.strip_prefix("saved:") {
+            date = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("source:") {
+            source = v.trim().to_string();
+        } else {
+            // No blank line after the header: treat the rest as body.
+            in_body = true;
+            body_lines.push(line);
+        }
+    }
+    Note {
+        title,
+        date,
+        source,
+        body: body_lines.join("\n").trim().to_string(),
+        path: Some(path),
+        saved_at,
+    }
+}
+
+/// A readable title from a file path, used only if the file has no `# title` line.
+fn slug_to_title(path: &std::path::Path) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.replace('-', " "))
+        .unwrap_or_else(|| "note".to_string())
+}
+
+/// `YYYY-MM-DD` (UTC) for a time, with no date crate: the civil-date algorithm
+/// (Howard Hinnant's `civil_from_days`), which converts a day count to a calendar date.
+fn ymd(t: SystemTime) -> String {
+    let secs = t
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0) as i64;
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // day of era, [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // year of era, [0, 399]
+    let mut y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of year (Mar 1 start), [0, 365]
+    let mp = (5 * doy + 2) / 153; // month, Mar=0 .. Feb=11
+    let d = doy - (153 * mp + 2) / 5 + 1; // day of month, [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // calendar month, [1, 12]
+    if m <= 2 {
+        y += 1;
+    }
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+const REMEMBER_USAGE: &str = "Usage: \"remember <title>\", e.g. remember rust — saves the last answer to your notebook. \"recall <title>\" finds it again.";
+
+/// `remember <title>`: save the last answer to the notebook.
+pub struct RememberTool {
+    pub notes: SharedNotes,
+}
+
+impl Tool for RememberTool {
+    fn name(&self) -> &str {
+        "remember"
+    }
+    fn help(&self) -> &str {
+        "remember <title>: save the last answer to your notebook (recall it later)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), "remember").is_some()
+    }
+    fn decide(&self, step: &str, memory: &Memory) -> Decision {
+        let title = after_prefix(step.trim(), "remember")
+            .unwrap_or_default()
+            .trim();
+        if title.is_empty() {
+            return Decision::Say(REMEMBER_USAGE.to_string());
+        }
+        let body = memory.last_output().trim();
+        if body.is_empty() {
+            return Decision::Say(
+                "There is nothing to remember yet — run a command or research something first."
+                    .to_string(),
+            );
+        }
+        let mut store = self.notes.borrow_mut();
+        let saves = store.saves();
+        match store.remember(title, body, "") {
+            Ok(()) if saves => Decision::Say(format!(
+                "Saved to memory: \"{title}\". Try \"recall {title}\" later."
+            )),
+            Ok(()) => Decision::Say(format!(
+                "Noted \"{title}\" for this session (dry run — not saved to disk)."
+            )),
+            Err(e) => Decision::Say(format!("Could not save that note: {e}")),
+        }
+    }
+}
+
+/// `recall <query>`: search the notebook; `recall` alone lists it.
+pub struct RecallTool {
+    pub notes: SharedNotes,
+}
+
+impl Tool for RecallTool {
+    fn name(&self) -> &str {
+        "recall"
+    }
+    fn help(&self) -> &str {
+        "recall <query>: search your notebook (or \"recall\" to list it)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), "recall").is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let query = after_prefix(step.trim(), "recall")
+            .unwrap_or_default()
+            .trim();
+        let store = self.notes.borrow();
+        if query.is_empty() {
+            if store.is_empty() {
+                return Decision::Say(
+                    "Your notebook is empty. Save an answer with \"remember <title>\".".to_string(),
+                );
+            }
+            let lines: Vec<String> = store
+                .notes()
+                .map(|n| format!("  {}  ({})", n.title, n.date))
+                .collect();
+            return Decision::Say(format!("Your notebook:\n{}", lines.join("\n")));
+        }
+        let hits = store.search(query);
+        if hits.is_empty() {
+            let msg = if store.is_empty() {
+                "Your notebook is empty. Save an answer with \"remember <title>\".".to_string()
+            } else {
+                format!("No notes match \"{query}\". Try \"recall\" to see them all.")
+            };
+            return Decision::Say(msg);
+        }
+        let mut out = String::new();
+        for note in hits.iter().take(5) {
+            out.push_str(&format!("● {}  ({})\n", note.title, note.date));
+            if !note.source.is_empty() {
+                out.push_str(&format!("  source: {}\n", note.source));
+            }
+            let snip = snippet(note, query);
+            if !snip.is_empty() {
+                out.push_str(&format!("  {snip}\n"));
+            }
+        }
+        Decision::Say(out.trim_end().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cyore-notes-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn test_remember_saves_and_reloads() {
+        let dir = temp_dir("roundtrip");
+        {
+            let mut store = NoteStore::load(Some(dir.clone()), true);
+            store
+                .remember("rust", "Rust is a systems programming language.", "")
+                .unwrap();
+            assert!(store.saves());
+        }
+        // A fresh store reads it back from disk.
+        let store = NoteStore::load(Some(dir.clone()), true);
+        let hits = store.search("rust language");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "rust");
+        assert!(hits[0].body.contains("systems programming"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_same_title_replaces() {
+        let dir = temp_dir("replace");
+        let mut store = NoteStore::load(Some(dir.clone()), true);
+        store.remember("note", "first version", "").unwrap();
+        store.remember("note", "second version", "").unwrap();
+        assert_eq!(store.notes().count(), 1);
+        assert!(store.search("second")[0].body.contains("second version"));
+        assert!(store.search("first").is_empty());
+        // Only one file on disk.
+        let files = fs::read_dir(&dir).unwrap().count();
+        assert_eq!(files, 1);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_search_ranks_title_above_body() {
+        let dir = temp_dir("rank");
+        let mut store = NoteStore::load(Some(dir.clone()), true);
+        store
+            .remember("linux", "an operating system kernel", "")
+            .unwrap();
+        store
+            .remember("history", "linux appears here only in the body", "")
+            .unwrap();
+        let hits = store.search("linux");
+        assert_eq!(hits[0].title, "linux", "title match should rank first");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_dry_run_keeps_in_memory_but_writes_nothing() {
+        let dir = temp_dir("dryrun");
+        let mut store = NoteStore::load(Some(dir.clone()), false);
+        store.remember("rust", "a language", "").unwrap();
+        // Works this session…
+        assert_eq!(store.search("rust").len(), 1);
+        // …but nothing was written.
+        assert!(!dir.exists() || fs::read_dir(&dir).unwrap().count() == 0);
+    }
+
+    #[test]
+    fn test_prune_keeps_newest() {
+        let dir = temp_dir("prune");
+        let mut store = NoteStore::load(Some(dir.clone()), true);
+        for i in 0..(MAX_NOTES + 5) {
+            store.remember(&format!("note{i}"), "body", "").unwrap();
+        }
+        assert_eq!(store.notes().count(), MAX_NOTES);
+        // The oldest were dropped, the newest kept.
+        assert!(store.search(&format!("note{}", MAX_NOTES + 4)).len() == 1);
+        assert!(store.search("note0").is_empty());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_remember_tool_needs_something_to_save() {
+        let notes = Rc::new(RefCell::new(NoteStore::load(None, false)));
+        let tool = RememberTool {
+            notes: notes.clone(),
+        };
+        let memory = Memory::default();
+        match tool.decide("remember rust", &memory) {
+            Decision::Say(s) => assert!(s.contains("nothing to remember"), "{s}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_recall_tool_lists_and_searches() {
+        let dir = temp_dir("tool");
+        let notes = Rc::new(RefCell::new(NoteStore::load(Some(dir.clone()), true)));
+        notes
+            .borrow_mut()
+            .remember(
+                "rust",
+                "a systems language",
+                "https://en.wikipedia.org/wiki/Rust",
+            )
+            .unwrap();
+        let recall = RecallTool {
+            notes: notes.clone(),
+        };
+        let memory = Memory::default();
+        match recall.decide("recall rust", &memory) {
+            Decision::Say(s) => {
+                assert!(s.contains("rust"), "{s}");
+                assert!(s.contains("source:"), "{s}");
+            }
+            other => panic!("{other:?}"),
+        }
+        match recall.decide("recall", &memory) {
+            Decision::Say(s) => assert!(s.contains("Your notebook:"), "{s}"),
+            other => panic!("{other:?}"),
+        }
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_ymd_known_date() {
+        // 2021-01-01 00:00:00 UTC = 1609459200.
+        let t = UNIX_EPOCH + std::time::Duration::from_secs(1_609_459_200);
+        assert_eq!(ymd(t), "2021-01-01");
+    }
+}

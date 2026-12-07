@@ -91,6 +91,7 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 - **Web Tool**: `web <words>` searches Wikipedia and `web open <url>` reads a page, through the optional [Lightpanda](https://lightpanda.io/) headless browser. It obeys robots.txt, blocks private networks, and is confirmed like every other command.
 - **Recon Tools**: `scan ports <address>` / `scan network <range>` (built-in port scan and device discovery, own machine and private networks only), built-in `whois <domain>`, `shodan <public ip>` (passive Shodan InternetDB lookup), and link-only `map <place>` (OpenStreetMap) and `dork <query>` (Google operators).
 - **Your Shortcuts**: `teach deploy site = git push origin main` saves your own phrase → command shortcuts, still checked and confirmed.
+- **Notebook**: `remember <title>` keeps the last answer (a report, a listing, any output) in `~/.config/cyore/notes/`; `recall <query>` searches your notes by keyword. Memory, not learning — plain local text, searched with the standard library, shown and never run.
 - **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
 - **Two Brains**: the tiny seq2seq transformer reads requests by default; `cyore --brain joint` uses the BiGRU joint model instead. Both are Cyore's own models, built into the one file.
 - **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.

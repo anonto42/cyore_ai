@@ -2105,7 +2105,10 @@ fn research_report(topic: &str, step: &str) -> Decision {
             proposal,
             topic: topic.to_string(),
             size: report_size(step),
-            after: None,
+            // Discoverable memory: how to keep this report for later (notes.rs).
+            after: Some(format!(
+                "Tip: \"remember {topic}\" keeps this in your notebook."
+            )),
         },
         other => other,
     }

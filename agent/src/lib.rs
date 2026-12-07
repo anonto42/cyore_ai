@@ -11,6 +11,7 @@ pub mod explain;
 pub mod help;
 pub mod history;
 pub mod memory;
+pub mod notes;
 pub mod quoting;
 pub mod runner;
 pub mod safety;

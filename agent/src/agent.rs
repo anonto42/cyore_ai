@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::memory::{Entry, Memory, Outcome};
+use crate::notes::{NoteStore, RecallTool, RememberTool};
 use crate::runner::{Captured, RunOutcome, Runner};
 use crate::safety::{CheckedCommand, check_with};
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
@@ -237,6 +238,9 @@ pub struct Settings {
     pub shortcuts_file: Option<PathBuf>,
     /// Where learned tools are saved (`learn`, skills.rs); `None` keeps them in memory only.
     pub skills_file: Option<PathBuf>,
+    /// The folder where notes are saved (`remember`/`recall`, notes.rs); `None` keeps them in
+    /// memory only.
+    pub notes_dir: Option<PathBuf>,
     /// Translate Unix commands to Windows programs before checking them (windows.rs). The
     /// program sets this on Windows; tests set it anywhere.
     pub windows: bool,
@@ -307,6 +311,11 @@ impl<'r> Agent<'r> {
             SkillStore::load(settings.skills_file.clone(), !settings.dry_run);
         warnings.extend(skill_warnings);
         let skills = Rc::new(RefCell::new(skills));
+        // The notebook (`remember`/`recall`): saved to disk unless this is a dry run.
+        let notes = Rc::new(RefCell::new(NoteStore::load(
+            settings.notes_dir.clone(),
+            !settings.dry_run,
+        )));
         // Order matters: built-ins claim exact words first, the model takes everything else.
         let mut tools: Vec<Box<dyn Tool>> = vec![
             Box::new(HistoryTool),
@@ -356,6 +365,12 @@ impl<'r> Agent<'r> {
             Box::new(LinkTool::map()),
             Box::new(LinkTool::dork()),
             Box::new(WebTool),
+            // "remember rust" saves the last answer; "recall rust" searches the notebook. Memory,
+            // not learning: the brain never changes — these just keep local notes (notes.rs).
+            Box::new(RememberTool {
+                notes: notes.clone(),
+            }),
+            Box::new(RecallTool { notes }),
             // A typed command (`ls -la`, `git log`) skips the model, which would rewrite it into
             // one of its templates. Only claims steps that read like a command (tested).
             Box::new(CommandTool {
@@ -1588,6 +1603,7 @@ mod tests {
             home: Some("/home/u".into()),
             shortcuts_file: None,
             skills_file: None,
+            notes_dir: None,
             windows: false,
             cwd: PathBuf::from("/home/u"),
             color: false,

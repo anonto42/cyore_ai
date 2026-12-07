@@ -37,6 +37,8 @@ Options:
                      [default: $XDG_CONFIG_HOME/cyore/shortcuts.txt or ~/.config/cyore/shortcuts.txt]
   --skills FILE      Where `learn` saves learned tools and their taught forms
                      [default: skills.txt in the same folder]
+  --notes DIR        Where `remember` saves notes and `recall` searches
+                     [default: notes/ in the same folder]
   --help             Show this message";
 
 struct Options {
@@ -48,6 +50,8 @@ struct Options {
     shortcuts: Option<PathBuf>,
     /// Where `learn` saves learned tools.
     skills: Option<PathBuf>,
+    /// The folder where `remember` saves notes (notes.rs).
+    notes: Option<PathBuf>,
     /// `--suggest`: print the checked command for the user's own shell, run nothing.
     suggest: bool,
     /// `--shell-init zsh|bash`: print the Ctrl+G key binding.
@@ -105,6 +109,11 @@ fn default_skills_file() -> Option<PathBuf> {
     config_file("skills.txt")
 }
 
+/// The default notebook folder (`remember`/`recall`, add-agent-memory).
+fn default_notes_dir() -> Option<PathBuf> {
+    config_file("notes")
+}
+
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut o = Options {
         brain: Brain::Transformer,
@@ -114,6 +123,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         dry_run: false,
         shortcuts: None,
         skills: None,
+        notes: None,
         suggest: false,
         shell_init: None,
         request: Vec::new(),
@@ -137,7 +147,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                         .to_string(),
                 )
             }
-            "--model" | "--threshold" | "--timeout" | "--shortcuts" | "--skills" | "--brain" => {
+            "--model" | "--threshold" | "--timeout" | "--shortcuts" | "--skills" | "--notes"
+            | "--brain" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 let bad = || format!("{arg}: invalid value '{value}'");
                 match arg.as_str() {
@@ -149,6 +160,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                     }
                     "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
                     "--skills" => o.skills = Some(PathBuf::from(value)),
+                    "--notes" => o.notes = Some(PathBuf::from(value)),
                     "--threshold" => {
                         o.threshold = value
                             .parse()
@@ -314,6 +326,7 @@ fn main() -> ExitCode {
         home: std::env::var("HOME").ok(),
         shortcuts_file: options.shortcuts.clone().or_else(default_shortcuts_file),
         skills_file: options.skills.clone().or_else(default_skills_file),
+        notes_dir: options.notes.clone().or_else(default_notes_dir),
         windows: cfg!(windows),
         // `cd` starts from where cyore was started; "." if that folder is gone.
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
