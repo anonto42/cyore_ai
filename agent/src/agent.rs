@@ -687,6 +687,9 @@ impl<'r> Agent<'r> {
         out: &mut dyn Write,
     ) -> io::Result<bool> {
         let style = self.style();
+        // The box needs raw mode, which is Unix-only; elsewhere `title` and `what` are unused.
+        #[cfg(not(unix))]
+        let _ = (title, what);
         #[cfg(unix)]
         if self.settings.line_editor {
             let width = self.box_width().min(100);
