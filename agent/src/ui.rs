@@ -220,13 +220,10 @@ impl Style {
         }
     }
 
-    /// The welcome box: a title line, then the other lines, inside a rounded border sized to fit.
-    pub fn banner(&self, title: &str, lines: &[String], max_width: usize) -> String {
-        let inner = std::iter::once(title.chars().count() + 2)
-            .chain(lines.iter().map(|l| l.chars().count() + 2))
-            .max()
-            .unwrap_or(0)
-            .min(max_width.saturating_sub(4).max(10));
+    /// The welcome box: a title line, then the other lines, inside a rounded border `width` columns wide.
+    pub fn banner(&self, title: &str, lines: &[String], width: usize) -> String {
+        // As wide as the terminal, like the input box under it (longer lines are cut).
+        let inner = width.saturating_sub(4).max(10);
         let fit = |text: &str| -> String {
             let text: String = text.chars().take(inner).collect();
             let pad = inner - text.chars().count();
@@ -330,12 +327,13 @@ pub fn wrap_chars(line: &str, width: usize) -> Vec<String> {
 }
 
 /// The terminal's width in columns: asked from the terminal itself on Unix, otherwise from
-/// `$COLUMNS`, otherwise 80. Kept between 20 and 200 so the rules always look sensible.
+/// `$COLUMNS`, otherwise 80. At least 20 so the boxes always have room; no upper limit, so the
+/// boxes and rules span even a very wide window.
 pub fn terminal_width() -> usize {
     os_width()
         .or_else(|| std::env::var("COLUMNS").ok()?.parse().ok())
         .unwrap_or(80)
-        .clamp(20, 200)
+        .max(20)
 }
 
 #[cfg(unix)]

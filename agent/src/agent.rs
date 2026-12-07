@@ -692,7 +692,7 @@ impl<'r> Agent<'r> {
         let _ = (title, what);
         #[cfg(unix)]
         if self.settings.line_editor {
-            let width = self.box_width().min(100);
+            let width = self.box_width();
             let mut body = vec![command.to_string()];
             if let Some(what) = what {
                 body.push(what.to_string());
