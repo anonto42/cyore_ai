@@ -20,3 +20,6 @@ jobs:
       - run: nix develop -c make check
       # OpenSpec specs and active changes (strict)
       - run: nix develop -c make spec
+      # install.sh and `cyore upgrade` against a fake local release (add-easy-install)
+      - run: shellcheck -s sh install.sh scripts/test-install.sh
+      - run: nix develop -c make test-install

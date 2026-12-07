@@ -115,6 +115,13 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      command (what follows would run on the other machine, unchecked), and may not use `-o` or
      `-F` (they can start local programs, e.g. `ProxyCommand`).
 
-14. **No Secrets in the Repo:**
+14. **Install and Upgrade Verify Before Replacing (add-easy-install):**
+   - `install.sh` / `install.ps1` install only an archive whose SHA-256 matches the release's
+     `SHA256SUMS.txt`, never need root or admin, and never touch `~/.config/cyore/`.
+   - `cyore upgrade` is a command-line subcommand, not a request: it shows what it will download
+     and run, and runs the release's installer only after `y`. Cyore never checks for or installs
+     updates by itself.
+
+15. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

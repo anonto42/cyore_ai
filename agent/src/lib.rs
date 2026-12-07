@@ -20,5 +20,6 @@ pub mod steps;
 pub mod tools;
 pub mod typo;
 pub mod ui;
+pub mod upgrade;
 pub mod webtext;
 pub mod windows;

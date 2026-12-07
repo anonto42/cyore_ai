@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data intent-train intent-eval intent-predict intent-quantize seq2seq-train seq2seq-quantize intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data intent-train intent-eval intent-predict intent-quantize seq2seq-train seq2seq-quantize intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -49,6 +49,8 @@ help:
 	@printf '%s\n' '  make docker-run    Run the container image for CRATE'
 	@printf '%s\n' '  make clean         Remove build artifacts'
 	@printf '%s\n' '  make check         Run fmt check, clippy, tests, and release build'
+	@printf '%s\n' '  make install       Build cyore and install it to ~/.cyore/bin (retrain first: make release)'
+	@printf '%s\n' '  make test-install  Test install.sh and cyore upgrade against a fake release'
 
 build:
 	@printf '%s\n' 'Compiling $(CRATE) (release)...'
@@ -103,6 +105,17 @@ mnist-data:
 
 mnist:
 	@$(CARGO) run --release -p mnist -- $(ARGS)
+
+# install.sh and `cyore upgrade` against a fake local release (no network, temporary HOME).
+test-install:
+	@$(CARGO) build --release -q -p agent
+	@CYORE_BIN=target/release/cyore sh scripts/test-install.sh
+
+# Build the one-file cyore with the models already in data/models/ and install it like a release
+# would (~/.cyore/bin, PATH line). To retrain first: make release && make install.
+install:
+	@$(CARGO) build --profile dist -q -p agent
+	@sh install.sh --binary target/dist/cyore
 
 commands-data:
 	@$(CARGO) run --release -q -p dataset -- $(if $(SKILLS),--skills $(SKILLS)) $(ARGS)

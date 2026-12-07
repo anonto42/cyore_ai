@@ -52,7 +52,9 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **Stage 4** (done, in `intent/` + `agent/`): `intent quantize` → int8 `model-q8.bpk`;
   `agent/build.rs` embeds it in `cyore` (empty placeholder if absent, so fresh clones build);
   `make release` → one-file `target/dist/cyore` (3.43 MiB with both brains, `dist` profile = `opt-level "z"`);
-  `make cross-arm64` → static ARM64 via `rust-lld`.
+  `make cross-arm64` → static ARM64 via `rust-lld`. Install/update (add-easy-install): `install.sh` /
+  `install.ps1` (release assets, version stamped by release.yml, SHA-256 checked, `~/.cyore/bin`),
+  `cyore upgrade` / `--version` (`agent/src/upgrade.rs`), `make install`, `make test-install`.
 
 The owner is learning; prefer clear, well-commented code that explains *why* over clever code.
 

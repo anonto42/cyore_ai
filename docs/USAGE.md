@@ -94,4 +94,12 @@ The `mnist` binary needs the dataset at runtime, so run it directly with `make m
 ---
 
 ## 6. Prebuilt binaries
-Tagged releases publish archives for Linux (x86_64 and aarch64, static musl), Windows (x86_64) and macOS (Apple Silicon). Download them from the [Releases page](https://github.com/anonto42/cyore_ai/releases) and check them with `sha256sum -c SHA256SUMS.txt`. See [RELEASES.md](RELEASES.md).
+Install or update with one command (it downloads the latest release, checks its SHA-256, and installs `cyore` in `~/.cyore/bin`):
+
+```bash
+curl -fsSL https://github.com/anonto42/cyore_ai/releases/latest/download/install.sh | sh   # Linux, macOS
+irm https://github.com/anonto42/cyore_ai/releases/latest/download/install.ps1 | iex         # Windows
+cyore upgrade        # later: update in place (asks y)
+```
+
+Tagged releases publish archives for Linux (x86_64 and aarch64, static musl), Windows (x86_64) and macOS (Apple Silicon). You can also download them from the [Releases page](https://github.com/anonto42/cyore_ai/releases) and check them with `sha256sum -c SHA256SUMS.txt`. See [RELEASES.md](RELEASES.md).

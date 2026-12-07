@@ -39,6 +39,36 @@ The project grows in four stages. It starts with a neural network written by han
 
 ---
 
+## Install
+
+**Linux and macOS (Apple Silicon):**
+```bash
+curl -fsSL https://github.com/anonto42/cyore_ai/releases/latest/download/install.sh | sh
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://github.com/anonto42/cyore_ai/releases/latest/download/install.ps1 | iex
+```
+
+The script finds your system, downloads the latest release from GitHub, **checks it against the
+release's `SHA256SUMS.txt`** (it refuses to install on a mismatch), puts `cyore` in
+`~/.cyore/bin` (no sudo or admin), and adds that folder to your PATH. Open a new terminal and run
+`cyore`.
+
+| Do this | Command |
+|---|---|
+| Update | `cyore upgrade` (asks `y` first), or run the install command again |
+| Check the version | `cyore --version` |
+| A specific version | `curl -fsSL …/install.sh \| sh -s -- --version 0.9.0` |
+| Uninstall | `curl -fsSL …/install.sh \| sh -s -- --uninstall` (Windows: download `install.ps1`, run `.\install.ps1 -Uninstall`) |
+| From source | `make install` (builds and installs into `~/.cyore/bin`) |
+
+Updating and uninstalling never touch your shortcuts and learned tools in `~/.config/cyore/`.
+Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `install.sh --help`.
+
+---
+
 ## Learning Roadmap
 
 ### Stage 1: How Models Are Actually Built
@@ -307,6 +337,8 @@ All targets act on `CRATE` (default: `xor`). Override it with `make <target> CRA
 | `make docker-run` | Runs the container image for `CRATE` |
 | `make clean` | Removes build artifacts |
 | `make check` | Full local gate: fmt check, clippy, tests, and release build |
+| `make install` | Builds `cyore` with the models on disk and installs it to `~/.cyore/bin` (retrain first: `make release`) |
+| `make test-install` | Tests `install.sh` and `cyore upgrade` against a fake local release (no network) |
 
 ---
 

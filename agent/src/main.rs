@@ -19,6 +19,8 @@ Cyore: plain English in, terminal commands out. Nothing runs until you answer \"
 Usage:
   cyore [OPTIONS]              interactive: type requests, `help` for tools, `quit` to leave
   cyore [OPTIONS] <request...> one request, then exit (options go before the request)
+  cyore upgrade                update to the latest release (asks y; checks the checksum)
+  cyore --version              print the version
 
 Options:
   --brain NAME       Which of Cyore's own models reads requests: transformer (default, the
@@ -207,6 +209,30 @@ fn load(
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `cyore --version` and `cyore upgrade` (add-easy-install): only as the whole command line,
+    // so `cyore upgrade firefox` stays an ordinary request.
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["--version" | "-V"] => {
+            println!("cyore {}", agent::upgrade::VERSION);
+            return ExitCode::SUCCESS;
+        }
+        ["upgrade"] | ["--upgrade"] => {
+            let stdin = io::stdin();
+            return match agent::upgrade::run(&mut stdin.lock(), &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        _ => {}
+    }
     let options = match parse(&args) {
         Ok(Some(o)) => o,
         Ok(None) => {

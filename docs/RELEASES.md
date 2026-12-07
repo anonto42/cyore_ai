@@ -42,7 +42,11 @@ Each target runs on its own native GitHub runner. The workflow runs the full tes
 | `x86_64-pc-windows-msvc` | `windows-latest` | `cyore-<tag>-x86_64-pc-windows-msvc.zip` |
 | `aarch64-apple-darwin` | `macos-latest` | `cyore-<tag>-aarch64-apple-darwin.tar.gz` |
 
-A final job collects every archive, writes `SHA256SUMS.txt`, and publishes a GitHub Release with auto-generated release notes.
+A final job collects every archive, adds `install.sh` and `install.ps1` stamped with the release's version (`STAMPED_VERSION`, `$StampedVersion`), writes `SHA256SUMS.txt`, and publishes a GitHub Release with auto-generated release notes. Every build job first checks that the tag is exactly `v` + the crate version in `agent/Cargo.toml`, because `cyore upgrade` and the installers compare `cyore --version` with the tag: bump the crate versions before tagging.
+
+### Install and update scripts (add-easy-install)
+
+`releases/latest/download/install.sh` (and `.ps1`) always serves the newest release's script, which installs its own version. The script checks the archive against `SHA256SUMS.txt` before installing, installs to `~/.cyore/bin` (`--dir`, `CYORE_INSTALL_DIR`), adds the PATH line once (`--no-modify-path`), stops when that version is already installed (`--force`), and has `--version`, `--binary FILE` and `--uninstall`. `cyore upgrade` downloads the latest script, reads its stamped version, and if it is newer asks `y` and runs it for its own folder (`--no-modify-path`); a binary under a cargo `target/` folder is told to update with git instead. `make test-install` (also in CI) runs both against a fake release on disk (`CYORE_RELEASE_URL=file://…`).
 
 To ship a new milestone binary, add a `package:binary:profile` entry to `BINS` at the top of the workflow.
 

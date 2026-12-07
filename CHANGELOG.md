@@ -13,6 +13,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- One-line install and easy updates. Linux and macOS:
+  `curl -fsSL https://github.com/anonto42/cyore_ai/releases/latest/download/install.sh | sh`;
+  Windows: `irm https://github.com/anonto42/cyore_ai/releases/latest/download/install.ps1 | iex`.
+  The script downloads the latest release, refuses to install if its SHA-256 does not match the
+  release's `SHA256SUMS.txt`, installs `cyore` in `~/.cyore/bin` and adds it to your PATH, and says
+  "already up to date" when nothing changed. `cyore upgrade` updates in place (asks `y` first),
+  `cyore --version` prints the version, `--uninstall` removes it and keeps your settings, and
+  `make install` installs a build from source the same way.
 - Teach Cyore a new tool: `learn ssh` reads about it on Wikipedia and says whether it is
   installed; then `teach ssh version = ssh -V` saves a form, and "ssh version" proposes `ssh -V`
   (shown, needs `y`). A learned program runs only in the forms you taught. Shells, interpreters,

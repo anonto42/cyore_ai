@@ -34,6 +34,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # `cyore upgrade` and install.sh compare `cyore --version` with the release tag, so a tag
+      # must be exactly `v` + the crate version (add-easy-install).
+      - name: Check the tag matches the version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' agent/Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the crate version $version (expected v$version)"
+            exit 1
+          fi
+
       # Installs the version pinned in rust-toolchain.toml, plus this job's target
       - name: Setup Rust
         shell: bash
@@ -107,6 +118,20 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - uses: actions/checkout@v4
+        with:
+          path: src
+
+      # The installers, stamped with this release's version, so
+      # releases/latest/download/install.sh always installs (and `cyore upgrade` finds) the latest.
+      - name: Add the install scripts
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sed "s/^STAMPED_VERSION=.*/STAMPED_VERSION=\"$version\"/" src/install.sh > dist/install.sh
+          sed "s/^\$StampedVersion = .*/\$StampedVersion = \"$version\"/" src/install.ps1 > dist/install.ps1
+          grep -q "^STAMPED_VERSION=\"$version\"" dist/install.sh
+          grep -q "^\$StampedVersion = \"$version\"" dist/install.ps1
 
       - name: Generate Checksums
         run: |
