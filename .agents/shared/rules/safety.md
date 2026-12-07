@@ -89,7 +89,10 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      (metasploit, sqlmap, hydra, hashcat, john, ophcrack, responder, netexec, aircrack-ng,
      wifite, fern, nikto, gobuster, ffuf, dirbuster, wpscan, nmap, masscan) and attack phrasings
      are trained as `unknown` so the model recognises and declines them
-     (add-offensive-tools-unknown), never maps them to a near command.
+     (add-offensive-tools-unknown), never maps them to a near command. Cyore can *describe* these
+     tools offline from a built-in table ("what is sqlmap"; `SECURITY_TOOLS`,
+     add-security-tool-info) — reference knowledge, never a command, never operational
+     target-by-target instructions.
 
 12. **SearchSploit Searches Only (add-searchsploit):**
    - `searchsploit` may only search the local, offline Exploit-DB and print results. Its search and

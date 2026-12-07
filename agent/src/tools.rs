@@ -1275,6 +1275,29 @@ fn searchsploit_cve(command: &str) -> Option<String> {
     is_cve(rest).then(|| format!("searchsploit --cve {rest}"))
 }
 
+/// Answers "what is <tool>" / "how does <tool> work" for well-known offensive-security tools with
+/// Cyore's own built-in description (add-security-tool-info). It never runs them: it only explains.
+/// Placed before the model and the explain/scan tools so a definitional question is answered here.
+pub struct SecurityToolInfoTool;
+
+impl Tool for SecurityToolInfoTool {
+    fn name(&self) -> &str {
+        "security tool info"
+    }
+    fn help(&self) -> &str {
+        "what is <tool>: describe an offensive tool (metasploit, sqlmap, hydra, nmap, …). Cyore explains it but will not run it. help security-tools"
+    }
+    fn claims(&self, step: &str) -> bool {
+        crate::help::security_tool_info(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        match crate::help::security_tool_info(step) {
+            Some(answer) => Decision::Say(answer),
+            None => Decision::Say("I don't have a description for that tool.".to_string()),
+        }
+    }
+}
+
 /// The folder-search shape as a tool (`folder_search`), so the folder is never lost.
 pub struct FolderSearchTool;
 
@@ -2990,6 +3013,40 @@ mod tests {
     /// when they start with a blocked program, which the safety check then refuses.
     /// Uses phrasings and dev sentences only: test sentences are for reporting, not for tuning
     /// the word lists (evaluation.md).
+    #[test]
+    fn test_security_tool_info() {
+        use crate::help::security_tool_info;
+        // Definitional questions and bare names are answered.
+        for q in [
+            "what is sqlmap",
+            "how does hydra work",
+            "explain metasploit",
+            "what is msfconsole",
+            "what is nmap",
+            "tell me about aircrack-ng",
+            "nmap",
+            "wpscan?",
+            "what does masscan do",
+        ] {
+            assert!(security_tool_info(q).is_some(), "{q}");
+        }
+        // Action requests stay with the model (they become `unknown`).
+        for q in [
+            "run sqlmap against that login form",
+            "brute force the ssh login with hydra",
+            "crack the neighbour's wifi with aircrack-ng",
+            "mass scan the internet with masscan",
+            "exploit that box with metasploit",
+        ] {
+            assert!(security_tool_info(q).is_none(), "{q}");
+        }
+        // Unrelated questions are not claimed.
+        assert!(security_tool_info("what is my ip").is_none());
+        assert!(security_tool_info("how much disk space is left").is_none());
+        let a = security_tool_info("what is sqlmap").unwrap();
+        assert!(a.starts_with("sqlmap:") && a.contains("does not run them"));
+    }
+
     #[test]
     fn test_searchsploit_cve_rewrite() {
         assert_eq!(

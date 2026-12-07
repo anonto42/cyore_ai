@@ -1,0 +1,3 @@
+- [x] 1. SECURITY_TOOLS table, security_tool_info, SecurityToolInfoTool, help topic
+- [x] 2. Order before HelpTool; tests (describe vs decline vs unrelated)
+- [x] 3. Docs, safety rule, status; `make check`

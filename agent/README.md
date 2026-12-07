@@ -470,6 +470,8 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 ## Limits
 
+- It can also describe common offensive tools (metasploit, sqlmap, hydra, nmap, …) offline when
+  asked ("what is sqlmap"), without running them: `help security-tools`.
 - It understands the 79 commands in the dataset (plus questions about itself, which it answers
   with its help) and nothing else, and about a third of unfamiliar phrasings are misread (the
   default pair's test accuracy is 67.5%). That is why every command is

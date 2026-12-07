@@ -23,7 +23,8 @@ use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, FollowUpTool,
     GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool,
-    RefineTool, ReportTool, SaveTool, ScanTool, ShodanTool, Tool, WebTool, WhoisTool,
+    RefineTool, ReportTool, SaveTool, ScanTool, SecurityToolInfoTool, ShodanTool, Tool, WebTool,
+    WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -354,6 +355,9 @@ impl<'r> Agent<'r> {
                 kinds: request_kinds().1,
             }),
         );
+        // Before HelpTool (which can resolve "what is nmap" to the scan help topic): a
+        // definitional question about an offensive tool is answered with its description, not help.
+        tools.insert(0, Box::new(SecurityToolInfoTool));
         // Earlier sessions' requests, for ↑ and ↓.
         let history = settings
             .history_file

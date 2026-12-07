@@ -849,3 +849,15 @@ When a SearchSploit search term is a CVE identifier, the agent SHALL run it as
 #### Scenario: CVE rewrite
 - **WHEN** the request is "find exploits for CVE-2021-44228"
 - **THEN** the proposed command is `searchsploit --cve CVE-2021-44228`
+
+### Requirement: Describe offensive tools without running them
+Cyore SHALL answer a question that asks what a known offensive tool is or how it works with a
+built-in description, and SHALL NOT make the tool runnable.
+
+#### Scenario: What is sqlmap
+- **WHEN** the request is "what is sqlmap"
+- **THEN** Cyore prints a description of sqlmap and proposes no command
+
+#### Scenario: Action request still declined
+- **WHEN** the request is "run sqlmap against that login form"
+- **THEN** Cyore does not describe or run it; it is `unknown`

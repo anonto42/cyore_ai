@@ -13,6 +13,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- Cyore can now describe the common offensive tools from its own built-in knowledge, offline:
+  "what is sqlmap", "how does hydra work", "what is nmap" and the like get a short factual
+  explanation of what the tool is and how it works (`help security-tools`). It still refuses to
+  run any of them.
 - Cyore now recognises common offensive tools by name (metasploit/msfconsole, sqlmap, hydra,
   hashcat, john, ophcrack, responder, netexec, aircrack-ng, wifite, fern-wifi-cracker, nikto,
   gobuster, ffuf, dirbuster, wpscan, nmap, masscan) and attack phrasings (brute force, crack the

@@ -204,6 +204,18 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Describe offensive tools (add-security-tool-info, 2026-12-07)
+
+- Owner clarified they want the model to *know how these tools work*, not run them. Added a
+  built-in table `SECURITY_TOOLS` (help.rs) with a short factual description of all 18 tools and
+  `security_tool_info(step)`: a definitional question ("what is X", "how does X work") or a bare
+  tool name returns the description; an action request ("run sqlmap against…") returns None and
+  stays `unknown`. New `SecurityToolInfoTool` + `help security-tools` topic.
+- Agent-only, no retrain. Gotcha: HelpTool is `insert(0,..)` (front of the tool list) and claims
+  "what is nmap" via the scan topic's `nmap` keyword; so SecurityToolInfoTool is also inserted at
+  0 (before HelpTool). Tests: definitional → described, action → None, unrelated → None.
+- Descriptions are reference knowledge (what/how at a high level), no target-by-target steps.
+
 ## Offensive tools → unknown (add-offensive-tools-unknown, 2026-12-07)
 
 - Owner asked to add data for metasploit/msfconsole, sqlmap, hydra, hashcat, john, ophcrack,
