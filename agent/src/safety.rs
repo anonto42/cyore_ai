@@ -49,6 +49,19 @@ pub const ALLOWLIST: &[&str] = &[
     "ss",
     "getent",
     "git",
+    // Inspection and defence tools found on Kali Linux (add-inspection-tools). strings,
+    // hexdump, md5sum, readelf, last and id only read; the others can write or delete with some
+    // options, so they have an exact-form rule: see `check_inspection`.
+    "strings",
+    "hexdump",
+    "md5sum",
+    "readelf",
+    "last",
+    "id",
+    "exiftool",
+    "binwalk",
+    "lynis",
+    "clamscan",
     // Copy and move, never overwriting: `-n` is always added; see `check_copy_move`.
     "cp",
     "mv",
@@ -605,6 +618,39 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Inspection tools that can change things with some options, each only in its read-only form:
+/// - `exiftool <file>`: reads the tags (`-TAG=value`, `-o`, `-overwrite_original` would write).
+/// - `binwalk <file>`: lists what is inside (`-e`, `--dd`, `-M` would extract files).
+/// - `lynis audit system`: the audit (other commands update or change its settings).
+/// - `clamscan [-r] [-i] <path>...`: scans (`--remove`, `--move`, `--copy`, `-l` would delete,
+///   move or write files).
+fn check_inspection(program: &str, args: &[&str]) -> Result<(), Refusal> {
+    let path = |a: &str| !a.is_empty() && !a.starts_with('-');
+    let ok = match (program, args) {
+        ("exiftool" | "binwalk", [file]) => path(file),
+        ("lynis", ["audit", "system"]) => true,
+        ("clamscan", _) => {
+            let (options, paths): (Vec<&str>, Vec<&str>) =
+                args.iter().partition(|a| a.starts_with('-'));
+            !paths.is_empty() && options.iter().all(|o| ["-r", "-i"].contains(o))
+        }
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        let form = match program {
+            "exiftool" => "exiftool <file>",
+            "binwalk" => "binwalk <file>",
+            "lynis" => "lynis audit system",
+            _ => "clamscan [-r] [-i] <folder or file>",
+        };
+        Err(Refusal(format!(
+            "{program} may only run as `{form}`: other forms can write, move or delete files"
+        )))
+    }
+}
+
 /// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
@@ -658,6 +704,7 @@ pub fn check(
         "env" => check_env(args)?,
         "find" => check_find(args)?,
         "git" => check_git(args)?,
+        "exiftool" | "binwalk" | "lynis" | "clamscan" => check_inspection(program, args)?,
         p if WINDOWS_PROGRAMS.contains(&p) => check_windows(program, args)?,
         _ => {}
     }
@@ -810,6 +857,43 @@ mod tests {
             "git grep -n TODO",
         ] {
             assert!(check(command, &no_slots(), None).is_ok(), "{command}");
+        }
+    }
+
+    #[test]
+    fn test_inspection_tools_read_only() {
+        for command in [
+            "exiftool photo.jpg",
+            "binwalk firmware.bin",
+            "lynis audit system",
+            "clamscan -r .",
+            "clamscan -r -i Downloads",
+            "strings a.out",
+            "hexdump -C -n 512 a.out",
+            "md5sum notes.txt",
+            "readelf -h a.out",
+            "last -n 20",
+            "id",
+        ] {
+            assert!(check(command, &no_slots(), None).is_ok(), "{command}");
+        }
+        for command in [
+            "exiftool -Artist=x photo.jpg",
+            "exiftool -all= photo.jpg",
+            "exiftool -o out.jpg photo.jpg",
+            "binwalk -e firmware.bin",
+            "binwalk --dd=.* firmware.bin",
+            "lynis update info",
+            "lynis configure settings",
+            "clamscan --remove -r .",
+            "clamscan --move=/tmp/q .",
+            "clamscan -l log.txt .",
+            "clamscan -r",
+        ] {
+            assert!(
+                refused(command, &no_slots()).contains("may only run as"),
+                "{command}"
+            );
         }
     }
 

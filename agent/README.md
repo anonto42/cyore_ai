@@ -209,7 +209,7 @@ usage error. The `cyore>` prompt appears only when input is a terminal, so pipin
 | observe | show output and exit status, remember it, stop the remaining steps if it failed | `agent.rs`, `memory.rs` |
 
 This is the same loop large LLM agents run. The difference is that the "decide" step here is a
-350 KB model that can only choose among 65 known commands.
+350 KB model that can only choose among 78 known commands.
 
 ## The safety rules and where they are enforced
 
@@ -470,7 +470,7 @@ The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 ## Limits
 
-- It understands the 65 commands in the dataset (plus questions about itself, which it answers
+- It understands the 78 commands in the dataset (plus questions about itself, which it answers
   with its help) and nothing else, and about a third of unfamiliar phrasings are misread (the
   default pair's test accuracy is 67.5%). That is why every command is
   shown and confirmed.

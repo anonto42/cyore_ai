@@ -1,0 +1,4 @@
+- [x] 1. Dev/test sentences, then phrasings; validation and guard tests
+- [x] 2. Allowlist, check_inspection, explain, help inspect
+- [x] 3. Retrain, dev compare, one test look recorded
+- [x] 4. Docs, status; `make check`

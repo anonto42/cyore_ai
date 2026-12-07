@@ -39,8 +39,8 @@ Every command is shown first and runs only after you answer y. help safety",
         keywords: &["requests", "english", "sentences"],
         summary: "asking in plain English",
         text: "Asking in plain English
-What it does: turns a sentence into one of 65 kinds of commands (files, disk, memory, processes,
-  network settings, git) and fills in the names you mention.
+What it does: turns a sentence into one of 78 kinds of commands (files, disk, memory, processes,
+  network settings, git, inspection and security checks) and fills in the names you mention.
 How it works: a small model built into Cyore reads the sentence (the transformer by default, or
   --brain joint). It never runs anything itself: it only proposes a command.
 Examples:
@@ -52,7 +52,7 @@ Examples:
 Typos: a misspelled word of 6+ letters is read as the known word one letter away
   (\"comands\" → \"commands\"); the reason line says so. Names are never changed.
 If it doesn't work: it says \"not sure\" and lists its best guesses: rephrase, type the command
-  yourself, or try --brain transformer. It cannot do what is not in its 65 kinds (copy, move,
+  yourself, or try --brain transformer. It cannot do what is not in its 78 kinds (copy, move,
   delete, install): those are refused. Say \"what can you do\" for the full list.",
     },
     Topic {
@@ -204,6 +204,30 @@ How it works: Cyore only prints the link; open it in your browser. OpenStreetMap
 Examples: dork site:example.com filetype:pdf · dork intitle:\"index of\" site:example.com
 How it works: Cyore builds the link and prints it; open it in your browser. Google forbids bots,
   so nothing is fetched or contacted. Operators: site:, filetype:, intitle:, inurl:, \"exact\".",
+    },
+    Topic {
+        name: "inspect",
+        keywords: &["inspect", "inspection", "forensics", "kali"],
+        summary: "look inside files and check this machine",
+        text: "Inspect: tools from Kali Linux that only look, never change
+Files:
+  strings in a.out                       → strings a.out           (readable text)
+  show firmware.bin in hex               → hexdump -C -n 512 …     (first 512 bytes)
+  md5 of notes.txt                       → md5sum notes.txt
+  where was photo.jpg taken              → exiftool photo.jpg      (camera, GPS, dates)
+  what architecture is a.out built for   → readelf -h a.out
+  what is hidden inside firmware.bin     → binwalk firmware.bin    (lists, never extracts)
+This machine:
+  run a security audit                   → lynis audit system
+  scan Downloads for viruses             → clamscan -r Downloads   (never removes files)
+  who logged in recently                 → last -n 20
+  which groups am i in                   → id
+  find setuid files                      → find /usr -type f -perm -4000
+  find world writable files              → find . -type f -perm -0002
+  show active connections                → ss -tunp
+If a tool is missing: install it (sudo apt install exiftool binwalk lynis clamav).
+Not included on purpose: attack tools (exploits, password cracking, wifi attacks, sniffing).
+  Cyore refuses them even when typed.",
     },
     Topic {
         name: "shortcuts",

@@ -25,8 +25,8 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   pass, MSE loss, and hand-written backpropagation.
 - **`mnist/`** (Stage 1, done): a 784→128→10 dense network (sigmoid hidden, softmax output,
   cross-entropy, mini-batch SGD) trained on MNIST from the raw IDX files; ≈98% test accuracy.
-- **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 65 safe
-  command intents + `about_cyore` (questions about Cyore, answered with its help) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
+- **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 78 safe
+  command intents (13 Kali-style inspection tools: add-inspection-tools) + `about_cyore` (questions about Cyore, answered with its help) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
 - **`intent/`** (Stage 2; the 70% test target was met at v0.8.0, missed again after
   add-brain-fallback: default pair 67.5%): the joint intent + slot model on Burn 0.22.1 (`flex` CPU
@@ -51,7 +51,7 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   (`quoting.rs`, `ARG_SPACE`), Windows translation (`windows.rs`, read-only argument rules).
 - **Stage 4** (done, in `intent/` + `agent/`): `intent quantize` → int8 `model-q8.bpk`;
   `agent/build.rs` embeds it in `cyore` (empty placeholder if absent, so fresh clones build);
-  `make release` → one-file `target/dist/cyore` (3.21 MiB with both brains, `dist` profile = `opt-level "z"`);
+  `make release` → one-file `target/dist/cyore` (3.43 MiB with both brains, `dist` profile = `opt-level "z"`);
   `make cross-arm64` → static ARM64 via `rust-lld`.
 
 The owner is learning; prefer clear, well-commented code that explains *why* over clever code.

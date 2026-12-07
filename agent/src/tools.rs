@@ -973,10 +973,11 @@ impl Tool for CdTool {
 /// test below proves that, with these lists, no dataset sentence is taken from the model and
 /// turned into a *different* program.
 const FUNCTION_WORDS: &[&str] = &[
-    "a", "about", "all", "am", "an", "any", "are", "at", "be", "by", "can", "could", "did", "do",
-    "does", "for", "from", "here", "how", "i", "in", "into", "is", "it", "me", "my", "now", "of",
-    "on", "please", "should", "that", "the", "there", "these", "this", "those", "to", "was",
-    "what", "when", "where", "which", "who", "why", "will", "with", "would", "you", "your",
+    "a", "about", "all", "am", "an", "any", "are", "as", "at", "every", "inside", "under", "be",
+    "by", "can", "could", "did", "do", "does", "for", "from", "here", "how", "i", "in", "into",
+    "is", "it", "me", "my", "now", "of", "on", "please", "should", "that", "the", "there", "these",
+    "this", "those", "to", "was", "what", "when", "where", "which", "who", "why", "will", "with",
+    "would", "you", "your",
 ];
 
 /// Content words the dataset puts right after a program name ("find nano binary", "free disk
@@ -992,6 +993,17 @@ const DATASET_WORDS: &[&str] = &[
     "versions",
     "tagged",
     "released",
+    // Inspection requests that start with a program's name (add-inspection-tools): "which
+    // camera took photo.jpg", "list readable text inside a.out", "last commit details".
+    "camera",
+    "took",
+    "shot",
+    "made",
+    "readable",
+    "printable",
+    "plain",
+    "commit",
+    "run",
     "app",
     "binary",
     "branch",
@@ -1058,7 +1070,8 @@ pub fn corrected_program(word: &str, args: &[&str]) -> Option<&'static str> {
     {
         return None;
     }
-    if ALLOWLIST.contains(&word) {
+    // Everyday verbs one letter from a program: "list ~/notes" means ls, never `last`.
+    if ALLOWLIST.contains(&word) || ["list", "lost"].contains(&word) {
         return None;
     }
     let swapped = |p: &str| {
@@ -1169,6 +1182,20 @@ const NOT_A_FOLDER: &[&str] = &[
     "lines",
 ];
 
+/// What people scan a folder or the system *for* that is not text in the files: a virus or
+/// security scan (`virus_scan`, `security_audit`), left to the model.
+const NOT_SEARCH_TEXT: &[&str] = &[
+    "virus",
+    "viruses",
+    "malware",
+    "infections",
+    "trojans",
+    "rootkits",
+    "weaknesses",
+    "vulnerabilities",
+    "misconfigurations",
+];
+
 /// "grep src for TODO", "search the docs folder for the word main", "look in ~/notes for
 /// deadline": the folder and the word, if `step` has exactly that shape. Both models sometimes
 /// dropped the folder here (`grep -rn TODO .`), so this exact shape is read by a rule.
@@ -1210,6 +1237,9 @@ pub fn folder_search(step: &str) -> Option<(String, String)> {
         return None;
     };
     let text = text.trim_end_matches(['?', '!', '.', ',']);
+    if NOT_SEARCH_TEXT.contains(&text.to_ascii_lowercase().as_str()) {
+        return None;
+    }
     (!text.is_empty()).then(|| (dir.to_string(), text.to_string()))
 }
 
@@ -2925,6 +2955,12 @@ mod tests {
     /// when they start with a blocked program, which the safety check then refuses.
     /// Uses phrasings and dev sentences only: test sentences are for reporting, not for tuning
     /// the word lists (evaluation.md).
+    #[test]
+    fn test_list_is_not_a_typo_of_last() {
+        assert_eq!(corrected_program("list", &["Downloads/"]), None);
+        assert_eq!(corrected_program("lsat", &["-n", "5"]), Some("last"));
+    }
+
     #[test]
     fn test_typed_commands_keep_the_dataset_program() {
         use dataset::catalog::{INTENTS, POOLS};

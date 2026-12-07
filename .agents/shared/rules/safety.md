@@ -79,6 +79,14 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - Before adding a program to the allowlist, check its options for ones that run programs,
      write or delete files, and give it an argument rule in `safety.rs` if it has any.
 
-11. **No Secrets in the Repo:**
+11. **Inspection Tools Read Only (add-inspection-tools):**
+   - `strings`, `hexdump`, `md5sum`, `readelf`, `last`, `id` only read. `exiftool <file>`,
+     `binwalk <file>`, `lynis audit system` and `clamscan [-r] [-i] <path>...` are allowed only in
+     those forms (`check_inspection`): no tag writing, extraction, removal, moving or log files.
+   - Attack tools (exploitation, password cracking or brute force, wireless attacks, sniffing or
+     spoofing) are not added: they act on other people's systems, and the model is wrong too
+     often to choose their targets. Requests for them are labelled `unknown`.
+
+12. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

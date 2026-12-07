@@ -204,6 +204,28 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Inspection tools (add-inspection-tools, 2026-12-07)
+
+- Owner asked for Kali Linux tools. Added 13 read-only inspection/defence intents: file_strings,
+  file_hexdump (hexdump, not xxd: installed and no write option), file_md5, file_exif, elf_header,
+  firmware_scan, security_audit, virus_scan, login_history, user_groups, suid_files
+  (`find {dir=/usr} …`), world_writable, network_connections. Attack tools refused by design;
+  five attack phrasing lines + 2 dev sentences added to `unknown`. `file` pool: 4 binary train
+  values. exiftool/binwalk/lynis/clamscan have exact-form rules (`check_inspection`).
+- Found while adding them: env/find/git could start programs (close-program-launch-gaps, fixed).
+- Guard tests caught collisions: folder search claimed "scan X for viruses" (NOT_SEARCH_TEXT);
+  typed-command detector claimed "which camera took x", "last commit details", "list every
+  *.txt under x" (`last` is now a program; "list" never corrected to it).
+- 80 intents, 24,300 train, 463 dev, 250 test. Training ~7.5 min for both brains.
+- Dev, default pair (transformer→joint): 93.6/91.7 (422) → 94.4/92.2 (463); joint→transformer
+  95.0/91.7 → 95.9/92.7. New-intent dev: 38/41 (misses: "is syslog a 64 bit binary" below
+  threshold; "scan build for viruses" (known `build` word); "find setuid files" → `find .`).
+- Probe: file values with slashes ("strings in target/dist/cyore") often miss (→ `ls -la`, or
+  below threshold): the `file` train pool has no path-like values. Next fix if wanted.
+- Test (twelfth look, report only, 250): transformer→joint 65.2/61.6, joint→transformer
+  64.8/60.0, transformer 65.2/57.2, joint 63.6/51.2. Target 70% still missed.
+- dist cyore 3,595,976 bytes (3.43 MiB).
+
 ## Six more intents (add-more-intents-2, 2026-12-02)
 
 - network_interfaces (ip link; "network interfaces" stays ip_addresses: validator overlap, own

@@ -13,6 +13,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- Thirteen inspection and defence tools found on Kali Linux (78 kinds of requests): readable text
+  in a file (`strings`), hex view (`hexdump -C -n 512`), MD5 (`md5sum`), photo metadata
+  (`exiftool`), program headers (`readelf -h`), what is packed inside firmware (`binwalk`), a
+  security audit (`lynis audit system`), a virus scan (`clamscan -r`), recent logins
+  (`last -n 20`), your groups (`id`), setuid and world-writable files (`find -perm`), and active
+  connections (`ss -tunp`). Each runs only in a read-only form; attack requests ("crack this
+  password") are taught as not supported. `help inspect` lists them. Development: default pair
+  94.4% / 92.2% (was 93.6 / 91.7); test (250): 65.2% / 61.6%.
 - A Claude Code-style screen: named tool calls (`● Shell(df -h)`), a permission box with a menu
   (arrow keys, numbers, Esc = No), a spinner with Esc to stop a running command, long output
   folded (`/output` shows all), slash commands (`/help /status /clear /history /output
