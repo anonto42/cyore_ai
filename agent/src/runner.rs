@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +31,8 @@ pub enum RunOutcome {
     },
     /// Still running at the deadline, so it was killed.
     TimedOut { stdout: Captured, stderr: Captured },
+    /// Stopped by the user (Esc) while it ran, so it was killed.
+    Stopped { stdout: Captured, stderr: Captured },
     /// The program could not be started (e.g. it is not installed).
     FailedToStart(String),
 }
@@ -57,6 +60,23 @@ pub trait Runner {
         _live: &mut dyn FnMut(&str),
     ) -> (RunOutcome, bool) {
         (self.run(command, cwd, timeout), false)
+    }
+
+    /// Like `run_live` (or `run` without `live`), but the process is killed as soon as `cancel`
+    /// becomes true (the user pressed Esc), and the result is `Stopped`. The default cannot be
+    /// stopped (fakes, built-ins).
+    fn run_cancellable(
+        &self,
+        command: &CheckedCommand,
+        cwd: &Path,
+        timeout: Duration,
+        live: Option<&mut dyn FnMut(&str)>,
+        _cancel: &AtomicBool,
+    ) -> (RunOutcome, bool) {
+        match live {
+            Some(live) => self.run_live(command, cwd, timeout, live),
+            None => (self.run(command, cwd, timeout), false),
+        }
     }
 }
 
@@ -176,7 +196,7 @@ impl Runner for ProcessRunner {
                 stderr: self.cap_text(out.stderr),
             };
         }
-        self.run_process(command, cwd, timeout, None)
+        self.run_process(command, cwd, timeout, None, None)
     }
 
     fn run_live(
@@ -190,7 +210,28 @@ impl Runner for ProcessRunner {
         if crate::safety::BUILTINS.contains(&command.program()) {
             return (self.run(command, cwd, timeout), false);
         }
-        (self.run_process(command, cwd, timeout, Some(live)), true)
+        (
+            self.run_process(command, cwd, timeout, Some(live), None),
+            true,
+        )
+    }
+
+    fn run_cancellable(
+        &self,
+        command: &CheckedCommand,
+        cwd: &Path,
+        timeout: Duration,
+        live: Option<&mut dyn FnMut(&str)>,
+        cancel: &AtomicBool,
+    ) -> (RunOutcome, bool) {
+        if crate::safety::BUILTINS.contains(&command.program()) {
+            return (self.run(command, cwd, timeout), false);
+        }
+        let streamed = live.is_some();
+        (
+            self.run_process(command, cwd, timeout, live, Some(cancel)),
+            streamed,
+        )
     }
 }
 
@@ -203,6 +244,7 @@ impl ProcessRunner {
         cwd: &Path,
         timeout: Duration,
         mut live: Option<&mut dyn FnMut(&str)>,
+        cancel: Option<&AtomicBool>,
     ) -> RunOutcome {
         let spawned = Command::new(command.program())
             .args(command.args())
@@ -239,20 +281,33 @@ impl ProcessRunner {
         drop(sender); // only the threads hold senders now: the channel closes when both end
 
         let deadline = Instant::now() + timeout;
-        let finished = match live.as_mut() {
-            None => wait_until(&mut child, deadline),
-            Some(live) => loop {
-                // Show lines as they come, checking the process between them.
-                if let Ok(line) = receiver.recv_timeout(Duration::from_millis(10)) {
-                    live(&line);
+        let mut stopped = false;
+        let finished = match (live.as_mut(), cancel) {
+            (None, None) => wait_until(&mut child, deadline),
+            (live, cancel) => {
+                let mut live = live;
+                loop {
+                    // Show lines as they come (if streaming), checking the process between them.
+                    match live.as_mut() {
+                        Some(live) => {
+                            if let Ok(line) = receiver.recv_timeout(Duration::from_millis(10)) {
+                                live(&line);
+                            }
+                        }
+                        None => thread::sleep(Duration::from_millis(10)),
+                    }
+                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        stopped = true;
+                        break None;
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => break Some(status.code()),
+                        Ok(None) if Instant::now() >= deadline => break None,
+                        Ok(None) => {}
+                        Err(_) => break Some(None),
+                    }
                 }
-                match child.try_wait() {
-                    Ok(Some(status)) => break Some(status.code()),
-                    Ok(None) if Instant::now() >= deadline => break None,
-                    Ok(None) => {}
-                    Err(_) => break Some(None),
-                }
-            },
+            }
         };
         if finished.is_none() {
             let _ = child.kill();
@@ -276,6 +331,7 @@ impl ProcessRunner {
                 stdout,
                 stderr,
             },
+            None if stopped => RunOutcome::Stopped { stdout, stderr },
             None => RunOutcome::TimedOut { stdout, stderr },
         }
     }
@@ -335,6 +391,29 @@ mod tests {
         );
         assert!(!streamed);
         std::fs::remove_file(path).ok();
+    }
+
+    /// Esc: setting the cancel flag kills a running process and reports it as stopped.
+    #[test]
+    fn test_cancel_stops_a_process() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let setter = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let (outcome, streamed) = ProcessRunner::default().run_cancellable(
+            &checked("tail -f /dev/null"),
+            &here(),
+            10 * SECOND,
+            None,
+            &cancel,
+        );
+        setter.join().unwrap();
+        assert!(matches!(outcome, RunOutcome::Stopped { .. }), "{outcome:?}");
+        assert!(!streamed);
+        assert!(started.elapsed() < 3 * SECOND, "stopped quickly");
     }
 
     /// `cd` works by handing the folder to the runner: the process starts there. Unix only: on

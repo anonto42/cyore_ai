@@ -11,6 +11,8 @@ pub enum Outcome {
     /// Ran to completion with this exit code (None: ended by a signal).
     Ran(Option<i32>),
     TimedOut,
+    /// Stopped by the user with Esc while it ran.
+    Stopped,
     FailedToStart,
     Declined,
     /// Shown in --dry-run mode, not run.
@@ -24,6 +26,7 @@ impl fmt::Display for Outcome {
             Outcome::Ran(Some(code)) => write!(f, "exit status {code}"),
             Outcome::Ran(None) => write!(f, "ended by a signal"),
             Outcome::TimedOut => write!(f, "timed out"),
+            Outcome::Stopped => write!(f, "stopped"),
             Outcome::FailedToStart => write!(f, "failed to start"),
             Outcome::Declined => write!(f, "declined"),
             Outcome::DryRun => write!(f, "dry run"),

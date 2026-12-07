@@ -2,6 +2,7 @@
 // and runs each one only after a safety check and the user's explicit confirmation.
 // See agent/README.md and the add-agent design.
 
+pub mod activity;
 pub mod agent;
 pub mod builtin;
 pub mod editor;

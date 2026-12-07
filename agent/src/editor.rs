@@ -460,13 +460,13 @@ pub fn read_line(
 /// Raw mode for as long as this value lives: keys arrive one by one and are not echoed. Signals
 /// (Ctrl-C, Ctrl-Z) are read as keys too. Dropping it restores the terminal exactly as it was.
 #[cfg(unix)]
-struct RawMode {
+pub(crate) struct RawMode {
     saved: libc::termios,
 }
 
 #[cfg(unix)]
 impl RawMode {
-    fn enable() -> std::io::Result<Self> {
+    pub(crate) fn enable() -> std::io::Result<Self> {
         // SAFETY: `termios` is a plain C struct; tcgetattr fills it in for fd 0 and we only use
         // it after checking that the call succeeded.
         let mut saved: libc::termios = unsafe { std::mem::zeroed() };

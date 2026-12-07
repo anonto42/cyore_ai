@@ -968,19 +968,31 @@ impl<'r> Agent<'r> {
             let started = Instant::now();
             // Output is shown line by line while the command runs (a clone or a ping shows its
             // progress), except for web pages, which are cleaned up as a whole (webtext.rs).
+            // At a terminal: "✻ Working… (3s · esc to stop)" until output arrives, and Esc
+            // stops the command (activity.rs).
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let activity = self
+                .settings
+                .line_editor
+                .then(|| crate::activity::Activity::start(cancel.clone(), self.settings.color));
             let (result, streamed) = if checked.program() == "lightpanda" {
-                (self.runner.run(&checked, &self.cwd, timeout), false)
+                self.runner
+                    .run_cancellable(&checked, &self.cwd, timeout, None, &cancel)
             } else {
                 let mut first = true;
                 let mut live = |line: &str| {
+                    if let Some(activity) = &activity {
+                        activity.quiet();
+                    }
                     // A failed write to the terminal must not stop the command: ignore it.
                     let _ = writeln!(out, "{}", style.output_line(line, first));
                     let _ = out.flush();
                     first = false;
                 };
                 self.runner
-                    .run_live(&checked, &self.cwd, timeout, &mut live)
+                    .run_cancellable(&checked, &self.cwd, timeout, Some(&mut live), &cancel)
             };
+            drop(activity); // the spinner line goes, the terminal is back to normal
             self.took += started.elapsed();
             // Web pages and Shodan answers are made readable (webtext.rs); only what is shown
             // changes, never what ran.
@@ -1008,7 +1020,8 @@ impl<'r> Agent<'r> {
             };
             // Kept for `filter <word>`.
             if let RunOutcome::Finished { stdout, stderr, .. }
-            | RunOutcome::TimedOut { stdout, stderr } = &result
+            | RunOutcome::TimedOut { stdout, stderr }
+            | RunOutcome::Stopped { stdout, stderr } = &result
             {
                 self.memory
                     .set_last_output(format!("{}{}", stdout.text, stderr.text), &self.cwd);
@@ -1017,6 +1030,7 @@ impl<'r> Agent<'r> {
             let outcome = match &result {
                 RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
                 RunOutcome::TimedOut { .. } => Outcome::TimedOut,
+                RunOutcome::Stopped { .. } => Outcome::Stopped,
                 RunOutcome::FailedToStart(_) => Outcome::FailedToStart,
             };
             (outcome, result.succeeded())
@@ -1149,6 +1163,10 @@ fn observe(
             show(style, stdout, stderr, streamed, out)?;
             let text = format!("stopped: still running after {} s", timeout.as_secs());
             writeln!(out, "{}", style.status(false, &text))
+        }
+        RunOutcome::Stopped { stdout, stderr } => {
+            show(style, stdout, stderr, streamed, out)?;
+            writeln!(out, "{}", style.status(false, "stopped (Esc)"))
         }
         RunOutcome::FailedToStart(message) => {
             writeln!(
