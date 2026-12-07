@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-07
+
 ### Security
 - The safety check now refuses allowed programs used to start other programs or delete files:
   `env` with arguments (`env rm -r x` got around the blocklist), `find -delete/-exec/-ok/-fprint`,
@@ -338,7 +340,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/anonto42/cyore_ai/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/anonto42/cyore_ai/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/anonto42/cyore_ai/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/anonto42/cyore_ai/compare/v0.6.0...v0.7.0
