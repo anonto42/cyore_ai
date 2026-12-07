@@ -70,6 +70,15 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - A command the user types (`CommandTool`) skips the model but not `safety::check` or the
      `y`. `cd` runs no program and only changes the folder the runner starts commands in.
 
-10. **No Secrets in the Repo:**
+10. **Allowed Programs Must Not Launch Others (close-program-launch-gaps):**
+   - `env` only bare. `find` searches only: no `-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`,
+     `-fprint*`, `-fls`. `git` never with a global `-c`, `--config*`, `--upload-pack`,
+     `--receive-pack`, `--exec`, `--extcmd`, `--output`, `--open-files-in-pager`, `--template`,
+     nor `filter-branch`, `difftool`, `mergetool`, `bisect run`, `submodule foreach`,
+     `rebase --exec`, `clone -u/-c`, `grep -O`, or a `config` that writes.
+   - Before adding a program to the allowlist, check its options for ones that run programs,
+     write or delete files, and give it an argument rule in `safety.rs` if it has any.
+
+11. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

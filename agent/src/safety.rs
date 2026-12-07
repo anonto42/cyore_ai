@@ -492,6 +492,119 @@ fn check_cargo(args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
+/// `env` only on its own, to print the environment. With arguments it starts another program
+/// (`env rm -r x`), which would get around the blocklist and the allowlist.
+fn check_env(args: &[&str]) -> Result<(), Refusal> {
+    if args.is_empty() {
+        Ok(())
+    } else {
+        Err(Refusal(
+            "env may only print the environment: with arguments it would start another program"
+                .to_string(),
+        ))
+    }
+}
+
+/// `find` actions that delete files, write files or start other programs. Searching and
+/// printing (the default action) is what Cyore uses `find` for.
+const FIND_ACTIONS: &[&str] = &[
+    "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
+];
+
+/// `find` may search with any test (`-name`, `-size`, `-perm`, ...) but not delete, write or
+/// run anything (`FIND_ACTIONS`).
+fn check_find(args: &[&str]) -> Result<(), Refusal> {
+    match args.iter().find(|a| FIND_ACTIONS.contains(a)) {
+        Some(action) => Err(Refusal(format!(
+            "find may only search: `{action}` would delete, write or run something"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Options that make git start another program or write a file of the user's choosing:
+/// `--upload-pack`/`--receive-pack`/`--exec` (fetch, clone, push, archive), `--extcmd`
+/// (difftool), `--output` (log, diff), `--open-files-in-pager` (grep), `--template` (copies hook
+/// scripts into a new repository), `--config`/`--config-env` (settings such as an alias with `!`).
+const GIT_RUNNING_OPTIONS: &[&str] = &[
+    "--upload-pack",
+    "--receive-pack",
+    "--exec",
+    "--extcmd",
+    "--output",
+    "--open-files-in-pager",
+    "--template",
+    "--config",
+    "--config-env",
+    "--exec-path",
+];
+
+/// git subcommands that exist to run other programs or rewrite settings.
+const GIT_RUNNING_SUBCOMMANDS: &[&str] = &["filter-branch", "difftool", "mergetool"];
+
+/// `git` with every subcommand, except the ways it can start another program or write settings
+/// (an alias like `!rm -r x`, a pager, an ssh command). Ordinary git commands, including the
+/// network ones (clone, pull, push), still pass and are shown and confirmed as usual.
+fn check_git(args: &[&str]) -> Result<(), Refusal> {
+    let refuse = |what: &str| {
+        Err(Refusal(format!(
+            "git may not use {what}: it can start another program or change git's settings"
+        )))
+    };
+    // Global options come before the subcommand. `-c name=value` sets a setting for this run
+    // (an alias, a pager, an ssh command), so it is refused there; `-C dir` is fine.
+    let subcommand_at = args.iter().position(|a| !a.starts_with('-'));
+    let globals = &args[..subcommand_at.unwrap_or(args.len())];
+    if let Some(option) = globals.iter().find(|a| a.starts_with("-c")) {
+        return refuse(&format!("`{option}`"));
+    }
+    for arg in args {
+        let name = arg.split('=').next().unwrap_or(arg);
+        if GIT_RUNNING_OPTIONS.contains(&name) {
+            return refuse(&format!("`{arg}`"));
+        }
+    }
+    let Some(at) = subcommand_at else {
+        return Ok(()); // `git --version` and the like
+    };
+    let (subcommand, rest) = (args[at], &args[at + 1..]);
+    let has = |options: &[&str]| rest.iter().any(|a| options.contains(a));
+    let refused = match subcommand {
+        s if GIT_RUNNING_SUBCOMMANDS.contains(&s) => true,
+        // Reading settings is fine; writing them (an alias, a pager) is not.
+        "config" => {
+            !rest.iter().all(|a| {
+                [
+                    "--list",
+                    "-l",
+                    "--get",
+                    "--get-all",
+                    "--get-regexp",
+                    "--show-origin",
+                    "--global",
+                    "--local",
+                    "--system",
+                ]
+                .contains(a)
+                    || !a.starts_with('-')
+            }) || rest.iter().filter(|a| !a.starts_with('-')).count() > 1
+                || !has(&["--list", "-l", "--get", "--get-all", "--get-regexp"])
+        }
+        "bisect" => has(&["run"]),
+        "submodule" => has(&["foreach"]),
+        "rebase" => has(&["-x"]) || rest.iter().any(|a| a.starts_with("--exec")),
+        // `-u <program>` is the upload pack for these, not "set upstream" as in push.
+        "clone" | "ls-remote" | "archive" => has(&["-u", "-c"]),
+        // `git grep -O` opens the matches in a program.
+        "grep" => rest.iter().any(|a| a.starts_with("-O")),
+        _ => false,
+    };
+    if refused {
+        return refuse(&format!("`git {subcommand}` in this form"));
+    }
+    Ok(())
+}
+
 /// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
@@ -542,6 +655,9 @@ pub fn check(
         "whois" => check_whois(args)?,
         "cp" | "mv" => check_copy_move(program, args)?,
         "cargo" => check_cargo(args)?,
+        "env" => check_env(args)?,
+        "find" => check_find(args)?,
+        "git" => check_git(args)?,
         p if WINDOWS_PROGRAMS.contains(&p) => check_windows(program, args)?,
         _ => {}
     }
@@ -645,9 +761,62 @@ mod tests {
     }
 
     #[test]
+    fn test_programs_that_start_programs() {
+        // env with arguments starts any program, around the blocklist.
+        assert!(refused("env rm -r junk", &no_slots()).contains("env may only print"));
+        assert!(refused("env bash -c ls", &no_slots()).contains("env may only print"));
+        assert!(check("env", &no_slots(), None).is_ok());
+        // find may search but not delete, write or run.
+        for action in ["-delete", "-exec", "-execdir", "-ok", "-fprint", "-fls"] {
+            let command = format!("find . -name x {action} y");
+            assert!(refused(&command, &no_slots()).contains(action), "{command}");
+        }
+        assert!(check("find /usr -type f -perm -4000", &no_slots(), None).is_ok());
+        // git: aliases, pagers and upload programs are refused; ordinary use passes.
+        for command in [
+            "git -c alias.x=!ls x",
+            "git -c core.pager=less log",
+            "git --config-env=a=b status",
+            "git clone --upload-pack=touch https://example.com/r.git",
+            "git clone -u touch https://example.com/r.git",
+            "git clone -c core.sshCommand=x https://example.com/r.git",
+            "git clone --template=hooks https://example.com/r.git",
+            "git push --receive-pack=x origin",
+            "git log --output=notes.txt",
+            "git grep -Oless TODO",
+            "git difftool -x ls",
+            "git bisect run make",
+            "git submodule foreach ls",
+            "git rebase -x make main",
+            "git rebase --exec=make main",
+            "git config alias.x !ls",
+            "git config --add core.pager less",
+            "git config --global core.pager less",
+        ] {
+            assert!(
+                refused(command, &no_slots()).contains("git may not"),
+                "{command}"
+            );
+        }
+        for command in [
+            "git status",
+            "git log -c",
+            "git push -u origin main",
+            "git -C src status",
+            "git --version",
+            "git clone https://example.com/r.git",
+            "git config --list",
+            "git config --get user.name",
+            "git grep -n TODO",
+        ] {
+            assert!(check(command, &no_slots(), None).is_ok(), "{command}");
+        }
+    }
+
+    #[test]
     fn test_option_injection() {
-        let err = refused("find -delete -name x", &slots(&[("dir", "-delete")]));
-        assert!(err.contains("\"-delete\" starts with `-`"), "{err}");
+        let err = refused("ls -la -R", &slots(&[("dir", "-R")]));
+        assert!(err.contains("\"-R\" starts with `-`"), "{err}");
     }
 
     #[test]

@@ -1,0 +1,2 @@
+- [x] 1. Rules and tests for env, find, git in `safety.rs`
+- [x] 2. Safety rules doc, CHANGELOG; `make check`

@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Security
+- The safety check now refuses allowed programs used to start other programs or delete files:
+  `env` with arguments (`env rm -r x` got around the blocklist), `find -delete/-exec/-ok/-fprint`,
+  and git's settings, aliases and helper programs (`-c`, `--upload-pack`, `--output`, `config`
+  writes, `bisect run`, `submodule foreach`, `rebase --exec`, `difftool`). Each needed a `y`
+  before; now they are refused outright.
+
 ### Added
 - A Claude Code-style screen: named tool calls (`● Shell(df -h)`), a permission box with a menu
   (arrow keys, numbers, Esc = No), a spinner with Esc to stop a running command, long output
