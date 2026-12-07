@@ -219,6 +219,15 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ("lightpanda", "--dump", "print the page (here: as Markdown)"),
 ];
 
+/// What `program` does, as a short sentence starting with a capital ("Lists the files in a
+/// folder"), for the line under a tool call.
+pub fn describe(program: &str) -> Option<String> {
+    let (_, what) = PROGRAMS.iter().find(|(p, _)| *p == program)?;
+    let mut chars = what.chars();
+    let first = chars.next()?.to_uppercase().collect::<String>();
+    Some(first + chars.as_str())
+}
+
 /// Is `program` one Cyore can describe?
 pub fn knows(program: &str) -> bool {
     PROGRAMS.iter().any(|(p, _)| *p == program)

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::memory::{Entry, Memory, Outcome};
 use crate::runner::{Captured, RunOutcome, Runner};
-use crate::safety::check;
+use crate::safety::{CheckedCommand, check};
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::steps::split_steps;
 use crate::tools::{
@@ -154,6 +154,18 @@ fn shell_line(program: &str, args: &[String]) -> String {
         .chain(args.iter().map(|a| shell_quote(a)))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// How a checked command is named as a tool call: web fetches as `Web(<url>)` (Lightpanda's
+/// fixed safety flags are shown by `?`), Cyore's built-in scans and whois by their own names,
+/// everything else as `Shell(<command>)`.
+fn tool_view(checked: &CheckedCommand) -> (&'static str, String) {
+    match checked.program() {
+        "lightpanda" => ("Web", checked.args().last().cloned().unwrap_or_default()),
+        "portscan" | "netscan" => ("Scan", checked.args().join(" ")),
+        "whois" => ("Whois", checked.args().join(" ")),
+        _ => ("Shell", checked.to_string()),
+    }
 }
 
 /// `4s`, `1m 5s`: how long the last request's commands ran.
@@ -509,6 +521,64 @@ impl<'r> Agent<'r> {
         Ok(Some(line))
     }
 
+    /// Ask whether to run `command`. At a terminal: the permission box with a menu (Yes /
+    /// Explain it first / No), chosen with the arrow keys, a number, y/n or Esc; Explain shows
+    /// the explanation and asks again. Otherwise (pipes, tests): the one-line question. Only an
+    /// explicit Yes returns true.
+    fn permission(
+        &self,
+        title: &str,
+        command: &str,
+        what: Option<&str>,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let style = self.style();
+        #[cfg(unix)]
+        if self.settings.line_editor {
+            let width = self.box_width().min(100);
+            let mut body = vec![command.to_string()];
+            if let Some(what) = what {
+                body.push(what.to_string());
+            }
+            let options = ["Yes", "Explain it first", "No"];
+            loop {
+                let height = style
+                    .permission_box(width, title, &body, "Do you want to run it?", &options, 0)
+                    .len();
+                let mut drawn = false;
+                let mut draw = |selected: usize| -> io::Result<()> {
+                    if drawn {
+                        write!(out, "\x1b[{height}A\r\x1b[J")?;
+                    }
+                    for line in style.permission_box(
+                        width,
+                        title,
+                        &body,
+                        "Do you want to run it?",
+                        &options,
+                        selected,
+                    ) {
+                        write!(out, "{line}\r\n")?;
+                    }
+                    drawn = true;
+                    out.flush()
+                };
+                let choice = crate::editor::choose(options.len(), &mut draw)?;
+                // The box is gone once answered, as in Claude Code.
+                write!(out, "\x1b[{height}A\r\x1b[J")?;
+                match choice {
+                    Some(0) => return Ok(true),
+                    Some(1) => {
+                        writeln!(out, "{}", style.output(&crate::explain::explain(command)))?
+                    }
+                    _ => return Ok(false),
+                }
+            }
+        }
+        confirm(style, command, input, out)
+    }
+
     /// `save it to <file>`: write the last output to a new file, after showing it and asking y.
     /// Cyore writes the file itself (no program runs). A file that exists is never overwritten,
     /// and the root and system folders are refused. Returns false if nothing was saved because of
@@ -563,7 +633,11 @@ impl<'r> Agent<'r> {
         writeln!(
             out,
             "{}",
-            style.proposal(&what, "Cyore writes the file itself; never overwrites")
+            style.tool_call(
+                "Save",
+                file,
+                &format!("{what} · Cyore writes the file itself; never overwrites")
+            )
         )?;
         if self.settings.dry_run {
             writeln!(
@@ -573,7 +647,13 @@ impl<'r> Agent<'r> {
             )?;
             return Ok(true);
         }
-        if !confirm(style, &format!("save {file}"), input, out)? {
+        if !self.permission(
+            "Save",
+            &format!("save {file}"),
+            Some("Writes the last output to a new file"),
+            input,
+            out,
+        )? {
             writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
             return Ok(true);
         }
@@ -858,7 +938,13 @@ impl<'r> Agent<'r> {
             Some(note) => format!("{}; {note}", proposal.why),
             None => proposal.why.clone(),
         };
-        writeln!(out, "{}", style.proposal(&checked.to_string(), &why))?;
+        // As a named tool call: `● Shell(df -h)`, what it does, and why Cyore proposes it.
+        let (label, args) = tool_view(&checked);
+        let details = match crate::explain::describe(checked.program()) {
+            Some(what) => format!("{what} · {why}"),
+            None => why.clone(),
+        };
+        writeln!(out, "{}", style.tool_call(label, &args, &details))?;
 
         let (outcome, ok) = if self.settings.dry_run {
             writeln!(
@@ -867,7 +953,13 @@ impl<'r> Agent<'r> {
                 style.dim(&style.output("Dry run: not running it."))
             )?;
             (Outcome::DryRun, true)
-        } else if !confirm(style, &checked.to_string(), input, out)? {
+        } else if !self.permission(
+            &format!("{} command", tool_view(&checked).0),
+            &checked.to_string(),
+            crate::explain::describe(checked.program()).as_deref(),
+            input,
+            out,
+        )? {
             writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
             // Declining is the user's choice, not a failure: later steps still run.
             (Outcome::Declined, true)
@@ -1297,7 +1389,9 @@ mod tests {
             "git log --oneline -5\nn\nls -la ~/notes\ny\n",
         );
         assert!(
-            out.contains("● git log --oneline -5  (typed command)"),
+            out.contains(
+                "● Shell(git log --oneline -5)\n  Works with a git repository · typed command"
+            ),
             "{out}"
         );
         assert!(out.contains("Skipped."), "{out}");
@@ -1502,7 +1596,7 @@ mod tests {
         let (text, ran) = session(&runner, false, "show files\ny\n");
         assert_eq!(ran, ["ls -la"]);
         // Shown before the question, and the question before the output.
-        let shown = text.find("● ls -la").unwrap();
+        let shown = text.find("● Shell(ls -la").unwrap();
         let asked = text.find("Run this? (y/n, ? explains)").unwrap();
         let output = text.find("output of ls -la").unwrap();
         assert!(shown < asked && asked < output, "{text}");
@@ -1684,7 +1778,7 @@ mod tests {
         let (text, ran) = session(&runner, true, "web rust programming language\n");
         assert!(ran.is_empty());
         assert!(
-            text.contains("● lightpanda fetch --obey-robots")
+            text.contains("● Web(https://")
                 && text.contains("Special:Search?search=rust+programming+language"),
             "{text}"
         );
@@ -1769,7 +1863,7 @@ mod tests {
         let runner = RecordingRunner::default();
         let (text, ran) = session(&runner, false, "scan ports localhost\ny\n");
         assert_eq!(ran, ["portscan localhost"]);
-        assert!(text.contains("(built in: port scan"), "{text}");
+        assert!(text.contains("· built in: port scan"), "{text}");
         let reminder = text.find("only scan networks you own").unwrap();
         let asked = text.find("Run this?").unwrap();
         assert!(reminder < asked, "{text}");
@@ -1828,7 +1922,7 @@ mod tests {
             .handle("scan src for TODO", &mut "".as_bytes(), &mut out)
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("● grep -rn TODO src"), "{text}");
+        assert!(text.contains("● Shell(grep -rn TODO src)"), "{text}");
     }
 
     #[test]
@@ -1862,7 +1956,7 @@ mod tests {
         assert!(text.contains("Learned for this session"), "{text}");
         assert_eq!(ran, ["git push origin main"]);
         assert_eq!(text.matches("Run this?").count(), 2);
-        assert!(text.contains("(your shortcut \"deploy site\")"), "{text}");
+        assert!(text.contains("· your shortcut \"deploy site\""), "{text}");
         assert!(
             text.contains("deploy site  →  git push origin main"),
             "{text}"
@@ -1920,7 +2014,7 @@ mod tests {
             )
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("● ls -la \"My Files\""), "{text}");
+        assert!(text.contains("● Shell(ls -la \"My Files\")"), "{text}");
         assert_eq!(runner.ran.borrow().as_slice(), ["ls -la \"My Files\""]);
 
         // A quoted value the command does not use: nothing is proposed.

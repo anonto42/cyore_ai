@@ -335,6 +335,87 @@ pub fn visible(buffer: &[char], cursor: usize, width: usize) -> (String, usize) 
     (buffer[start..end].iter().collect(), cursor - start)
 }
 
+/// What a key does in a menu (the permission box): move the highlight, pick an option, or cancel.
+#[derive(Debug, PartialEq)]
+pub enum MenuStep {
+    Move(usize),
+    Pick(usize),
+    Cancel,
+    Ignore,
+}
+
+/// A key in a menu of `count` options with `selected` highlighted: ↑/↓ move (wrapping), Enter
+/// picks the highlighted one, a digit picks that option, `y` the first, `n` the last, `?` the
+/// second ("explain"), Esc and Ctrl-C cancel (= No).
+pub fn menu_key(key: &Key, selected: usize, count: usize) -> MenuStep {
+    match key {
+        Key::Up => MenuStep::Move((selected + count - 1) % count),
+        Key::Down | Key::Tab => MenuStep::Move((selected + 1) % count),
+        Key::Enter => MenuStep::Pick(selected),
+        Key::Char(c) if c.is_ascii_digit() => match c.to_digit(10) {
+            Some(n) if (1..=count as u32).contains(&n) => MenuStep::Pick(n as usize - 1),
+            _ => MenuStep::Ignore,
+        },
+        Key::Char('y' | 'Y') => MenuStep::Pick(0),
+        Key::Char('?') if count > 2 => MenuStep::Pick(1),
+        Key::Char('n' | 'N') => MenuStep::Pick(count - 1),
+        Key::Interrupt | Key::Eof => MenuStep::Cancel,
+        _ => MenuStep::Ignore,
+    }
+}
+
+/// Let the user choose one of `count` options at a terminal. `draw(selected)` draws the menu
+/// (the caller erases and redraws it in place). Returns the chosen index, or `None` for Esc or
+/// Ctrl-C. A lone Esc byte is told apart from the start of an arrow key's sequence by waiting
+/// 50 ms for more bytes.
+#[cfg(unix)]
+pub fn choose(
+    count: usize,
+    draw: &mut dyn FnMut(usize) -> std::io::Result<()>,
+) -> std::io::Result<Option<usize>> {
+    let _raw = RawMode::enable()?;
+    let mut selected = 0;
+    let mut pending: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 64];
+    draw(selected)?;
+    loop {
+        // SAFETY: fd 0 is stdin and `chunk` is a writable buffer of the length we pass.
+        let n = unsafe { libc::read(0, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if n <= 0 {
+            return Ok(None);
+        }
+        pending.extend_from_slice(&chunk[..n as usize]);
+        if pending == [0x1b] && !more_input_within(50) {
+            return Ok(None); // Esc
+        }
+        let (keys, used) = decode(&pending);
+        pending.drain(..used);
+        for key in keys {
+            match menu_key(&key, selected, count) {
+                MenuStep::Move(to) => {
+                    selected = to;
+                    draw(selected)?;
+                }
+                MenuStep::Pick(i) => return Ok(Some(i)),
+                MenuStep::Cancel => return Ok(None),
+                MenuStep::Ignore => {}
+            }
+        }
+    }
+}
+
+/// Does more input arrive on stdin within `ms` milliseconds?
+#[cfg(unix)]
+fn more_input_within(ms: i32) -> bool {
+    let mut fds = libc::pollfd {
+        fd: 0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd for stdin, as poll expects.
+    unsafe { libc::poll(&mut fds, 1, ms) > 0 }
+}
+
 /// Read one line at a terminal with editing. `draw(editor)` redraws the input row (and the
 /// hint) after every key. Returns `None` at end of input (Ctrl-D on an empty line).
 #[cfg(unix)]
@@ -554,6 +635,20 @@ mod tests {
         e.key(Key::Tab, &dir, None);
         assert_eq!(e.hint.as_deref(), Some("Documents/  Downloads/"));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn test_menu_keys() {
+        assert_eq!(menu_key(&Key::Down, 0, 3), MenuStep::Move(1));
+        assert_eq!(menu_key(&Key::Up, 0, 3), MenuStep::Move(2));
+        assert_eq!(menu_key(&Key::Enter, 2, 3), MenuStep::Pick(2));
+        assert_eq!(menu_key(&Key::Char('2'), 0, 3), MenuStep::Pick(1));
+        assert_eq!(menu_key(&Key::Char('9'), 0, 3), MenuStep::Ignore);
+        assert_eq!(menu_key(&Key::Char('y'), 1, 3), MenuStep::Pick(0));
+        assert_eq!(menu_key(&Key::Char('n'), 0, 3), MenuStep::Pick(2));
+        assert_eq!(menu_key(&Key::Char('?'), 0, 3), MenuStep::Pick(1));
+        assert_eq!(menu_key(&Key::Interrupt, 0, 3), MenuStep::Cancel);
+        assert_eq!(menu_key(&Key::Char('x'), 0, 3), MenuStep::Ignore);
     }
 
     #[test]

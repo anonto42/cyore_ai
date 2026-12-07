@@ -98,6 +98,87 @@ impl Style {
         out
     }
 
+    /// An action as a named tool call, like Claude Code shows them (claude-code-style-ui):
+    ///
+    /// ```text
+    /// ● Shell(df -h)
+    ///   Shows how full each disk is · disk_space, confidence 1.00
+    /// ```
+    ///
+    /// A call too long for the line wraps under itself; the details are word-wrapped and dim.
+    pub fn tool_call(&self, label: &str, args: &str, details: &str) -> String {
+        let call = format!("{label}({args})");
+        let lines = wrap_chars(&call, self.width.saturating_sub(2));
+        let mut out = String::new();
+        for (i, line) in lines.iter().enumerate() {
+            let lead = if i == 0 {
+                format!("{} ", self.accent(BULLET))
+            } else {
+                "  ".to_string()
+            };
+            out.push_str(&format!("{lead}{}", self.bold(line)));
+            if i + 1 < lines.len() {
+                out.push('\n');
+            }
+        }
+        if !details.is_empty() {
+            let details = wrap_words(details, self.width.saturating_sub(2));
+            for line in details.lines() {
+                out.push_str(&format!("\n  {}", self.dim(line)));
+            }
+        }
+        out
+    }
+
+    /// The permission box (claude-code-style-ui): a rounded box with a title, the body lines
+    /// (the command, then what it does), a question and the options, the `selected` one marked
+    /// `❯` in the accent colour. `width` is the whole box, borders included.
+    pub fn permission_box(
+        &self,
+        width: usize,
+        title: &str,
+        body: &[String],
+        question: &str,
+        options: &[&str],
+        selected: usize,
+    ) -> Vec<String> {
+        let inner = width.saturating_sub(4).max(10);
+        let row = |text: &str, painted: String| -> String {
+            let pad = inner.saturating_sub(text.chars().count());
+            format!(
+                "{} {painted}{} {}",
+                self.dim("│"),
+                " ".repeat(pad),
+                self.dim("│")
+            )
+        };
+        let mut lines = vec![self.dim(&format!("╭{}╮", "─".repeat(inner + 2)))];
+        lines.push(row(title, self.bold(title)));
+        lines.push(row("", String::new()));
+        for line in body {
+            for piece in wrap_chars(&format!("  {line}"), inner) {
+                lines.push(row(&piece, piece.clone()));
+            }
+        }
+        lines.push(row("", String::new()));
+        lines.push(row(question, question.to_string()));
+        for (i, option) in options.iter().enumerate() {
+            let text = format!(
+                "{} {}. {option}",
+                if i == selected { "❯" } else { " " },
+                i + 1
+            );
+            let painted = if i == selected {
+                self.accent(&text)
+            } else {
+                text.clone()
+            };
+            lines.push(row(&text, painted));
+        }
+        lines.push(self.dim(&format!("╰{}╯", "─".repeat(inner + 2))));
+        lines
+    }
+
     /// A command's output: `  ⎿  ` before the first line, five spaces before the others. Long
     /// lines are cut into pieces that fit, so they stay inside the column.
     pub fn output(&self, text: &str) -> String {
@@ -373,6 +454,38 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(streamed, whole);
+    }
+
+    #[test]
+    fn test_permission_box() {
+        let lines = PLAIN.permission_box(
+            30,
+            "Shell command",
+            &["df -h".to_string()],
+            "Do you want to run it?",
+            &["Yes", "Explain it first", "No"],
+            0,
+        );
+        assert_eq!(lines[0], format!("╭{}╮", "─".repeat(28)));
+        assert!(lines.iter().any(|l| l.contains("│ ❯ 1. Yes")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("│   3. No")), "{lines:?}");
+        // Every line has the same width, so the right border lines up.
+        assert!(lines.iter().all(|l| l.chars().count() == 30), "{lines:?}");
+    }
+
+    #[test]
+    fn test_tool_call() {
+        assert_eq!(
+            PLAIN.tool_call("Shell", "df -h", "Shows how full each disk is"),
+            "● Shell(df -h)\n  Shows how full each disk is"
+        );
+        assert_eq!(PLAIN.tool_call("Shell", "pwd", ""), "● Shell(pwd)");
+        let long = NARROW.tool_call(
+            "Web",
+            "https://en.wikipedia.org/x",
+            "search Wikipedia for rust",
+        );
+        assert!(long.lines().all(|l| l.chars().count() <= 20), "{long}");
     }
 
     #[test]
