@@ -460,6 +460,29 @@ cyore> recall rust              (next session, or any time)
   library — no database, no embedding model, no extra RAM. A note is only ever shown; it is never
   executed. Nothing is saved in `--dry-run`, and the notebook is bounded (the oldest of 200 notes
   are pruned).
+- **Related topics.** Notes that share meaningful words are linked, so `recall` lists a note's
+  related topics, and the graph (below) draws an edge between them.
+
+## Research graph (`graph`)
+
+`graph` writes your notebook as **one self-contained HTML file** to open in a browser:
+
+```
+cyore> graph
+● Graph(/home/you/cyore-research.html)
+  3 note(s), 2 link(s) · open it in a browser
+  ✓ wrote the research graph
+```
+
+- A node per note (title, date, source), an edge between related notes. **Drag** a node, **scroll**
+  to zoom, **drag the background** to pan, **click** a node to read its text in a side panel.
+- Cyore is a tiny offline binary, so it does not host a web app: it *generates* the view. The file
+  has inline CSS and a few hundred bytes of hand-written vanilla JS — **no server, no CDN, nothing
+  loaded over the network**, so it works offline. The binary's footprint is unchanged (standard
+  library only).
+- `graph <file>` chooses the name (default `cyore-research.html` in the current folder); an existing
+  file is never overwritten (a number is added), and nothing is written in `--dry-run`. The note
+  text is embedded as data (JSON-encoded, read with `textContent`), never executed.
 
 ## Values with spaces
 

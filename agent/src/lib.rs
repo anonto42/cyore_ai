@@ -8,6 +8,7 @@ pub mod builtin;
 pub mod editor;
 pub mod embedded;
 pub mod explain;
+pub mod graph;
 pub mod help;
 pub mod history;
 pub mod memory;

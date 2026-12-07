@@ -13,6 +13,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- See your research as a graph. `graph` writes the notebook as one self-contained, interactive
+  HTML file you open in any browser — a node per note, an edge between notes that share a subject,
+  drag to move, scroll to zoom, drag the background to pan, click a node to read it. No server, no
+  CDN, nothing loaded over the network; the binary stays tiny (the view is just a generated file,
+  standard library only). Notes are now linked by shared words, so `recall` also lists a note's
+  related topics. An existing file is never overwritten (a number is added); nothing in `--dry-run`.
 - A richer terminal UI, closer to Claude Code / Codex. Proposed commands are colour-highlighted by
   part (program, options, values); research reports render light Markdown (headings, bullets,
   `**bold**`, `` `code` ``). Typing `/` shows the matching commands under the box and Tab completes

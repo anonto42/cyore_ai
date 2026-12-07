@@ -30,6 +30,14 @@ pub enum Decision {
     ChangeDir(String),
     /// Save the last command's output to this file (the agent shows it, asks y, never overwrites).
     Save(String),
+    /// Write generated content to a file in the current folder (the research graph). The agent
+    /// resolves the path, never overwrites (it adds a number), and writes nothing in `--dry-run`.
+    WriteFile {
+        name: String,
+        content: String,
+        /// A short description for the message ("12 notes, 8 links").
+        summary: String,
+    },
     /// Like `Propose`, but the page it fetches becomes a report on `topic` (webtext::make_report).
     Report {
         proposal: Proposal,

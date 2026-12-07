@@ -123,6 +123,25 @@ impl NoteStore {
         Ok(())
     }
 
+    /// Other notes ranked by how much their subject overlaps `note`'s (shared meaningful words),
+    /// most related first, only those above a small threshold. Powers recall's "related" line and
+    /// the graph's edges (add-research-graph).
+    pub fn related(&self, note: &Note) -> Vec<&Note> {
+        let terms: BTreeSet<String> = content_terms(&format!("{} {}", note.title, note.body));
+        if terms.is_empty() {
+            return Vec::new();
+        }
+        let mut scored: Vec<(usize, &Note)> = self
+            .notes
+            .iter()
+            .filter(|n| n.title != note.title)
+            .map(|n| (overlap(n, &terms), n))
+            .filter(|(s, _)| *s >= RELATED_MIN)
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.saved_at.cmp(&a.1.saved_at)));
+        scored.into_iter().map(|(_, n)| n).collect()
+    }
+
     /// Notes whose text matches `query`, best first; empty if none match.
     pub fn search(&self, query: &str) -> Vec<&Note> {
         let terms: BTreeSet<String> = tokens(query).into_iter().collect();
@@ -183,6 +202,38 @@ fn tokens(text: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(|w| w.to_ascii_lowercase())
         .collect()
+}
+
+/// Two notes are "related" once they share this much meaningful-word weight.
+const RELATED_MIN: usize = 2;
+
+/// Very common words that would link almost any two notes, so they are ignored when deciding what
+/// is related.
+const STOPWORDS: &[&str] = &[
+    "the", "and", "for", "are", "was", "were", "with", "that", "this", "from", "has", "have",
+    "had", "its", "it", "is", "of", "to", "in", "on", "as", "at", "by", "an", "or", "be", "a",
+    "also", "which", "they", "their", "but", "not", "can", "may", "such", "these", "than", "into",
+    "when", "who", "about", "other", "some", "more", "most", "one", "two", "first", "known",
+    "used", "many",
+];
+
+/// The meaningful words of a text for relatedness: lowercase, at least three letters, no stopwords.
+fn content_terms(text: &str) -> BTreeSet<String> {
+    tokens(text)
+        .into_iter()
+        .filter(|w| w.len() >= 3 && !STOPWORDS.contains(&w.as_str()))
+        .collect()
+}
+
+/// How many of `terms` appear in a note (title counts double), for relatedness.
+fn overlap(note: &Note, terms: &BTreeSet<String>) -> usize {
+    let count = |text: &str| {
+        content_terms(text)
+            .iter()
+            .filter(|t| terms.contains(*t))
+            .count()
+    };
+    count(&note.title) * 2 + count(&note.body)
 }
 
 /// A short, file-safe name from a title: lowercase, non-alphanumerics become `-`. Never empty.
@@ -406,7 +457,7 @@ impl Tool for RecallTool {
             return Decision::Say(msg);
         }
         let mut out = String::new();
-        for note in hits.iter().take(5) {
+        for (i, note) in hits.iter().take(5).enumerate() {
             out.push_str(&format!("● {}  ({})\n", note.title, note.date));
             if !note.source.is_empty() {
                 out.push_str(&format!("  source: {}\n", note.source));
@@ -415,8 +466,77 @@ impl Tool for RecallTool {
             if !snip.is_empty() {
                 out.push_str(&format!("  {snip}\n"));
             }
+            // For the best match, point to its related topics (add-research-graph).
+            if i == 0 {
+                let related: Vec<&str> = store
+                    .related(note)
+                    .iter()
+                    .take(5)
+                    .map(|n| n.title.as_str())
+                    .collect();
+                if !related.is_empty() {
+                    out.push_str(&format!("  related: {}\n", related.join(", ")));
+                }
+            }
         }
         Decision::Say(out.trim_end().to_string())
+    }
+}
+
+/// `graph [file]`: write the notebook as an interactive HTML graph (add-research-graph).
+pub struct GraphTool {
+    pub notes: SharedNotes,
+}
+
+impl Tool for GraphTool {
+    fn name(&self) -> &str {
+        "graph"
+    }
+    fn help(&self) -> &str {
+        "graph [file]: write your notebook as an interactive HTML graph to open in a browser"
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), "graph").is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let arg = after_prefix(step.trim(), "graph")
+            .unwrap_or_default()
+            .trim();
+        let store = self.notes.borrow();
+        if store.is_empty() {
+            return Decision::Say(
+                "Your notebook is empty — save something with \"remember <title>\" first."
+                    .to_string(),
+            );
+        }
+        let nodes: Vec<&Note> = store.notes().collect();
+        let index: std::collections::BTreeMap<&str, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.title.as_str(), i))
+            .collect();
+        // An edge between related notes, each pair once (j > i).
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        for (i, note) in nodes.iter().enumerate() {
+            for related in store.related(note) {
+                if let Some(&j) = index.get(related.title.as_str())
+                    && j > i
+                {
+                    edges.push((i, j));
+                }
+            }
+        }
+        let content = crate::graph::html(&nodes, &edges);
+        let name = if arg.is_empty() {
+            "cyore-research.html".to_string()
+        } else {
+            arg.to_string()
+        };
+        Decision::WriteFile {
+            name,
+            content,
+            summary: format!("{} note(s), {} link(s)", nodes.len(), edges.len()),
+        }
     }
 }
 
@@ -483,6 +603,45 @@ mod tests {
             .unwrap();
         let hits = store.search("linux");
         assert_eq!(hits[0].title, "linux", "title match should rank first");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_related_finds_shared_subject() {
+        let dir = temp_dir("related");
+        let mut store = NoteStore::load(Some(dir.clone()), true);
+        store
+            .remember(
+                "rust",
+                "Rust is a programming language with cargo and ownership",
+                "",
+            )
+            .unwrap();
+        store
+            .remember(
+                "cargo",
+                "Cargo builds Rust programming projects and packages",
+                "",
+            )
+            .unwrap();
+        store
+            .remember(
+                "cooking",
+                "pasta needs boiling water and salt and olive oil",
+                "",
+            )
+            .unwrap();
+        let rust = store.notes().find(|n| n.title == "rust").unwrap().clone();
+        let related: Vec<&str> = store
+            .related(&rust)
+            .iter()
+            .map(|n| n.title.as_str())
+            .collect();
+        assert_eq!(
+            related,
+            ["cargo"],
+            "cargo shares the subject, cooking does not"
+        );
         fs::remove_dir_all(&dir).ok();
     }
 

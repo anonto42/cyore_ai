@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::memory::{Entry, Memory, Outcome};
-use crate::notes::{NoteStore, RecallTool, RememberTool};
+use crate::notes::{GraphTool, NoteStore, RecallTool, RememberTool};
 use crate::runner::{Captured, RunOutcome, Runner};
 use crate::safety::{CheckedCommand, check_with};
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
@@ -412,7 +412,11 @@ impl<'r> Agent<'r> {
             Box::new(RememberTool {
                 notes: notes.clone(),
             }),
-            Box::new(RecallTool { notes }),
+            Box::new(RecallTool {
+                notes: notes.clone(),
+            }),
+            // "graph": write the notebook as an interactive HTML graph to open in a browser.
+            Box::new(GraphTool { notes }),
             // A typed command (`ls -la`, `git log`) skips the model, which would rewrite it into
             // one of its templates. Only claims steps that read like a command (tested).
             Box::new(CommandTool {
@@ -1021,6 +1025,65 @@ impl<'r> Agent<'r> {
         }
     }
 
+    /// Write generated content (the research graph) to a file in the current folder. Never
+    /// overwrites — an existing name gets a number — and writes nothing in `--dry-run`.
+    fn write_file(
+        &self,
+        name: &str,
+        content: &str,
+        summary: &str,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let style = self.style();
+        // A plain file name only (no folders), so it lands predictably in the current folder.
+        let bare = std::path::Path::new(name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("cyore-research.html");
+        if self.settings.dry_run {
+            writeln!(
+                out,
+                "{}",
+                style.say(&format!("Dry run: would write the graph to {bare}."))
+            )?;
+            return Ok(true);
+        }
+        // Never overwrite: add -2, -3, … before the extension until the name is free.
+        let (stem, ext) = match bare.rsplit_once('.') {
+            Some((s, e)) => (s.to_string(), format!(".{e}")),
+            None => (bare.to_string(), String::new()),
+        };
+        let mut path = self.cwd.join(bare);
+        let mut n = 2;
+        while path.exists() {
+            path = self.cwd.join(format!("{stem}-{n}{ext}"));
+            n += 1;
+        }
+        match std::fs::write(&path, content) {
+            Ok(()) => {
+                writeln!(
+                    out,
+                    "{}",
+                    style.tool_call(
+                        "Graph",
+                        &path.display().to_string(),
+                        &format!("{summary} · open it in a browser")
+                    )
+                )?;
+                writeln!(out, "{}", style.status(true, "wrote the research graph"))?;
+                Ok(true)
+            }
+            Err(e) => {
+                writeln!(
+                    out,
+                    "{}",
+                    style.status(false, &format!("could not write {bare}: {e}"))
+                )?;
+                Ok(false)
+            }
+        }
+    }
+
     /// `cd`: resolve `target` against the current folder and switch to it if it is a folder.
     /// Returns false (and says why) if it is not, so the rest of the request is skipped.
     fn change_dir(&mut self, target: &str, out: &mut dyn Write) -> io::Result<bool> {
@@ -1161,6 +1224,11 @@ impl<'r> Agent<'r> {
                 }
                 Decision::Propose(proposal) => self.act(&proposal, input, out)?,
                 Decision::Save(file) => self.save_output(&file, input, out)?,
+                Decision::WriteFile {
+                    name,
+                    content,
+                    summary,
+                } => self.write_file(&name, &content, &summary, out)?,
                 Decision::Report {
                     proposal,
                     topic,
@@ -1233,6 +1301,7 @@ impl<'r> Agent<'r> {
             Decision::Help => Err("ask that inside cyore".to_string()),
             Decision::Report { .. } => Err("reports are made inside cyore".to_string()),
             Decision::Save(_) => Err("saving output works inside cyore".to_string()),
+            Decision::WriteFile { .. } => Err("the graph is written inside cyore".to_string()),
             Decision::Quit => Err("nothing to do".to_string()),
         }
     }
