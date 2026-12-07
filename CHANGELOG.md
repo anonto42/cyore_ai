@@ -13,6 +13,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- A richer terminal UI, closer to Claude Code / Codex. Proposed commands are colour-highlighted by
+  part (program, options, values); research reports render light Markdown (headings, bullets,
+  `**bold**`, `` `code` ``). Typing `/` shows the matching commands under the box and Tab completes
+  them. `/brain joint|transformer` switches the model without restarting and `/theme <name>` changes
+  the accent colour. Ctrl-R searches earlier requests. (A spinner already showed while a command
+  runs.) Plain text is unchanged when colour is off or output is piped; standard library only.
 - A notebook so Cyore remembers what it finds. `remember <title>` saves the last answer (a
   Wikipedia report, a listing, any command's output) to a small file in `~/.config/cyore/notes/`;
   `recall <query>` searches those notes by keyword and shows the matches, and `recall` alone lists

@@ -2043,6 +2043,52 @@ impl Interpreter for FallbackInterpreter {
 /// The model's name for "out of scope".
 pub const UNKNOWN_INTENT: &str = intent::predict::UNKNOWN;
 
+/// Build an interpreter from the brains **built into the binary**: `brain` is the primary, and
+/// the other embedded brain (if present) answers when the primary cannot (`FallbackInterpreter`),
+/// exactly as `main.rs` wires it at start. Used by `/brain` to switch at runtime (add-rich-tui).
+/// Returns an error if the chosen brain has no embedded model (a `--model DIR` build).
+pub fn embedded_interpreter(
+    brain: crate::embedded::Brain,
+    threshold: f32,
+) -> Result<Box<dyn Interpreter>, String> {
+    use crate::embedded::Brain;
+    fn one(brain: Brain, threshold: f32) -> Result<Box<dyn Interpreter>, String> {
+        let (weights, meta) = brain
+            .embedded()
+            .ok_or_else(|| format!("the {} model is not built into this binary", brain.name()))?;
+        match brain {
+            Brain::Joint => {
+                intent::predict::Predictor::from_static(weights, meta).map(|predictor| {
+                    Box::new(ModelInterpreter {
+                        predictor,
+                        threshold,
+                    }) as Box<dyn Interpreter>
+                })
+            }
+            Brain::Transformer => intent::seq2seq::Seq2SeqPredictor::from_static(weights, meta)
+                .map(|predictor| {
+                    Box::new(TransformerInterpreter {
+                        predictor,
+                        threshold,
+                    }) as Box<dyn Interpreter>
+                }),
+        }
+    }
+    let primary = one(brain, threshold)?;
+    let other = match brain {
+        Brain::Transformer => Brain::Joint,
+        Brain::Joint => Brain::Transformer,
+    };
+    match other.embedded() {
+        Some(_) => Ok(Box::new(FallbackInterpreter {
+            primary,
+            secondary: one(other, threshold)?,
+            secondary_name: other.name(),
+        })),
+        None => Ok(primary),
+    }
+}
+
 /// The trained `intent` model with its confidence threshold.
 pub struct ModelInterpreter {
     pub predictor: Predictor,

@@ -345,6 +345,8 @@ fn main() -> ExitCode {
         // ↑ and ↓ reach requests from earlier sessions (~/.config/cyore/history).
         history_file: agent::history::default_file(),
         brain_info: embedded::describe(&source, brain),
+        brain,
+        threshold,
     };
     let mut agent = Agent::new(interpreter, &runner, settings);
     // `--suggest` (the Ctrl+G key): only the command line, or the reason, on stdout; nothing

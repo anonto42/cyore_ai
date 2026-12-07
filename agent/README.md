@@ -130,13 +130,18 @@ apply:
   with what it does and why; a **permission box** with a menu (`❯ 1. Yes / 2. Explain it first /
   3. No`: ↑/↓ and Enter, a number, `y`/`n`, Esc = No; no "don't ask again"); a spinner
   `✻ Working… (Ns · esc to stop)` until output arrives, and **Esc stops** a running process;
-  output over 12 lines folded to 10 and `… +N lines (/output to see all)`; slash commands
-  `/help /status /clear /history /output /shortcuts /exit` and `?` for the keys; a rounded input
-  box with `? for shortcuts` and the folder and branch in the footer. Piped input keeps plain
-  lines and the one-line question. Cyore keeps its own name and colours.
+  output over 12 lines folded to 10 and `… +N lines (/output to see all)`; **colour-highlighted
+  commands** (program, options, values) and **Markdown research reports** (headings, bullets,
+  emphasis); slash commands `/help /status /brain /theme /clear /history /output /shortcuts /exit`
+  with a **live menu** under the box and **Tab completion** as you type `/`; a rounded input box
+  with `? for shortcuts` and the folder and branch in the footer. `/brain joint|transformer`
+  switches the model without restarting; `/theme <name>` changes the accent colour (cyan, green,
+  blue, magenta, yellow, red). Piped input keeps plain lines and the one-line question. Cyore
+  keeps its own name and colours.
 - **Keys** (`editor.rs`, at a terminal on Unix): ↑ ↓ earlier requests (the last 500 are kept
-  in `~/.config/cyore/history`, readable only by you; `quit` is not saved), ← → Home End, Tab
-  completes file and folder names (choices show under the box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
+  in `~/.config/cyore/history`, readable only by you; `quit` is not saved), **Ctrl-R** searches
+  them, ← → Home End, Tab completes file and folder names or a `/command` (choices show under the
+  box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
   clears the line, Ctrl-D on an empty line quits. The terminal is in raw mode only while you type
   (restored before the y/n question and before any command runs).
 - **Ctrl+G in your own shell** (`--suggest`, `--shell-init zsh|bash`): add

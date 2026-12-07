@@ -44,20 +44,54 @@ const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 const CARGO_TIMEOUT: Duration = Duration::from_secs(600);
 /// Copying or moving a big folder takes a while.
 const COPY_TIMEOUT: Duration = Duration::from_secs(300);
-/// What `?` shows: the keys of the input box and the slash commands.
-const KEYS_AND_COMMANDS: &str = "Shortcuts
+/// The slash commands, in display order: name and one-line help. The single source of truth for
+/// `/help`, Tab completion, the live menu under the box, and the "unknown command" message
+/// (add-rich-tui).
+pub const SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("help", "what Cyore can do (help scan, help web, …)"),
+    ("status", "brain, folder, branch, files, Lightpanda"),
+    ("brain", "switch brain: joint or transformer"),
+    ("theme", "change the accent colour (theme to list them)"),
+    ("clear", "clear the screen and start a fresh conversation"),
+    ("history", "the last commands"),
+    ("output", "the last output in full"),
+    ("shortcuts", "your shortcuts"),
+    ("exit", "leave Cyore"),
+];
+
+/// The accent-colour themes: name and ANSI colour code. `/theme` picks one (add-rich-tui).
+const THEMES: &[(&str, u8)] = &[
+    ("cyan", 36),
+    ("green", 32),
+    ("blue", 34),
+    ("magenta", 35),
+    ("yellow", 33),
+    ("red", 31),
+];
+
+/// Just the command names (for completion and the live menu).
+pub fn slash_names() -> Vec<String> {
+    SLASH_COMMANDS.iter().map(|(n, _)| n.to_string()).collect()
+}
+
+/// The keys of the input box (the fixed part of what `?` shows).
+const KEYS: &str = "Shortcuts
   ↑ ↓            earlier requests (also from earlier sessions)
-  Tab            complete a file or folder name
+  Ctrl-R         search earlier requests
+  Tab            complete a file or folder name, or a /command
   Ctrl-A / E     start / end of the line;  Ctrl-U / K / W  delete before / after / a word
   Ctrl-C         clear the line;  Ctrl-D on an empty line: quit
   Esc            while a command runs: stop it;  in the permission box: No
-  Ctrl-G         in your own shell (cyore --shell-init zsh|bash): request → command
-Commands
-  /help [topic]  what Cyore can do (help scan, help web, …)
-  /status        brain, folder, branch, files, Lightpanda
-  /clear         clear the screen and start a fresh conversation
-  /history       the last commands;  /output  the last output in full
-  /shortcuts     your shortcuts;  /exit  leave Cyore";
+  Ctrl-G         in your own shell (cyore --shell-init zsh|bash): request → command";
+
+/// What `?` shows: the input-box keys, then the slash commands (built from `SLASH_COMMANDS`).
+fn keys_and_commands() -> String {
+    let mut out = format!("{KEYS}\nCommands");
+    for (name, help) in SLASH_COMMANDS {
+        out.push_str(&format!("\n  /{name:<11} {help}"));
+    }
+    out
+}
 
 /// At a terminal, output longer than `FOLD_AT` lines shows its first `FOLD_SHOW` and a note;
 /// `/output` prints all of it (claude-code-style-ui).
@@ -259,6 +293,10 @@ pub struct Settings {
     pub history_file: Option<PathBuf>,
     /// Which brain reads requests, for `/status` (e.g. "transformer, embedded int8 (250 KB)").
     pub brain_info: String,
+    /// Which brain is active at start, so `/brain` can switch and report it (add-rich-tui).
+    pub brain: crate::embedded::Brain,
+    /// The model confidence threshold, so `/brain` can rebuild the interpreter.
+    pub threshold: f32,
 }
 
 /// What happened to one request.
@@ -291,6 +329,10 @@ pub struct Agent<'r> {
     help: String,
     /// Set while a report request runs: the fetched page becomes a report on this topic.
     report_topic: Option<(String, crate::webtext::ReportSize)>,
+    /// The accent colour (ANSI code); `/theme` changes it (add-rich-tui).
+    accent: u8,
+    /// The brain in use now; `/brain` switches it (add-rich-tui).
+    brain: crate::embedded::Brain,
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
     #[cfg_attr(not(unix), allow(dead_code))]
     history: Vec<String>,
@@ -400,6 +442,7 @@ impl<'r> Agent<'r> {
             .as_deref()
             .map(crate::history::load)
             .unwrap_or_default();
+        let brain = settings.brain;
         Agent {
             tools,
             skills,
@@ -413,6 +456,8 @@ impl<'r> Agent<'r> {
             help: text,
             history,
             report_topic: None,
+            accent: crate::ui::DEFAULT_ACCENT,
+            brain,
         }
     }
 
@@ -449,6 +494,7 @@ impl<'r> Agent<'r> {
         Style {
             color: self.settings.color,
             width: self.width(),
+            accent: self.accent,
         }
     }
 
@@ -585,7 +631,13 @@ impl<'r> Agent<'r> {
             )?;
             out.flush()
         };
-        let line = crate::editor::read_line(&self.history, &self.cwd, home.as_deref(), &mut draw)?;
+        let line = crate::editor::read_line(
+            &self.history,
+            &slash_names(),
+            &self.cwd,
+            home.as_deref(),
+            &mut draw,
+        )?;
         let Some(line) = line.map(|l| l.trim().to_string()) else {
             // Ctrl-D: leave the box below and start a fresh line.
             writeln!(out, "\x1b[2B")?;
@@ -648,15 +700,79 @@ impl<'r> Agent<'r> {
                 writeln!(out, "{}", style.say("Cleared: a fresh conversation."))?;
             }
             "status" => writeln!(out, "{}", style.say(&self.status_text()))?,
+            "theme" => writeln!(out, "{}", style.say(&self.set_theme(rest.trim())))?,
+            "brain" => writeln!(out, "{}", style.say(&self.set_brain(rest.trim())))?,
             other => writeln!(
                 out,
                 "{}",
                 style.error(&format!(
-                    "Unknown command /{other}. Commands: /help /status /clear /history /output /shortcuts /exit"
+                    "Unknown command /{other}. Commands: {}",
+                    slash_names()
+                        .iter()
+                        .map(|n| format!("/{n}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 ))
             )?,
         }
         Ok(RequestReport::default())
+    }
+
+    /// `/theme [name]`: change the accent colour, or (no name) show the current one and the list.
+    fn set_theme(&mut self, name: &str) -> String {
+        if name.is_empty() {
+            let current = THEMES
+                .iter()
+                .find(|(_, code)| *code == self.accent)
+                .map_or("custom", |(n, _)| n);
+            let names: Vec<&str> = THEMES.iter().map(|(n, _)| *n).collect();
+            return format!(
+                "Theme: {current}. Choices: {}. Use \"/theme <name>\".",
+                names.join(", ")
+            );
+        }
+        match THEMES.iter().find(|(n, _)| *n == name) {
+            Some((n, code)) => {
+                self.accent = *code;
+                format!("Theme set to {n}.")
+            }
+            None => {
+                let names: Vec<&str> = THEMES.iter().map(|(n, _)| *n).collect();
+                format!("No theme \"{name}\". Choices: {}.", names.join(", "))
+            }
+        }
+    }
+
+    /// `/brain [joint|transformer]`: switch the model without restarting, or (no name) show the
+    /// current one and the choices. Only the brains built into the binary can be switched to.
+    fn set_brain(&mut self, name: &str) -> String {
+        use crate::embedded::Brain;
+        if name.is_empty() {
+            return format!(
+                "Brain: {}. Choices: joint, transformer. Use \"/brain <name>\".",
+                self.brain.name()
+            );
+        }
+        let Some(brain) = Brain::parse(name) else {
+            return format!("No brain \"{name}\". Choices: joint, transformer.");
+        };
+        if brain == self.brain {
+            return format!("Already using the {}.", brain.name());
+        }
+        match crate::tools::embedded_interpreter(brain, self.settings.threshold) {
+            Ok(interpreter) => {
+                // Replace the model tool (it claims everything no other tool did) with one over
+                // the new interpreter; every other tool and all state stay as they were.
+                if let Some(slot) = self.tools.iter_mut().find(|t| t.name() == "model") {
+                    *slot = Box::new(crate::tools::ModelTool { interpreter });
+                    self.brain = brain;
+                    format!("Brain switched to the {}.", brain.name())
+                } else {
+                    "Could not find the model to switch.".to_string()
+                }
+            }
+            Err(e) => format!("Could not switch brain: {e}"),
+        }
     }
 
     /// What `/status` shows: Cyore's own setup.
@@ -677,10 +793,13 @@ impl<'r> Agent<'r> {
             format!("Cyore v{}", env!("CARGO_PKG_VERSION")),
             format!(
                 "  brain:      {}",
-                if self.settings.brain_info.is_empty() {
-                    "(not given)"
+                if self.brain != self.settings.brain {
+                    // Switched this session with /brain, so the startup detail is stale.
+                    format!("{} (switched this session)", self.brain.name())
+                } else if self.settings.brain_info.is_empty() {
+                    "(not given)".to_string()
                 } else {
-                    &self.settings.brain_info
+                    self.settings.brain_info.clone()
                 }
             ),
             format!("  folder:     {}", display_dir(&self.cwd, home)),
@@ -1015,7 +1134,7 @@ impl<'r> Agent<'r> {
             return self.slash(command, input, out);
         }
         if request.trim() == "?" {
-            writeln!(out, "{}", self.style().say(KEYS_AND_COMMANDS))?;
+            writeln!(out, "{}", self.style().say(&keys_and_commands()))?;
             return Ok(report);
         }
         let steps = split_steps(request);
@@ -1292,8 +1411,12 @@ impl<'r> Agent<'r> {
                 &result,
                 checked.program(),
                 timeout,
-                streamed,
-                fold,
+                Shown {
+                    streamed,
+                    fold,
+                    // A report is rendered as Markdown (headings, bullets, emphasis).
+                    markdown: self.report_topic.is_some(),
+                },
                 out,
             )?;
             let outcome = match &result {
@@ -1356,14 +1479,27 @@ fn shown(captured: &Captured) -> String {
 
 /// Show what a command printed (stdout, then stderr) under `⎿`, if anything. If it was already
 /// streamed line by line, only the notes about shortened output are left to show.
+/// How a command's output is shown: whether it was streamed line by line, whether long output is
+/// folded, and whether it is a report to render as Markdown.
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    streamed: bool,
+    fold: bool,
+    markdown: bool,
+}
+
 fn show(
     style: Style,
     stdout: &Captured,
     stderr: &Captured,
-    streamed: bool,
-    fold: bool,
+    shown_as: Shown,
     out: &mut dyn Write,
 ) -> io::Result<()> {
+    let Shown {
+        streamed,
+        fold,
+        markdown,
+    } = shown_as;
     if streamed {
         let notes = shown(&Captured {
             text: String::new(),
@@ -1388,6 +1524,11 @@ fn show(
         writeln!(out, "{}", style.output(&head))?;
         let note = fold_note(lines.len() - FOLD_SHOW);
         writeln!(out, "{}", style.dim(&style.output_line(&note, false)))?;
+    } else if markdown {
+        // A report: render light Markdown (headings, bullets, emphasis), already wrapped, so the
+        // ⎿ column is added without cutting colour codes.
+        let rendered = style.markdown(&text, style.width.saturating_sub(5));
+        writeln!(out, "{}", style.output_raw(&rendered))?;
     } else {
         writeln!(out, "{}", style.output(&text))?;
     }
@@ -1400,8 +1541,7 @@ fn observe(
     result: &RunOutcome,
     program: &str,
     timeout: Duration,
-    streamed: bool,
-    fold: bool,
+    shown_as: Shown,
     out: &mut dyn Write,
 ) -> io::Result<()> {
     match result {
@@ -1410,7 +1550,7 @@ fn observe(
             stdout,
             stderr,
         } => {
-            show(style, stdout, stderr, streamed, fold, out)?;
+            show(style, stdout, stderr, shown_as, out)?;
             // A silent success is worth saying out loud: e.g. Lightpanda prints nothing when a
             // site's robots.txt refuses the page.
             let silent = stdout.text.is_empty() && stderr.text.is_empty();
@@ -1440,12 +1580,12 @@ fn observe(
             }
         }
         RunOutcome::TimedOut { stdout, stderr } => {
-            show(style, stdout, stderr, streamed, fold, out)?;
+            show(style, stdout, stderr, shown_as, out)?;
             let text = format!("stopped: still running after {} s", timeout.as_secs());
             writeln!(out, "{}", style.status(false, &text))
         }
         RunOutcome::Stopped { stdout, stderr } => {
-            show(style, stdout, stderr, streamed, fold, out)?;
+            show(style, stdout, stderr, shown_as, out)?;
             writeln!(out, "{}", style.status(false, "stopped (Esc)"))
         }
         RunOutcome::FailedToStart(message) => {
@@ -1611,6 +1751,8 @@ mod tests {
             line_editor: false,
             history_file: None,
             brain_info: String::new(),
+            brain: crate::embedded::Brain::Transformer,
+            threshold: 0.7,
         }
     }
 

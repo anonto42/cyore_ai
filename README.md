@@ -93,7 +93,8 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 - **Your Shortcuts**: `teach deploy site = git push origin main` saves your own phrase → command shortcuts, still checked and confirmed.
 - **Notebook**: `remember <title>` keeps the last answer (a report, a listing, any output) in `~/.config/cyore/notes/`; `recall <query>` searches your notes by keyword. Memory, not learning — plain local text, searched with the standard library, shown and never run.
 - **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
-- **Two Brains**: the tiny seq2seq transformer reads requests by default; `cyore --brain joint` uses the BiGRU joint model instead. Both are Cyore's own models, built into the one file.
+- **Two Brains**: the tiny seq2seq transformer reads requests by default; `cyore --brain joint` uses the BiGRU joint model instead. Both are Cyore's own models, built into the one file. Switch live with `/brain`.
+- **Agent-style shell**: colour-highlighted commands, Markdown research reports, a `/command` menu with Tab completion (`/help /status /brain /theme /clear /history /output /shortcuts /exit`), Ctrl-R to search earlier requests, and a working spinner — all plain text when piped.
 - **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
 

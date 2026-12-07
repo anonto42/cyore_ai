@@ -29,7 +29,13 @@ pub const RESULT: &str = "⎿";
 pub struct Style {
     pub color: bool,
     pub width: usize,
+    /// The ANSI colour code for accents (`●` on a proposal, the selected option, the welcome
+    /// star). The theme chooses it; `/theme` changes it at runtime. Cyan (36) by default.
+    pub accent: u8,
 }
+
+/// The default accent colour (cyan).
+pub const DEFAULT_ACCENT: u8 = 36;
 
 impl Style {
     fn paint(&self, code: &str, text: &str) -> String {
@@ -46,7 +52,7 @@ impl Style {
         self.paint("2", text)
     }
     pub fn accent(&self, text: &str) -> String {
-        self.paint("36", text)
+        self.paint(&self.accent.to_string(), text)
     }
     pub fn good(&self, text: &str) -> String {
         self.paint("32", text)
@@ -69,6 +75,29 @@ impl Style {
         indent_block(&format!("{} ", self.bad("✗")), "  ", &painted.join("\n"))
     }
 
+    /// Colour a command by part so it is scannable: the program bold, its options (`-x`,
+    /// `--long`) dim, its values plain. Quoted values stay one token. Returns the command
+    /// unchanged when colour is off, so piped and unit-tested output never gains escape codes.
+    pub fn highlight_command(&self, command: &str) -> String {
+        if !self.color {
+            return command.to_string();
+        }
+        command_tokens(command)
+            .into_iter()
+            .enumerate()
+            .map(|(i, token)| {
+                if i == 0 {
+                    self.bold(&token)
+                } else if token.starts_with('-') {
+                    self.dim(&token)
+                } else {
+                    token
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// `● command  (why)`: what Cyore wants to run. When that does not fit, the command wraps
     /// under itself and the reason goes on its own line, so the command is never cut.
     pub fn proposal(&self, command: &str, why: &str) -> String {
@@ -78,7 +107,7 @@ impl Style {
             return format!(
                 "{} {}  {}",
                 self.accent(BULLET),
-                self.bold(command),
+                self.highlight_command(command),
                 self.dim(&why)
             );
         }
@@ -109,6 +138,22 @@ impl Style {
     pub fn tool_call(&self, label: &str, args: &str, details: &str) -> String {
         let call = format!("{label}({args})");
         let lines = wrap_chars(&call, self.width.saturating_sub(2));
+        // On one line at a colour terminal, highlight the command inside the parentheses.
+        if self.color && lines.len() == 1 {
+            let mut out = format!(
+                "{} {}({})",
+                self.accent(BULLET),
+                self.bold(label),
+                self.highlight_command(args)
+            );
+            if !details.is_empty() {
+                let details = wrap_words(details, self.width.saturating_sub(2));
+                for line in details.lines() {
+                    out.push_str(&format!("\n  {}", self.dim(line)));
+                }
+            }
+            return out;
+        }
         let mut out = String::new();
         for (i, line) in lines.iter().enumerate() {
             let lead = if i == 0 {
@@ -191,6 +236,13 @@ impl Style {
         indent_block(&first, "     ", &text.join("\n"))
     }
 
+    /// Like `output`, but it does not re-wrap: `text` is already wrapped (and may hold colour),
+    /// so the `⎿` column is added without cutting escape codes. Used for rendered Markdown.
+    pub fn output_raw(&self, text: &str) -> String {
+        let first = format!("  {}  ", self.dim(RESULT));
+        indent_block(&first, "     ", text)
+    }
+
     /// One line of output as it arrives while a command runs: the first gets `  ⎿  `, later ones
     /// five spaces, so streamed output lines up exactly like `output`.
     pub fn output_line(&self, line: &str, first: bool) -> String {
@@ -252,6 +304,176 @@ impl Style {
     pub fn rule(&self, width: usize) -> String {
         self.dim(&"─".repeat(width))
     }
+
+    /// Render light Markdown (a research report) at a colour terminal: `#`/`##`/`###` headings
+    /// bold, `- `/`* ` bullets as `• `, and inline `**bold**` and `` `code` ``. Each source line
+    /// is word-wrapped to `inner` columns, so it lines up inside the `⎿` output column, and words
+    /// are painted one by one so colour never breaks across a wrap. Returns the text with its
+    /// markers unchanged when colour is off, so piped output stays raw and testable.
+    pub fn markdown(&self, text: &str, inner: usize) -> String {
+        if !self.color {
+            return text.to_string();
+        }
+        let width = if inner == 0 { usize::MAX } else { inner };
+        let mut out: Vec<String> = Vec::new();
+        for line in text.trim_end_matches('\n').split('\n') {
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() {
+                out.push(String::new());
+            } else if let Some(level) = heading_level(trimmed) {
+                // A heading: bold the whole line (its words carry the Bold mark).
+                let words = mark_words(trimmed[level..].trim_start(), Mark::Bold);
+                out.extend(self.wrap_marked(&words, width, "", ""));
+            } else if let Some(rest) = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+            {
+                out.extend(self.wrap_marked(&inline_words(rest), width, "• ", "  "));
+            } else {
+                out.extend(self.wrap_marked(&inline_words(trimmed), width, "", ""));
+            }
+        }
+        out.join("\n")
+    }
+
+    /// Greedily word-wrap marked words to `width`, painting each word by its mark. The first line
+    /// gets `lead`, later lines `hang`, so a bullet's continuation lines up under its text.
+    fn wrap_marked(
+        &self,
+        words: &[(Mark, String)],
+        width: usize,
+        lead: &str,
+        hang: &str,
+    ) -> Vec<String> {
+        let paint = |mark: Mark, word: &str| match mark {
+            Mark::Plain => word.to_string(),
+            Mark::Bold => self.bold(word),
+            Mark::Code => self.accent(word),
+        };
+        let mut lines = Vec::new();
+        let mut current = lead.to_string();
+        let mut col = lead.chars().count();
+        for (mark, word) in words {
+            let wlen = word.chars().count();
+            if col > hang.len() && col + 1 + wlen > width {
+                lines.push(current);
+                current = hang.to_string();
+                col = hang.chars().count();
+            }
+            if col > lead.len().min(hang.len()) && !current.is_empty() && !current.ends_with(' ') {
+                current.push(' ');
+                col += 1;
+            }
+            current.push_str(&paint(*mark, word));
+            col += wlen;
+        }
+        if !current.is_empty() || lines.is_empty() {
+            lines.push(current);
+        }
+        lines
+    }
+}
+
+/// How a word is painted when rendering Markdown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mark {
+    Plain,
+    Bold,
+    Code,
+}
+
+/// The heading level of a line (`##` → 2), or `None` if it is not a heading.
+fn heading_level(line: &str) -> Option<usize> {
+    let hashes = line.chars().take_while(|&c| c == '#').count();
+    ((1..=6).contains(&hashes) && line[hashes..].starts_with(' ')).then_some(hashes)
+}
+
+/// Every word of `text` with one mark.
+fn mark_words(text: &str, mark: Mark) -> Vec<(Mark, String)> {
+    text.split_whitespace()
+        .map(|w| (mark, w.to_string()))
+        .collect()
+}
+
+/// Split `text` into marked words, reading inline `**bold**` and `` `code` ``.
+fn inline_words(text: &str) -> Vec<(Mark, String)> {
+    let mut words = Vec::new();
+    for (mark, span) in inline_spans(text) {
+        for word in span.split_whitespace() {
+            words.push((mark, word.to_string()));
+        }
+    }
+    words
+}
+
+/// Split `text` into spans by `**bold**` and `` `code` `` markers (markers removed).
+fn inline_spans(text: &str) -> Vec<(Mark, String)> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    let mut plain = String::new();
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("**")
+            && let Some(end) = after.find("**")
+        {
+            if !plain.is_empty() {
+                spans.push((Mark::Plain, std::mem::take(&mut plain)));
+            }
+            spans.push((Mark::Bold, after[..end].to_string()));
+            rest = &after[end + 2..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix('`')
+            && let Some(end) = after.find('`')
+        {
+            if !plain.is_empty() {
+                spans.push((Mark::Plain, std::mem::take(&mut plain)));
+            }
+            spans.push((Mark::Code, after[..end].to_string()));
+            rest = &after[end + 1..];
+            continue;
+        }
+        let mut chars = rest.chars();
+        if let Some(c) = chars.next() {
+            plain.push(c);
+            rest = chars.as_str();
+        }
+    }
+    if !plain.is_empty() {
+        spans.push((Mark::Plain, plain));
+    }
+    spans
+}
+
+/// Split a command into tokens on spaces, keeping a quoted value (`"Project X"`) as one token,
+/// so highlighting colours it as a single value rather than two words.
+fn command_tokens(command: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for c in command.chars() {
+        match quote {
+            Some(q) => {
+                current.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None if c == '"' || c == '\'' => {
+                current.push(c);
+                quote = Some(c);
+            }
+            None if c == ' ' => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            None => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
 }
 
 /// Put `first` before the first line of `text` and `rest` before every other line.
@@ -369,10 +591,12 @@ mod tests {
     const PLAIN: Style = Style {
         color: false,
         width: 0,
+        accent: DEFAULT_ACCENT,
     };
     const NARROW: Style = Style {
         color: false,
         width: 20,
+        accent: DEFAULT_ACCENT,
     };
 
     #[test]
@@ -409,6 +633,7 @@ mod tests {
         let colour = Style {
             color: true,
             width: 0,
+            accent: DEFAULT_ACCENT,
         };
         assert!(colour.proposal("ls", "x").contains('\x1b'));
     }
@@ -484,6 +709,117 @@ mod tests {
             "search Wikipedia for rust",
         );
         assert!(long.lines().all(|l| l.chars().count() <= 20), "{long}");
+    }
+
+    #[test]
+    fn test_command_tokens_keep_quotes() {
+        assert_eq!(
+            command_tokens("du -sh \"Project X\""),
+            ["du", "-sh", "\"Project X\""]
+        );
+        assert_eq!(command_tokens("ls -la src"), ["ls", "-la", "src"]);
+    }
+
+    #[test]
+    fn test_highlight_command() {
+        // Plain: unchanged, no escape codes.
+        assert_eq!(PLAIN.highlight_command("ls -la src"), "ls -la src");
+        let colour = Style {
+            color: true,
+            width: 0,
+            accent: DEFAULT_ACCENT,
+        };
+        let h = colour.highlight_command("ls -la src");
+        // The program is bold, the option is dim; both carry escape codes, the value does not.
+        assert!(h.contains("\x1b[1mls\x1b[0m"), "{h}");
+        assert!(h.contains("\x1b[2m-la\x1b[0m"), "{h}");
+        assert!(h.ends_with("src"), "{h}");
+        // A quoted value stays one token (not split in half).
+        let q = colour.highlight_command("du -sh \"Project X\"");
+        assert!(q.ends_with("\"Project X\""), "{q}");
+    }
+
+    #[test]
+    fn test_proposal_and_tool_call_stay_plain_without_colour() {
+        // The exact plain forms (the contract other tests and pipes rely on) are unchanged.
+        assert_eq!(
+            PLAIN.proposal("ls -la src", "list_files"),
+            "● ls -la src  (list_files)"
+        );
+        assert_eq!(
+            PLAIN.tool_call("Shell", "ls -la src", "lists"),
+            "● Shell(ls -la src)\n  lists"
+        );
+    }
+
+    #[test]
+    fn test_markdown_plain_is_unchanged() {
+        // Colour off: the raw Markdown is returned untouched (pipes stay raw).
+        let src = "# Rust\n\n- **fast** and `safe`\n";
+        assert_eq!(PLAIN.markdown(src, 40), src);
+    }
+
+    #[test]
+    fn test_markdown_renders_with_colour() {
+        let style = Style {
+            color: true,
+            width: 0,
+            accent: DEFAULT_ACCENT,
+        };
+        let out = style.markdown("## Overview\n- a **bold** word and `code`", 0);
+        // The heading keeps its words but drops the `##`, and is bold.
+        assert!(out.contains("Overview"), "{out}");
+        assert!(!out.contains("##"), "{out}");
+        // The bullet becomes `• `, and the markers are gone.
+        assert!(out.contains("• "), "{out}");
+        assert!(!out.contains("**") && !out.contains('`'), "{out}");
+        // The emphasised words carry colour codes.
+        assert!(out.contains("\x1b[1mbold\x1b[0m"), "{out}");
+        assert!(
+            out.contains(&format!("\x1b[{DEFAULT_ACCENT}mcode\x1b[0m")),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn test_markdown_wraps_without_breaking_colour() {
+        let style = Style {
+            color: true,
+            width: 20,
+            accent: DEFAULT_ACCENT,
+        };
+        let out = style.markdown("one two **three four** five six seven eight", 20);
+        // Every line fits once the colour codes are stripped.
+        for line in out.lines() {
+            let visible = strip_ansi(line);
+            assert!(
+                visible.chars().count() <= 20,
+                "{line:?} ({})",
+                visible.chars().count()
+            );
+        }
+        // No escape code is split across a line break.
+        assert!(
+            !out.contains("\x1b[1m\n") && !out.lines().any(|l| l.ends_with('\x1b')),
+            "{out}"
+        );
+    }
+
+    fn strip_ansi(s: &str) -> String {
+        let mut out = String::new();
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for c in chars.by_ref() {
+                    if c == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
     }
 
     #[test]

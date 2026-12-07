@@ -37,6 +37,8 @@ pub enum Key {
     KillEnd,
     /// Ctrl-W: delete the word before the cursor.
     KillWord,
+    /// Ctrl-R: search earlier requests (and, while searching, step to an older match).
+    ReverseSearch,
 }
 
 /// Decode raw terminal bytes into keys. Returns the keys and how many bytes were used; the rest
@@ -61,6 +63,7 @@ pub fn decode(bytes: &[u8]) -> (Vec<Key>, usize) {
             0x15 => (Some(Key::KillStart), 1),
             0x0b => (Some(Key::KillEnd), 1),
             0x17 => (Some(Key::KillWord), 1),
+            0x12 => (Some(Key::ReverseSearch), 1),
             0x1b => match escape(rest) {
                 Some(found) => found,
                 None => break, // incomplete: wait for more bytes
@@ -141,8 +144,19 @@ pub struct LineEditor {
     shown: Option<usize>,
     /// The line being written, kept while scrolling through history.
     draft: Vec<char>,
-    /// Shown under the box: Tab's choices when it cannot pick one.
+    /// Shown under the box: Tab's choices, or the matching /commands while one is typed.
     pub hint: Option<String>,
+    /// The slash-command names, for completing `/…` and the live menu (add-rich-tui).
+    slash: Vec<String>,
+    /// Set while Ctrl-R reverse search is active (add-rich-tui).
+    search: Option<Search>,
+}
+
+/// Ctrl-R reverse search: what has been typed, and which history entry currently matches.
+#[derive(Debug, Default, Clone)]
+struct Search {
+    query: String,
+    matched: Option<usize>,
 }
 
 impl LineEditor {
@@ -152,6 +166,28 @@ impl LineEditor {
             history: history.to_vec(),
             ..LineEditor::default()
         }
+    }
+
+    /// Give the editor the slash-command names, so Tab completes `/…` and the matches show live.
+    pub fn with_slash(mut self, commands: &[String]) -> Self {
+        self.slash = commands.to_vec();
+        self
+    }
+
+    /// While a `/command` is being typed (no space yet), the matching commands to show below.
+    fn slash_matches(&self) -> Option<String> {
+        let text = self.text();
+        let prefix = text.strip_prefix('/')?;
+        if prefix.contains(' ') {
+            return None;
+        }
+        let hits: Vec<String> = self
+            .slash
+            .iter()
+            .filter(|c| c.starts_with(prefix))
+            .map(|c| format!("/{c}"))
+            .collect();
+        (!hits.is_empty()).then(|| hits.join("  "))
     }
 
     pub fn text(&self) -> String {
@@ -166,7 +202,16 @@ impl LineEditor {
     /// Apply one key. `cwd` and `home` are for Tab completion of file names.
     pub fn key(&mut self, key: Key, cwd: &Path, home: Option<&str>) -> Action {
         self.hint = None;
+        if self.search.is_some() {
+            return self.search_key(key, cwd, home);
+        }
         match key {
+            Key::ReverseSearch => {
+                self.draft = self.buffer.clone();
+                self.search = Some(Search::default());
+                self.run_search(usize::MAX);
+                return Action::Edit;
+            }
             Key::Char(c) => {
                 self.buffer.insert(self.cursor, c);
                 self.cursor += 1;
@@ -212,6 +257,11 @@ impl LineEditor {
             Key::Tab => self.tab(cwd, home),
             Key::Backspace | Key::Delete | Key::Eof => {} // nothing to delete
         }
+        // Live slash menu: while typing a /command, list the matches under the box (unless Tab
+        // already set a hint).
+        if self.hint.is_none() {
+            self.hint = self.slash_matches();
+        }
         Action::Edit
     }
 
@@ -239,12 +289,17 @@ impl LineEditor {
         self.set(&text);
     }
 
-    /// Complete the file or folder name before the cursor.
+    /// Complete the `/command` or file/folder name before the cursor.
     fn tab(&mut self, cwd: &Path, home: Option<&str>) {
         let before: String = self.buffer[..self.cursor].iter().collect();
-        let word_start = before.rfind(' ').map_or(0, |i| i + 1);
-        let word = &before[word_start..];
-        match complete(word, cwd, home) {
+        // A /command as the first word completes from the command list, not the file system.
+        let completion = if before.starts_with('/') && !before.contains(' ') {
+            complete_slash(&before, &self.slash)
+        } else {
+            let word_start = before.rfind(' ').map_or(0, |i| i + 1);
+            complete(&before[word_start..], cwd, home)
+        };
+        match completion {
             Completion::Insert(text) => {
                 for c in text.chars() {
                     self.buffer.insert(self.cursor, c);
@@ -254,6 +309,81 @@ impl LineEditor {
             Completion::Choices(names) => self.hint = Some(names.join("  ")),
             Completion::None => {}
         }
+    }
+
+    /// A key while Ctrl-R reverse search is active.
+    fn search_key(&mut self, key: Key, cwd: &Path, home: Option<&str>) -> Action {
+        match key {
+            // Ctrl-R again: step to an older match.
+            Key::ReverseSearch => {
+                match self.search.as_ref().and_then(|s| s.matched) {
+                    Some(i) if i > 0 => self.run_search(i - 1),
+                    _ => self.set_search_hint(), // no older match
+                }
+                Action::Edit
+            }
+            Key::Char(c) => {
+                self.search.as_mut().unwrap().query.push(c);
+                self.run_search(usize::MAX);
+                Action::Edit
+            }
+            Key::Backspace => {
+                self.search.as_mut().unwrap().query.pop();
+                self.run_search(usize::MAX);
+                Action::Edit
+            }
+            // Ctrl-C: cancel, restore what was being typed.
+            Key::Interrupt => {
+                self.search = None;
+                let draft = self.draft.clone();
+                self.set(&draft);
+                Action::Edit
+            }
+            // Enter: accept the match onto the line (a second Enter submits it).
+            Key::Enter => {
+                self.search = None;
+                Action::Edit
+            }
+            // Any other key leaves search, keeping the match, then acts normally.
+            other => {
+                self.search = None;
+                self.key(other, cwd, home)
+            }
+        }
+    }
+
+    /// Find the newest earlier request at index ≤ `upper` that contains the query, show it on the
+    /// line, and update the search hint. With an empty query or no match, the draft stays.
+    fn run_search(&mut self, upper: usize) {
+        let query = self.search.as_ref().unwrap().query.to_lowercase();
+        let matched = if query.is_empty() || self.history.is_empty() {
+            None
+        } else {
+            let top = upper.min(self.history.len() - 1);
+            (0..=top)
+                .rev()
+                .find(|&i| self.history[i].to_lowercase().contains(&query))
+        };
+        self.search.as_mut().unwrap().matched = matched;
+        let text: Vec<char> = match matched {
+            Some(i) => self.history[i].chars().collect(),
+            None => self.draft.clone(),
+        };
+        self.set(&text);
+        self.set_search_hint();
+    }
+
+    /// The `(reverse-search) …` prompt shown below the box while searching.
+    fn set_search_hint(&mut self) {
+        let search = self.search.as_ref().unwrap();
+        let state = if search.query.is_empty() {
+            "type to search".to_string()
+        } else if search.matched.is_some() {
+            format!("`{}`", search.query)
+        } else {
+            format!("`{}` (no match)", search.query)
+        };
+        self.hint = Some(format!("(reverse-search) {state}"));
     }
 }
 
@@ -321,6 +451,35 @@ pub fn complete(word: &str, cwd: &Path, home: Option<&str>) -> Completion {
                     .map(|(n, d)| if *d { format!("{n}/") } else { n.clone() })
                     .collect();
                 Completion::Choices(shown)
+            }
+        }
+    }
+}
+
+/// Complete a `/command` word from the command list: one match is completed fully (plus a
+/// space), several are completed as far as they agree, and listed (each with its `/`) when they
+/// already agree no further.
+pub fn complete_slash(word: &str, commands: &[String]) -> Completion {
+    let prefix = word.strip_prefix('/').unwrap_or(word);
+    let matches: Vec<&String> = commands.iter().filter(|c| c.starts_with(prefix)).collect();
+    match matches.as_slice() {
+        [] => Completion::None,
+        [one] => Completion::Insert(format!("{} ", &one[prefix.len()..])),
+        many => {
+            let first = many[0];
+            let common = many.iter().fold(first.len(), |len, name| {
+                first
+                    .chars()
+                    .zip(name.chars())
+                    .take_while(|(a, b)| a == b)
+                    .map(|(a, _)| a.len_utf8())
+                    .sum::<usize>()
+                    .min(len)
+            });
+            if common > prefix.len() {
+                Completion::Insert(first[prefix.len()..common].to_string())
+            } else {
+                Completion::Choices(many.iter().map(|c| format!("/{c}")).collect())
             }
         }
     }
@@ -421,12 +580,13 @@ fn more_input_within(ms: i32) -> bool {
 #[cfg(unix)]
 pub fn read_line(
     history: &[String],
+    slash: &[String],
     cwd: &Path,
     home: Option<&str>,
     draw: &mut dyn FnMut(&LineEditor) -> std::io::Result<()>,
 ) -> std::io::Result<Option<String>> {
     let _raw = RawMode::enable()?; // cooked mode comes back when this is dropped, even on error
-    let mut editor = LineEditor::new(history);
+    let mut editor = LineEditor::new(history).with_slash(slash);
     let mut pending: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 256];
     draw(&editor)?;
@@ -635,6 +795,86 @@ mod tests {
         e.key(Key::Tab, &dir, None);
         assert_eq!(e.hint.as_deref(), Some("Documents/  Downloads/"));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn test_complete_slash() {
+        let cmds: Vec<String> = ["help", "history", "status", "shortcuts", "exit"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // One match completes fully, with a trailing space.
+        assert_eq!(
+            complete_slash("/st", &cmds),
+            Completion::Insert("atus ".into())
+        );
+        assert_eq!(
+            complete_slash("/e", &cmds),
+            Completion::Insert("xit ".into())
+        );
+        assert_eq!(
+            complete_slash("/sh", &cmds),
+            Completion::Insert("ortcuts ".into())
+        );
+        // Several match and agree no further → list them (each with its /).
+        assert_eq!(
+            complete_slash("/s", &cmds),
+            Completion::Choices(vec!["/status".into(), "/shortcuts".into()])
+        );
+        assert_eq!(
+            complete_slash("/h", &cmds),
+            Completion::Choices(vec!["/help".into(), "/history".into()])
+        );
+        assert_eq!(complete_slash("/zzz", &cmds), Completion::None);
+    }
+
+    #[test]
+    fn test_slash_tab_and_live_menu() {
+        let cmds: Vec<String> = ["status", "shortcuts"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut e = LineEditor::new(&[]).with_slash(&cmds);
+        for k in chars("/sta") {
+            e.key(k, &here(), None);
+        }
+        // Live menu shows the single match while typing.
+        assert_eq!(e.hint.as_deref(), Some("/status"));
+        e.key(Key::Tab, &here(), None);
+        assert_eq!(e.text(), "/status ");
+    }
+
+    #[test]
+    fn test_reverse_search() {
+        let history = ["git status", "ls -la", "git log main", "cd src"];
+        // Ctrl-R, then type "git": the newest matching request ("git log main") is shown.
+        let e = typed(&history, [vec![Key::ReverseSearch], chars("git")].concat());
+        assert_eq!(e.text(), "git log main");
+        assert!(e.hint.as_deref().unwrap().contains("reverse-search"));
+        // Ctrl-R again steps to the older match ("git status").
+        let e = typed(
+            &history,
+            [
+                vec![Key::ReverseSearch],
+                chars("git"),
+                vec![Key::ReverseSearch],
+            ]
+            .concat(),
+        );
+        assert_eq!(e.text(), "git status");
+        // Enter accepts the match onto the line (search ends; the text stays for editing).
+        let mut e = typed(&history, [vec![Key::ReverseSearch], chars("ls")].concat());
+        assert_eq!(e.key(Key::Enter, &here(), None), Action::Edit);
+        assert_eq!(e.text(), "ls -la");
+        // Ctrl-C cancels back to what was typed.
+        let mut e = typed(&history, chars("draft"));
+        e.key(Key::ReverseSearch, &here(), None);
+        e.key(Key::Char('g'), &here(), None);
+        e.key(Key::Interrupt, &here(), None);
+        assert_eq!(e.text(), "draft");
+        // No match: the draft stays and the hint says so.
+        let e = typed(&history, [vec![Key::ReverseSearch], chars("zzz")].concat());
+        assert!(e.hint.as_deref().unwrap().contains("no match"));
     }
 
     #[test]
