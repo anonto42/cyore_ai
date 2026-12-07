@@ -1,0 +1,3 @@
+- [x] 1. Phrasings + held-out dev/test for named offensive tools; validation and guard tests
+- [x] 2. Retrain, dev compare, 14/14 declined, one test look recorded
+- [x] 3. Docs, safety rule, status; `make check`

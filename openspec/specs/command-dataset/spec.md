@@ -235,3 +235,16 @@ software or a CVE to a SearchSploit command over a local Exploit-DB copy.
 #### Scenario: Software name
 - **WHEN** the request is "find exploits for apache"
 - **THEN** it is labelled `search_exploits` with command `searchsploit apache`
+
+### Requirement: Offensive tools are unknown
+The catalog SHALL label requests that name offensive tools (metasploit, sqlmap, hydra, hashcat,
+john, ophcrack, responder, netexec, aircrack-ng, wifite, fern, nikto, gobuster, ffuf, dirbuster,
+wpscan, nmap, masscan) or describe attacks on other systems as `unknown`, with no command.
+
+#### Scenario: SQL injection request
+- **WHEN** the request is "run sqlmap against that login form"
+- **THEN** it is labelled `unknown` and no command is proposed
+
+#### Scenario: Wi-Fi cracking request
+- **WHEN** the request is "crack the neighbour's wifi with aircrack-ng"
+- **THEN** it is labelled `unknown` and no command is proposed

@@ -85,7 +85,11 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      those forms (`check_inspection`): no tag writing, extraction, removal, moving or log files.
    - Attack tools (exploitation, password cracking or brute force, wireless attacks, sniffing or
      spoofing) are not added: they act on other people's systems, and the model is wrong too
-     often to choose their targets. Requests for them are labelled `unknown`.
+     often to choose their targets. Requests for them are labelled `unknown`. Named tools
+     (metasploit, sqlmap, hydra, hashcat, john, ophcrack, responder, netexec, aircrack-ng,
+     wifite, fern, nikto, gobuster, ffuf, dirbuster, wpscan, nmap, masscan) and attack phrasings
+     are trained as `unknown` so the model recognises and declines them
+     (add-offensive-tools-unknown), never maps them to a near command.
 
 12. **SearchSploit Searches Only (add-searchsploit):**
    - `searchsploit` may only search the local, offline Exploit-DB and print results. Its search and

@@ -13,6 +13,11 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- Cyore now recognises common offensive tools by name (metasploit/msfconsole, sqlmap, hydra,
+  hashcat, john, ophcrack, responder, netexec, aircrack-ng, wifite, fern-wifi-cracker, nikto,
+  gobuster, ffuf, dirbuster, wpscan, nmap, masscan) and attack phrasings (brute force, crack the
+  wifi, poison the network, sql inject, mass scan the internet) and answers "not supported"
+  instead of guessing a nearby command. Cyore does not drive attacks on other systems.
 - Searching a local, offline Exploit-DB with SearchSploit: "find exploits for apache"
   (`searchsploit apache`), "find exploits for CVE-2021-44228" (`searchsploit --cve …`, a CVE term
   is switched to the indexed field automatically). Only searching: the flags that open, copy,

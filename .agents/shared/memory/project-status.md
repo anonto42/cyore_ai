@@ -204,6 +204,24 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## Offensive tools → unknown (add-offensive-tools-unknown, 2026-12-07)
+
+- Owner asked to add data for metasploit/msfconsole, sqlmap, hydra, hashcat, john, ophcrack,
+  responder, netexec, aircrack-ng, wifite, fern, nikto, gobuster, ffuf, dirbuster, wpscan, nmap,
+  masscan. Declined to add them as request→attack-command mappings (they act on other systems;
+  inverts Cyore's allowlist/private-only model; low-accuracy target selection is dangerous;
+  mass-scan/credential/wifi attacks out of scope). Owner chose "teach as unknown" (asked).
+- Added 23 named-tool/attack phrasing lines + 8 dev + 8 test sentences to `unknown`. Dropped the
+  "port scan …" phrasing (ScanTool owns that prefix) and reworded dev "nmap a public server" →
+  "run nmap against a public server" (nmap is a ScanTool alias); guard test caught both.
+- 81 intents (unchanged), 24,600 train, 474 dev, 261 test.
+- Dev default pair (transformer→joint): 94.3/91.4 (was 95.1/92.1; more cautious, "proposes a
+  command for" 91.4→90.5 as unknown grew). Live: 14/14 offensive probes declined; legit intact.
+- Test (fourteenth look, report only, 261): transformer→joint 70.1/62.5 (intent crosses 70 for
+  the first time, from better unknown recall), transformer 69.3/57.9, joint→transformer 66.3/61.7.
+  Not a target change; report-only look, no tuning on it.
+- dist cyore 3,622,632 bytes.
+
 ## SearchSploit (add-searchsploit, 2026-12-07)
 
 - Owner pasted SearchSploit docs, asked to add it. It is passive: searches a local offline
