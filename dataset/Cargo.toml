@@ -1,6 +1,6 @@
 [package]
 name = "dataset"
-version = "0.10.0"
+version = "0.10.1"
 edition = "2024"
 # `cargo run -p dataset` (make commands-data, the release workflow) runs the generator;
 # `make human-add` runs the other program with --bin human-add.

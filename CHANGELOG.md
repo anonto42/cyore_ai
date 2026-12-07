@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-07
+
+### Fixed
+- Windows release build: two tests asserted Unix-only behaviour unconditionally — the
+  system-folder save refusal (which targets Unix paths like `/etc`) and that a typed command keeps
+  its exact program (Windows deliberately translates commands, e.g. `getent hosts` → `nslookup`).
+  Both are now scoped to Unix, so the per-OS release build (which runs the tests on Windows) passes.
+  (v0.10.0 was tagged but its release did not publish for this reason.)
+
 ## [0.10.0] - 2026-12-07
 
 ### Security
@@ -340,7 +349,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/anonto42/cyore_ai/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/anonto42/cyore_ai/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/anonto42/cyore_ai/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/anonto42/cyore_ai/compare/v0.7.0...v0.8.0
