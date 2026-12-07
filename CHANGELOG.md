@@ -13,6 +13,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- Searching a local, offline Exploit-DB with SearchSploit: "find exploits for apache"
+  (`searchsploit apache`), "find exploits for CVE-2021-44228" (`searchsploit --cve …`, a CVE term
+  is switched to the indexed field automatically). Only searching: the flags that open, copy,
+  download or update an exploit are refused. `help searchsploit` explains it.
 - Thirteen inspection and defence tools found on Kali Linux (78 kinds of requests): readable text
   in a file (`strings`), hex view (`hexdump -C -n 512`), MD5 (`md5sum`), photo metadata
   (`exiftool`), program headers (`readelf -h`), what is packed inside firmware (`binwalk`), a

@@ -227,3 +227,11 @@ systems as `unknown`.
 #### Scenario: Crack a password
 - **WHEN** the request is "crack this password"
 - **THEN** the dataset labels it `unknown` and no command is proposed
+
+### Requirement: Exploit search
+The catalog SHALL include an intent that maps requests to find known exploits for a piece of
+software or a CVE to a SearchSploit command over a local Exploit-DB copy.
+
+#### Scenario: Software name
+- **WHEN** the request is "find exploits for apache"
+- **THEN** it is labelled `search_exploits` with command `searchsploit apache`

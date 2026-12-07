@@ -18,9 +18,9 @@ cargo run -p dataset -- --help
 | `--seed <N>` | random seed (same seed → byte-identical files) | 42 |
 | `--per-intent <N>` | training examples per intent | 150 |
 
-With the defaults: 80 intents (78 commands, `about_cyore` and `unknown`), 24,300 training
-examples (300 per intent, 600 for `unknown`, which is a catch-all with far more variety), 463
-hand-written development examples, and 250 hand-written test examples. `about_cyore` covers
+With the defaults: 81 intents (79 commands, `about_cyore` and `unknown`), 24,600 training
+examples (300 per intent, 600 for `unknown`, which is a catch-all with far more variety), 466
+hand-written development examples, and 253 hand-written test examples. `about_cyore` covers
 questions about Cyore itself ("what can you do?"); its command `cyore help` is a label the agent
 answers with its help, never a program that runs.
 

@@ -995,6 +995,10 @@ const DATASET_WORDS: &[&str] = &[
     "released",
     // Inspection requests that start with a program's name (add-inspection-tools): "which
     // camera took photo.jpg", "list readable text inside a.out", "last commit details".
+    // Exploit searches that start with "which"/"what" (add-searchsploit): "which exploits
+    // affect apache", "which exploits match CVE-...".
+    "exploits",
+    "exploit",
     "camera",
     "took",
     "shot",
@@ -1241,6 +1245,34 @@ pub fn folder_search(step: &str) -> Option<(String, String)> {
         return None;
     }
     (!text.is_empty()).then(|| (dir.to_string(), text.to_string()))
+}
+
+/// Is `s` a CVE identifier (CVE-YYYY-NNNN, any case)? Used to decide `searchsploit --cve`.
+fn is_cve(s: &str) -> bool {
+    let upper = s.to_ascii_uppercase();
+    let Some(rest) = upper.strip_prefix("CVE-") else {
+        return false;
+    };
+    match rest.split_once('-') {
+        Some((year, num)) => {
+            year.len() == 4
+                && year.bytes().all(|b| b.is_ascii_digit())
+                && !num.is_empty()
+                && num.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => false,
+    }
+}
+
+/// `searchsploit CVE-2021-44228` → `searchsploit --cve CVE-2021-44228`: a CVE id matches entries
+/// best through Exploit-DB's indexed CVE field, not a plain title search. Only when the command is
+/// exactly `searchsploit <one-term>` and that term is a CVE; otherwise None (leave it unchanged).
+fn searchsploit_cve(command: &str) -> Option<String> {
+    let rest = command.strip_prefix("searchsploit ")?;
+    if rest.contains(' ') || rest.starts_with('-') {
+        return None;
+    }
+    is_cve(rest).then(|| format!("searchsploit --cve {rest}"))
 }
 
 /// The folder-search shape as a tool (`folder_search`), so the folder is never lost.
@@ -2042,6 +2074,9 @@ impl Tool for ModelTool {
         // Where the model used a corrected word as a value (a folder name), put back what was typed.
         if let Some(command) = &p.command {
             let command = crate::typo::restore(command, &mut p.slots, &fixes);
+            // "find exploits for CVE-2021-44228" and "find exploits for apache" are worded the
+            // same, so one intent writes `searchsploit <term>`; a CVE term uses the indexed --cve.
+            let command = searchsploit_cve(&command).unwrap_or(command);
             p.command = Some(command);
         }
         // "what can you do?", "how many tools do you have?": the model recognises the question
@@ -2955,6 +2990,25 @@ mod tests {
     /// when they start with a blocked program, which the safety check then refuses.
     /// Uses phrasings and dev sentences only: test sentences are for reporting, not for tuning
     /// the word lists (evaluation.md).
+    #[test]
+    fn test_searchsploit_cve_rewrite() {
+        assert_eq!(
+            searchsploit_cve("searchsploit CVE-2021-44228").as_deref(),
+            Some("searchsploit --cve CVE-2021-44228")
+        );
+        assert_eq!(
+            searchsploit_cve("searchsploit cve-2019-0708").as_deref(),
+            Some("searchsploit --cve cve-2019-0708")
+        );
+        // A software name is left alone, and so is a command that already has an option.
+        assert_eq!(searchsploit_cve("searchsploit apache"), None);
+        assert_eq!(searchsploit_cve("searchsploit --cve CVE-2021-44228"), None);
+        assert_eq!(searchsploit_cve("searchsploit apache struts"), None);
+        assert!(!is_cve("apache"));
+        assert!(!is_cve("CVE-21-1"));
+        assert!(is_cve("CVE-2021-44228"));
+    }
+
     #[test]
     fn test_list_is_not_a_typo_of_last() {
         assert_eq!(corrected_program("list", &["Downloads/"]), None);

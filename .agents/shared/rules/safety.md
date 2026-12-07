@@ -87,6 +87,12 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      spoofing) are not added: they act on other people's systems, and the model is wrong too
      often to choose their targets. Requests for them are labelled `unknown`.
 
-12. **No Secrets in the Repo:**
+12. **SearchSploit Searches Only (add-searchsploit):**
+   - `searchsploit` may only search the local, offline Exploit-DB and print results. Its search and
+     output flags (`-t -e -s -c -w -j --cve --nmap --exclude`) are allowed; the flags that open an
+     exploit in a pager (`-x`), copy or download a file (`-m`, `-p`) or update the database over
+     the network (`-u`) are refused (`check_searchsploit`). No exploit is fetched, opened or run.
+
+13. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

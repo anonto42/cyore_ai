@@ -80,7 +80,7 @@ make commands-data ARGS="--help"            # every option
 | `--seed <N>` | Random seed (same seed = byte-identical files) | `42` |
 | `--per-intent <N>` | Training examples per intent (`unknown` gets twice as many) | `300` |
 
-With the defaults it writes 80 intents (78 commands, `about_cyore` and `unknown`), 24,300 training examples and 250 hand-written test examples. The format of `train.jsonl`, `test.jsonl` and `intents.json` is described in the [Dataset Crate Guide](../dataset/README.md).
+With the defaults it writes 81 intents (79 commands, `about_cyore` and `unknown`), 24,600 training examples and 253 hand-written test examples. The format of `train.jsonl`, `test.jsonl` and `intents.json` is described in the [Dataset Crate Guide](../dataset/README.md).
 
 ---
 

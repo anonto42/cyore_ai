@@ -204,6 +204,24 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (transformer); a dry-run request in 7–12 ms including process start.
 - `make release` and the release workflow now also run train-seq2seq + quantize-seq2seq.
 
+## SearchSploit (add-searchsploit, 2026-12-07)
+
+- Owner pasted SearchSploit docs, asked to add it. It is passive: searches a local offline
+  Exploit-DB copy and prints titles/paths (like whois/shodan recon already present). Added as one
+  intent `search_exploits` → `searchsploit {exploit_term}` (pool = software names + CVE ids).
+- The `--cve` vs plain-search choice is not learnable: "find exploits for apache" and "find
+  exploits for CVE-..." are worded identically. So one intent/template, and the agent rewrites a
+  CVE-shaped term to `searchsploit --cve <id>` (`searchsploit_cve`/`is_cve` in tools.rs). First
+  try with two intents gave `searchsploit --cve apache`; the merge fixed it.
+- Safety `check_searchsploit`: search/output flags only; `-x -m -p -u` (open, copy, download,
+  update) refused. explain + `help searchsploit`; detector learned "exploits"/"exploit".
+- 81 intents, 24,600 train, 466 dev, 253 test.
+- Dev default pair (transformer→joint): 95.1/92.1 (was 94.4/92.2 intent after inspection batch);
+  joint→transformer 95.9/91.8. Live: all 7 probes right (software → plain, CVE → --cve).
+- Test (thirteenth look, report only, 253): transformer→joint 66.4/63.2, joint→transformer
+  68.0/61.7, transformer 64.8/60.5. Target 70% still missed; best command 63.2%.
+- dist cyore 3,608,024 bytes.
+
 ## Inspection tools (add-inspection-tools, 2026-12-07)
 
 - Owner asked for Kali Linux tools. Added 13 read-only inspection/defence intents: file_strings,

@@ -39,8 +39,8 @@ Every command is shown first and runs only after you answer y. help safety",
         keywords: &["requests", "english", "sentences"],
         summary: "asking in plain English",
         text: "Asking in plain English
-What it does: turns a sentence into one of 78 kinds of commands (files, disk, memory, processes,
-  network settings, git, inspection and security checks) and fills in the names you mention.
+What it does: turns a sentence into one of 79 kinds of commands (files, disk, memory, processes,
+  network settings, git, inspection, security checks, exploit search) and fills in the names you mention.
 How it works: a small model built into Cyore reads the sentence (the transformer by default, or
   --brain joint). It never runs anything itself: it only proposes a command.
 Examples:
@@ -52,7 +52,7 @@ Examples:
 Typos: a misspelled word of 6+ letters is read as the known word one letter away
   (\"comands\" → \"commands\"); the reason line says so. Names are never changed.
 If it doesn't work: it says \"not sure\" and lists its best guesses: rephrase, type the command
-  yourself, or try --brain transformer. It cannot do what is not in its 78 kinds (copy, move,
+  yourself, or try --brain transformer. It cannot do what is not in its 79 kinds (copy, move,
   delete, install): those are refused. Say \"what can you do\" for the full list.",
     },
     Topic {
@@ -228,6 +228,20 @@ This machine:
 If a tool is missing: install it (sudo apt install exiftool binwalk lynis clamav).
 Not included on purpose: attack tools (exploits, password cracking, wifi attacks, sniffing).
   Cyore refuses them even when typed.",
+    },
+    Topic {
+        name: "searchsploit",
+        keywords: &["searchsploit", "exploitdb", "edb"],
+        summary: "search a local Exploit-DB copy offline",
+        text: "SearchSploit: find known exploits offline
+  find exploits for apache               → searchsploit apache
+  are there known exploits for samba     → searchsploit samba
+  find exploits for CVE-2021-44228       → searchsploit --cve CVE-2021-44228
+How it works: SearchSploit searches a local, offline copy of Exploit-DB (on Kali, in
+  /usr/share/exploitdb) and prints matching titles and file paths. Cyore only searches: the
+  flags that open an exploit in a pager (-x), copy or download a file (-m, -p) or update the
+  database over the network (-u) are refused. Read or run an exploit yourself, outside Cyore.
+If it is missing: install it (sudo apt install exploitdb). Updating is manual (searchsploit -u).",
     },
     Topic {
         name: "shortcuts",

@@ -62,6 +62,9 @@ pub const ALLOWLIST: &[&str] = &[
     "binwalk",
     "lynis",
     "clamscan",
+    // Offline search of a local Exploit-DB copy (add-searchsploit); only the search forms, never
+    // the flags that open, copy or download an exploit file; see `check_searchsploit`.
+    "searchsploit",
     // Copy and move, never overwriting: `-n` is always added; see `check_copy_move`.
     "cp",
     "mv",
@@ -651,6 +654,72 @@ fn check_inspection(program: &str, args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
+/// `searchsploit` flags that open an exploit in a pager, copy or download a file, or update the
+/// local database: these go beyond searching, so they are refused.
+const SEARCHSPLOIT_ACTIONS: &[&str] = &[
+    "-x",
+    "--examine",
+    "-m",
+    "--mirror",
+    "-p",
+    "--path",
+    "-u",
+    "--update",
+];
+/// `searchsploit` value-less search and output flags Cyore allows.
+const SEARCHSPLOIT_FLAGS: &[&str] = &[
+    "-t", "--title", "-e", "--exact", "-s", "--strict", "-c", "--case", "-w", "--www", "-j",
+    "--json", "--colour", "--color",
+];
+
+/// `searchsploit` may only search the local Exploit-DB and print the results. The search terms
+/// and the `--cve`/`--nmap`/`--exclude` filters are allowed; `SEARCHSPLOIT_ACTIONS` (open, copy,
+/// download, update) and any other option are refused. Cyore's templates only ever write
+/// `searchsploit <terms>` or `searchsploit --cve <id>`; the rest is for commands the user types.
+fn check_searchsploit(args: &[&str]) -> Result<(), Refusal> {
+    if args.is_empty() {
+        return Err(Refusal(
+            "searchsploit needs something to search for, e.g. searchsploit apache".to_string(),
+        ));
+    }
+    let mut i = 0;
+    let mut terms = 0;
+    while i < args.len() {
+        let arg = args[i];
+        if SEARCHSPLOIT_ACTIONS.contains(&arg) {
+            return Err(Refusal(format!(
+                "searchsploit may only search: `{arg}` would open, copy, download or update an exploit"
+            )));
+        }
+        if arg == "--cve" || arg == "--nmap" {
+            i += 2; // the id or file follows; the slot and shell-syntax checks cover it
+            continue;
+        }
+        if arg.starts_with("--exclude") {
+            i += 1;
+            continue;
+        }
+        if arg.starts_with('-') {
+            if !SEARCHSPLOIT_FLAGS.contains(&arg) {
+                return Err(Refusal(format!(
+                    "searchsploit option `{arg}` is not one Cyore allows"
+                )));
+            }
+            i += 1;
+            continue;
+        }
+        terms += 1;
+        i += 1;
+    }
+    let has_filter = args.iter().any(|a| *a == "--cve" || *a == "--nmap");
+    if terms == 0 && !has_filter {
+        return Err(Refusal(
+            "searchsploit needs search terms, a --cve id or an --nmap file".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
@@ -705,6 +774,7 @@ pub fn check(
         "find" => check_find(args)?,
         "git" => check_git(args)?,
         "exiftool" | "binwalk" | "lynis" | "clamscan" => check_inspection(program, args)?,
+        "searchsploit" => check_searchsploit(args)?,
         p if WINDOWS_PROGRAMS.contains(&p) => check_windows(program, args)?,
         _ => {}
     }
@@ -858,6 +928,39 @@ mod tests {
         ] {
             assert!(check(command, &no_slots(), None).is_ok(), "{command}");
         }
+    }
+
+    #[test]
+    fn test_searchsploit_searches_only() {
+        for command in [
+            "searchsploit apache",
+            "searchsploit apache struts",
+            "searchsploit -t openssh",
+            "searchsploit --cve CVE-2021-44228",
+            "searchsploit -j -w samba",
+            "searchsploit --exclude=dos wordpress",
+            "searchsploit --nmap scan.xml",
+        ] {
+            assert!(check(command, &no_slots(), None).is_ok(), "{command}");
+        }
+        for command in [
+            "searchsploit -x 50123",
+            "searchsploit --examine 50123",
+            "searchsploit -m 50123",
+            "searchsploit --mirror 50123",
+            "searchsploit -p 50123",
+            "searchsploit -u",
+            "searchsploit --update",
+        ] {
+            assert!(
+                refused(command, &no_slots()).contains("searchsploit may only search"),
+                "{command}"
+            );
+        }
+        assert!(
+            refused("searchsploit -o out.txt apache", &no_slots()).contains("not one Cyore allows")
+        );
+        assert!(refused("searchsploit", &no_slots()).contains("something to search for"));
     }
 
     #[test]

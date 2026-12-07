@@ -64,6 +64,10 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("clamscan", "scans files for viruses and malware (ClamAV)"),
     ("last", "lists recent logins"),
     ("id", "shows your user id and the groups you are in"),
+    (
+        "searchsploit",
+        "searches a local offline copy of Exploit-DB for known exploits",
+    ),
     ("cp", "copies files"),
     ("mv", "moves or renames files"),
     ("cargo", "builds, tests or runs a Rust project"),
@@ -207,6 +211,22 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ("clamscan", "-r", "go into subfolders too"),
     ("clamscan", "-i", "only list infected files"),
     ("last", "-n", "how many logins (the number after it)"),
+    (
+        "searchsploit",
+        "--cve",
+        "entries for this CVE id (the id after it)",
+    ),
+    (
+        "searchsploit",
+        "-t",
+        "match the exploit title only, not the file path",
+    ),
+    ("searchsploit", "-j", "output as JSON for scripts"),
+    (
+        "searchsploit",
+        "-w",
+        "show exploit-db.com links instead of local paths",
+    ),
     (
         "find",
         "-perm",

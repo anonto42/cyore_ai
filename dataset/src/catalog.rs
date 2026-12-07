@@ -284,6 +284,50 @@ pub const POOLS: &[SlotPool] = &[
         ],
         test: &["htop", "ffmpeg", "go", "zip", "nano", "tmux"],
     },
+    // What to search Exploit-DB for (add-searchsploit): a software name or a CVE id, in one pool,
+    // because the wording ("find exploits for X") is the same for both; the agent switches a
+    // CVE-shaped value to `searchsploit --cve` (`searchsploit_cve`). One token, no spaces.
+    SlotPool {
+        name: "exploit_term",
+        train: &[
+            "apache",
+            "openssh",
+            "wordpress",
+            "samba",
+            "tomcat",
+            "vsftpd",
+            "drupal",
+            "joomla",
+            "struts",
+            "openssl",
+            "proftpd",
+            "smb",
+            "CVE-2021-44228",
+            "CVE-2014-0160",
+            "CVE-2017-0144",
+            "CVE-2019-0708",
+            "CVE-2014-6271",
+            "CVE-2012-1823",
+            "CVE-2018-7600",
+            "CVE-2020-1472",
+            "CVE-2021-26855",
+            "CVE-2016-5195",
+        ],
+        test: &[
+            "jenkins",
+            "phpmyadmin",
+            "webmin",
+            "exim",
+            "magento",
+            "grafana",
+            "CVE-2023-23397",
+            "CVE-2022-30190",
+            "CVE-2015-1635",
+            "CVE-2010-2568",
+            "CVE-2007-2447",
+            "CVE-2013-2028",
+        ],
+    },
 ];
 
 pub const ALLOWLIST: &[&str] = &[
@@ -335,6 +379,8 @@ pub const ALLOWLIST: &[&str] = &[
     "clamscan",
     "last",
     "id",
+    // Offline search of a local Exploit-DB copy (add-searchsploit); search only.
+    "searchsploit",
     // Not a program that runs: `cyore help` is the answer for `about_cyore` ("what can you do?"),
     // which the agent shows itself (add-model-knowledge).
     "cyore",
@@ -2389,6 +2435,41 @@ pub const INTENTS: &[Intent] = &[
             "show active connections",
             "which programs are using the internet",
             "what is my computer connected to",
+        ],
+    },
+    // ----- Searching for known exploits (add-searchsploit) -----
+    // SearchSploit reads a local, offline copy of Exploit-DB and prints matching titles and
+    // paths. It only searches here: the flags that open, copy or download an exploit file
+    // (`-x`, `-m`, `-p`, `-u`) are refused by `check_searchsploit`.
+    // ----- Searching for known exploits (add-searchsploit) -----
+    // SearchSploit reads a local, offline copy of Exploit-DB and prints matching titles and
+    // paths. It only searches here: the flags that open, copy or download an exploit file
+    // (`-x`, `-m`, `-p`, `-u`) are refused by `check_searchsploit`. One intent covers both a
+    // software name and a CVE id, because the wording is the same; the agent switches a CVE value
+    // to `searchsploit --cve` (`searchsploit_cve` in tools.rs).
+    Intent {
+        name: "search_exploits",
+        command: Some("searchsploit {exploit_term}"),
+        phrasings: &[
+            "do: (find|look up|get [me]|dig up|search for) [any] [(known|public|existing)] exploits for {exploit_term}",
+            "do: search for [any] [(known|public)] exploits (affecting|against) {exploit_term}",
+            "ask: (are there|is there) (any|an) [(known|public)] exploits? for {exploit_term}",
+            "ask: (which|what) exploits (exist for|affect|target|are there for|are known for|match|are mapped to) {exploit_term}",
+            "ask: does {exploit_term} (have|got) (any|a known|a public) (exploit|exploits|vulnerability)",
+            "ask: is {exploit_term} (vulnerable|exploitable|known to be vulnerable)",
+            "do: (check|look) [for] exploits (for|against|affecting) {exploit_term}",
+            "do: (look up|search for|check|find) {exploit_term} in (exploit-db|exploitdb|searchsploit)",
+            "[any] [(known|public)] exploits for {exploit_term}",
+        ],
+        tests: &[
+            "see whether exploit-db lists anything for {exploit_term}",
+            "pull up public exploits targeting {exploit_term}",
+            "has anyone published an exploit for {exploit_term}",
+        ],
+        dev: &[
+            "find exploits for {exploit_term}",
+            "are there known exploits for {exploit_term}",
+            "which exploits affect {exploit_term}",
         ],
     },
     // ----- About Cyore itself -----
