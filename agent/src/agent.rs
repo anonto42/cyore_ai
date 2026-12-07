@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::memory::{Entry, Memory, Outcome};
-use crate::notes::{GraphTool, NoteStore, RecallTool, RememberTool};
+use crate::notes::{GraphTool, NoteStore, RecallTool, RememberTool, SessionTool};
 use crate::runner::{Captured, RunOutcome, Runner};
 use crate::safety::{CheckedCommand, check_with};
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
@@ -413,6 +413,11 @@ impl<'r> Agent<'r> {
                 notes: notes.clone(),
             }),
             Box::new(RecallTool {
+                notes: notes.clone(),
+            }),
+            // "session start kernels": group what you remember into a research session
+            // (add-deeper-research); the graph then draws each session in its own colour.
+            Box::new(SessionTool {
                 notes: notes.clone(),
             }),
             // "graph": write the notebook as an interactive HTML graph to open in a browser.

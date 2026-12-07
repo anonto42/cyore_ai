@@ -151,18 +151,33 @@ pub enum ReportSize {
 }
 
 impl ReportSize {
-    /// (summary sentences, key facts, section names) for this size.
-    fn limits(self) -> (usize, usize, usize) {
+    /// (summary sentences, key facts, section names, read-more topics) for this size.
+    fn limits(self) -> (usize, usize, usize, usize) {
         match self {
-            ReportSize::Short => (3, 4, 6),
-            ReportSize::Normal => (5, 8, 12),
-            ReportSize::Detailed => (9, 14, 24),
+            ReportSize::Short => (3, 4, 6, 4),
+            ReportSize::Normal => (5, 8, 12, 6),
+            ReportSize::Detailed => (9, 14, 24, 10),
         }
     }
 }
 
+/// Section headings that are navigation or references, not article content, so they are left out of
+/// the report's "In the article" list.
+const NAV_SECTIONS: &[&str] = &[
+    "see also",
+    "references",
+    "notes",
+    "citations",
+    "sources",
+    "bibliography",
+    "external links",
+    "further reading",
+    "footnotes",
+    "works cited",
+];
+
 pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> String {
-    let (n_sentences, n_facts, n_sections) = size.limits();
+    let (n_sentences, n_facts, n_sections, n_read_more) = size.limits();
     let mut facts: Vec<String> = Vec::new();
     let mut sections: Vec<String> = Vec::new();
     let mut lead: Vec<String> = Vec::new(); // paragraphs before the first section
@@ -191,7 +206,11 @@ pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> 
                 .replace(['*', '_'], "")
                 .trim()
                 .to_string();
-            if !heading.is_empty() && sections.len() < n_sections {
+            // Navigation and reference sections ("See also", "References", …) are not content.
+            if !heading.is_empty()
+                && sections.len() < n_sections
+                && !NAV_SECTIONS.contains(&heading.to_lowercase().as_str())
+            {
                 sections.push(heading);
             }
             continue;
@@ -263,10 +282,91 @@ pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> 
     if !sections.is_empty() {
         out.push_str(&format!("\nIn the article\n  {}\n", sections.join(" · ")));
     }
+    // A trail to follow: the next topics to research (add-deeper-research). Each can be the subject
+    // of its own `research <topic>`, and a research session keeps the findings together.
+    let more = read_more(markdown, &title, n_read_more);
+    if !more.is_empty() {
+        out.push_str(&format!("\nRead more\n  {}\n", more.join(" · ")));
+    }
     out.push_str(&format!(
         "\nSource: {url}\n(Wikipedia, read with Lightpanda; only the first 20 KB of the page. Made by Cyore's own summary, no AI.)\n"
     ));
     out
+}
+
+/// The article's most-referenced other Wikipedia topics, for a "Read more" trail: every internal
+/// `/wiki/…` link, keyed by the page it points at (so the subject's own page and non-article
+/// namespace pages are left out and two links to the same page count once), the top `n` returned
+/// most-referenced first (ties keep the order they appear in the article). The link text is shown.
+fn read_more(markdown: &str, title: &str, n: usize) -> Vec<String> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let subject = title.replace(' ', "_").to_lowercase();
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut label: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut order: Vec<String> = Vec::new(); // target pages, in first-seen order
+    for (text, url) in wiki_links(markdown) {
+        let Some(target) = article_target(&url) else {
+            continue;
+        };
+        let key = target.to_lowercase();
+        if key == subject {
+            continue; // a link back to the subject's own page
+        }
+        let topic = unescape(&text).trim().to_string();
+        // Skip stray link text (a lone letter, a number, a fragment).
+        if topic.chars().count() < 2 || !topic.chars().next().is_some_and(|c| c.is_alphabetic()) {
+            continue;
+        }
+        if !counts.contains_key(&key) {
+            order.push(key.clone());
+            label.insert(key.clone(), topic);
+        }
+        *counts.entry(key).or_insert(0) += 1;
+    }
+    // Stable sort by count: ties keep first-seen (article) order.
+    order.sort_by(|a, b| counts[b].cmp(&counts[a]));
+    order
+        .into_iter()
+        .map(|k| label[&k].clone())
+        .take(n)
+        .collect()
+}
+
+/// Every `[text](url)` link in the Markdown as a `(text, url)` pair (images `![…](…)` skipped).
+fn wiki_links(text: &str) -> Vec<(String, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let escaped = i > 0 && chars[i - 1] == '\\';
+        let image = i > 0 && chars[i - 1] == '!';
+        if chars[i] == '['
+            && !escaped
+            && !image
+            && let Some(close) = matching(&chars, i, '[', ']')
+            && chars.get(close + 1) == Some(&'(')
+            && let Some(end) = matching(&chars, close + 1, '(', ')')
+        {
+            let link_text: String = chars[i + 1..close].iter().collect();
+            let url: String = chars[close + 2..end].iter().collect();
+            out.push((link_text, url));
+            i = end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The Wikipedia article a URL points at (the page name after `/wiki/`), or `None` when it is not an
+/// article link: a File / Category / Help / Template / Portal / Special / Talk … namespace page (a
+/// `:` in the name), the main page, or not a `/wiki/` link at all.
+fn article_target(url: &str) -> Option<String> {
+    let idx = url.find("/wiki/")?;
+    let title = url[idx + 6..].split(['#', '?']).next().unwrap_or("");
+    (!title.is_empty() && !title.contains(':') && title != "Main_Page").then(|| title.to_string())
 }
 
 /// Is this sentence (or paragraph) one of the notes above an article rather than content?
@@ -635,6 +735,64 @@ Rust supports multiple programming paradigms and its memory safety model is enfo
         // A search page without an article says so.
         let empty = make_report("| a |\n", "zzqx", "u", ReportSize::Normal);
         assert!(empty.contains("no single article for \"zzqx\""), "{empty}");
+    }
+
+    #[test]
+    fn test_read_more_and_nav_sections() {
+        let w = |t: &str| format!("https://en.wikipedia.org/wiki/{t}");
+        let page = format!(
+            "**Rust** is a programming language designed by [Graydon Hoare]({moz}).\n\n\
+It draws on [functional programming]({fp}) and [functional programming]({fp}) ideas, and on [C++]({cpp}).\n\
+The [Rust Foundation]({self_link}) stewards it. See the [logo]({file}) and the [category]({cat}).\n\n\
+## Design\n\nMore about [C++]({cpp}) here.\n\
+## See also\n## References\n## External links\n",
+            moz = w("Graydon_Hoare"),
+            fp = w("Functional_programming"),
+            cpp = w("C%2B%2B"),
+            self_link = w("Rust"),
+            file = w("File:Rust_logo.svg"),
+            cat = w("Category:Programming_languages"),
+        );
+        let report = make_report(&page, "Rust", "u", ReportSize::Normal);
+        // Navigation sections are not listed as content; the real one is.
+        assert!(report.contains("In the article\n  Design"), "{report}");
+        assert!(
+            !report.contains("See also") && !report.contains("References"),
+            "{report}"
+        );
+        // Read more: most-referenced first (C++ twice, functional programming twice but seen
+        // later), the subject ("Rust") and namespace pages (File:, Category:) left out.
+        let more_line = report
+            .lines()
+            .skip_while(|l| l.trim() != "Read more")
+            .nth(1)
+            .unwrap_or("");
+        assert!(more_line.contains("C++"), "{report}");
+        // The link text is shown verbatim (lowercase mid-sentence, as Wikipedia writes it).
+        assert!(more_line.contains("functional programming"), "{report}");
+        assert!(more_line.contains("Graydon Hoare"), "{report}");
+        // "Rust Foundation" links to /wiki/Rust (the subject's own page), so it is left out.
+        assert!(
+            !more_line.contains("Rust Foundation"),
+            "self link excluded: {report}"
+        );
+        // File: and Category: namespace pages are left out.
+        assert!(
+            !more_line.contains("logo") && !more_line.contains("category"),
+            "namespace pages excluded: {report}"
+        );
+        // Most-referenced first: C++ (2) before Graydon Hoare (1).
+        let ci = more_line.find("C++").unwrap();
+        let gi = more_line.find("Graydon Hoare").unwrap();
+        assert!(ci < gi, "most-referenced first: {more_line}");
+        // No internal links → no Read more section.
+        let plain = make_report(
+            "**Zorp** is a made-up thing with at least twelve words in its first sentence here.\n",
+            "Zorp",
+            "u",
+            ReportSize::Normal,
+        );
+        assert!(!plain.contains("Read more"), "{plain}");
     }
 
     /// Try a report on a saved page: `CYORE_PAGE=page.md cargo test -p agent report_on_page --

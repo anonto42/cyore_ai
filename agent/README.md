@@ -289,7 +289,7 @@ Run this? (y/n) y
 | You type | What it does |
 |---|---|
 | `web <words>` or `search the web for <words>` | searches English Wikipedia (about 1–2 s) |
-| `give me a report about black holes`, `search about "rust" and give me a report`, `write a report on X`, `research X` | a **report** from the Wikipedia article, made by Cyore's own code (no AI): the article's first sentence plus its most important sentences (each scored by how often its meaningful words appear in the article, the subject's own name not counted, the opening paragraphs favoured), key facts from the info box, the section headings, and the source (`webtext::make_report`) |
+| `give me a report about black holes`, `search about "rust" and give me a report`, `write a report on X`, `research X` | a **report** from the Wikipedia article, made by Cyore's own code (no AI): the article's first sentence plus its most important sentences (each scored by how often its meaningful words appear in the article, the subject's own name not counted, the opening paragraphs favoured), key facts from the info box, the content section headings (navigation/reference sections left out), a **"Read more"** list of the article's most-referenced other Wikipedia topics to research next, and the source (`webtext::make_report`) |
 | questions about the world: `who was Napoleon`, `tell me about black holes`, `what is the capital of France` | the same search, when the subject starts with a word the model never saw or the model has no command; "what is the date" or "what is in src" stay local (a test checks every dataset sentence). "what is python" gives `pgrep` (python is a program name it knows): say `web python` |
 | plain English with a web word: `search rust on the web`, `look up Alan Turing online`, `search wikipedia for X`, `google X` | the same search (a search verb + web, internet, online, wikipedia or google; without a web word, "search src for TODO" stays a local search) |
 | `web open <url>` | reads one `http(s)` page |
@@ -483,6 +483,36 @@ cyore> graph
 - `graph <file>` chooses the name (default `cyore-research.html` in the current folder); an existing
   file is never overwritten (a number is added), and nothing is written in `--dry-run`. The note
   text is embedded as data (JSON-encoded, read with `textContent`), never executed.
+- Notes are **grouped by research session** (below): each session's notes are drawn in their own
+  colour, with a small legend.
+
+## Research sessions (`session`)
+
+Research is rarely one page. A **session** groups what you find while chasing one question, so the
+graph draws it as a connected cluster and you can list a session's findings on their own:
+
+```
+cyore> session start kernels
+  Research session "kernels" started. What you "remember" now joins it; "session end" when done.
+cyore> research linux kernel
+  … a report, ending with "Read more: Monolithic kernel · Unix · GNU …" …
+cyore> remember linux
+  Saved to memory: "linux" (session: kernels). Try "recall linux" later.
+cyore> session
+  Research session "kernels" — 1 note(s):
+    linux  (2026-12-07)
+cyore> session end
+  Research session "kernels" ended.
+```
+
+- `session start <name>` begins a session; everything you `remember` until `session end` is tagged
+  with it (and keeps the tag on disk).
+- `session` shows the active session and its findings, or — when none is active — lists every past
+  session with how many notes each holds.
+- **Deeper, multi-source research.** Every report ends with a **"Read more"** list: the article's
+  most-referenced other Wikipedia topics. Follow one with `research <topic>`, keep a session open,
+  and the pages you gather link up in the graph. Cyore never fetches on its own — each page is still
+  shown and needs `y` — so a session is how one question becomes many connected notes, safely.
 
 ## Values with spaces
 

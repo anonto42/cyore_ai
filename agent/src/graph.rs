@@ -13,10 +13,11 @@ pub fn html(nodes: &[&Note], edges: &[(usize, usize)]) -> String {
         .iter()
         .map(|n| {
             format!(
-                "{{\"title\":{},\"date\":{},\"source\":{},\"body\":{}}}",
+                "{{\"title\":{},\"date\":{},\"source\":{},\"session\":{},\"body\":{}}}",
                 json_string(&n.title),
                 json_string(&n.date),
                 json_string(&n.source),
+                json_string(&n.session),
                 json_string(&n.body),
             )
         })
@@ -93,12 +94,16 @@ const TEMPLATE: &str = r###"<!DOCTYPE html>
   #close:hover { color:var(--text); }
   #bar { position:absolute; left:16px; top:14px; color:var(--dim); z-index:5; }
   #bar b { color:var(--accent); }
+  #legend { position:absolute; left:16px; top:40px; color:var(--dim); z-index:5; font-size:12px; }
+  #legend .lg { display:flex; align-items:center; gap:6px; margin-top:3px; }
+  #legend .dot { width:10px; height:10px; border-radius:3px; display:inline-block; }
   #hint { position:absolute; left:16px; bottom:14px; color:var(--dim); z-index:5; }
   #empty { position:absolute; inset:0; display:grid; place-items:center; color:var(--dim); }
 </style>
 </head>
 <body>
 <div id="bar"><b>Cyore</b> research · <span id="count"></span></div>
+<div id="legend" hidden></div>
 <div id="viewport">
   <div id="world">
     <svg id="edges"></svg>
@@ -121,6 +126,30 @@ const viewport = document.getElementById('viewport');
 document.getElementById('count').textContent = NOTES.length + (NOTES.length===1?' note':' notes');
 if (NOTES.length === 0) { document.getElementById('empty').hidden = false; }
 
+// One colour per research session (add-deeper-research), so a session's notes read as a cluster.
+const SESSION_HUES = {};
+let sessionCount = 0;
+NOTES.forEach(n => {
+  if (n.session && !(n.session in SESSION_HUES)) {
+    SESSION_HUES[n.session] = (sessionCount++ * 67) % 360;
+  }
+});
+function sessionColor(s) { return (s in SESSION_HUES) ? `hsl(${SESSION_HUES[s]} 60% 58%)` : null; }
+// A legend of the sessions, top-right under the bar.
+(function legend() {
+  const names = Object.keys(SESSION_HUES);
+  if (!names.length) return;
+  const box = document.getElementById('legend');
+  names.forEach(s => {
+    const row = document.createElement('div'); row.className = 'lg';
+    const dot = document.createElement('span'); dot.className = 'dot';
+    dot.style.background = sessionColor(s);
+    const label = document.createElement('span'); label.textContent = s;
+    row.append(dot, label); box.appendChild(row);
+  });
+  box.hidden = false;
+})();
+
 // Circle layout: spread the nodes around a ring sized to how many there are.
 const NW = 150, NH = 54;
 const R = Math.max(220, NOTES.length * 34);
@@ -133,8 +162,11 @@ NOTES.forEach((n, i) => {
 const els = NOTES.map((n, i) => {
   const el = document.createElement('div');
   el.className = 'node';
+  const col = sessionColor(n.session);
+  if (col) { el.style.borderColor = col; el.style.borderLeftWidth = '4px'; }
   const t = document.createElement('div'); t.className = 't'; t.textContent = n.title;
-  const d = document.createElement('div'); d.className = 'd'; d.textContent = n.date;
+  const d = document.createElement('div'); d.className = 'd';
+  d.textContent = n.session ? n.date + ' · ' + n.session : n.date;
   el.append(t, d);
   world.appendChild(el);
   place(el, n);
@@ -203,7 +235,8 @@ const panel = document.getElementById('panel');
 function openPanel(i) {
   const n = NOTES[i];
   document.getElementById('p-title').textContent = n.title;
-  const meta = document.getElementById('p-meta'); meta.textContent = n.date + '  ';
+  const meta = document.getElementById('p-meta');
+  meta.textContent = n.session ? n.date + ' · ' + n.session + '  ' : n.date + '  ';
   if (n.source) {
     const a = document.createElement('a'); a.href = n.source; a.textContent = n.source;
     a.target = '_blank'; a.rel = 'noopener noreferrer'; meta.append('· '); meta.append(a);
@@ -225,11 +258,16 @@ mod tests {
     use std::time::SystemTime;
 
     fn note(title: &str, body: &str, source: &str) -> Note {
+        note_in(title, body, source, "")
+    }
+
+    fn note_in(title: &str, body: &str, source: &str, session: &str) -> Note {
         Note {
             title: title.into(),
             date: "2026-12-07".into(),
             source: source.into(),
             body: body.into(),
+            session: session.into(),
             path: None,
             saved_at: SystemTime::UNIX_EPOCH,
         }
@@ -281,5 +319,17 @@ mod tests {
         let page = html(&[], &[]);
         assert!(page.contains("notebook is empty") || page.contains("NOTES = []"));
         assert!(!page.contains("/*NOTES*/"));
+    }
+
+    #[test]
+    fn test_session_is_embedded_and_coloured() {
+        let a = note_in("linux", "the kernel", "", "kernels");
+        let b = note("cooking", "a recipe", "");
+        let page = html(&[&a, &b], &[]);
+        // The session is embedded as data and the colour-by-session code is present.
+        assert!(page.contains("\"session\":\"kernels\""), "{page}");
+        assert!(page.contains("SESSION_HUES"), "colours notes by session");
+        // The note with no session carries an empty one, not a missing field.
+        assert!(page.contains("\"session\":\"\""), "{page}");
     }
 }

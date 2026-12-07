@@ -70,6 +70,8 @@ pub const RESERVED_PREFIXES: &[&str] = &[
     "remember",
     "recall",
     "graph",
+    "session",
+    "sessions",
 ];
 
 const TEACH_USAGE: &str = "Usage: \"teach <phrase> = <command>\", e.g. teach deploy site = git push origin main, or with a value: teach backup {file} = cp {file} backup/. \"forget <phrase>\" removes one; \"shortcuts\" lists them.";

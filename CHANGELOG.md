@@ -13,6 +13,13 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   before; now they are refused outright.
 
 ### Added
+- Deeper research — follow a trail across pages, and group it into sessions. Reports now end with a
+  "Read more" list of the article's most-referenced other Wikipedia topics, so one report leads to
+  the next (`research <topic>`); navigation sections ("See also", "References", …) are no longer
+  listed as content. `session start <name>` begins a research session: what you `remember` while it
+  is active is tagged with it, `session` shows the session (or lists past ones), `session end`
+  finishes it, and the graph draws each session in its own colour. Standard library only; the brain
+  and the binary are unchanged.
 - See your research as a graph. `graph` writes the notebook as one self-contained, interactive
   HTML file you open in any browser — a node per note, an edge between notes that share a subject,
   drag to move, scroll to zoom, drag the background to pan, click a node to read it. No server, no

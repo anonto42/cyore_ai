@@ -12,7 +12,7 @@
 // run (but notes still live for the session so `recall` works), and a bound on how much is kept.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -34,6 +34,8 @@ pub struct Note {
     /// Where the text came from, if known (a Wikipedia URL); empty otherwise.
     pub source: String,
     pub body: String,
+    /// The research session it was saved under, if any (add-deeper-research); empty otherwise.
+    pub session: String,
     /// The file on disk (none for an in-memory note, e.g. a dry run or tests without a folder).
     pub path: Option<PathBuf>,
     /// When it was saved, for ordering and pruning.
@@ -49,6 +51,9 @@ pub struct NoteStore {
     dir: Option<PathBuf>,
     /// False in dry-run mode: notes work for the session but are never written.
     save: bool,
+    /// The active research session (add-deeper-research); notes saved while it is set are tagged
+    /// with it. `None` once ended or never started.
+    current_session: Option<String>,
 }
 
 impl NoteStore {
@@ -73,7 +78,12 @@ impl NoteStore {
             }
         }
         notes.sort_by_key(|a| a.saved_at);
-        NoteStore { notes, dir, save }
+        NoteStore {
+            notes,
+            dir,
+            save,
+            current_session: None,
+        }
     }
 
     /// Is a save written to disk? False in a dry run or with no folder.
@@ -100,6 +110,7 @@ impl NoteStore {
             date: ymd(now),
             source: source.to_string(),
             body: body.to_string(),
+            session: self.current_session.clone().unwrap_or_default(),
             path: None,
             saved_at: now,
         };
@@ -157,6 +168,50 @@ impl NoteStore {
         // Best score first; ties broken by recency (newest first).
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.saved_at.cmp(&a.1.saved_at)));
         scored.into_iter().map(|(_, n)| n).collect()
+    }
+
+    /// Begin a research session: notes remembered from now on are tagged with `name`
+    /// (add-deeper-research). A blank name does nothing.
+    pub fn start_session(&mut self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() {
+            self.current_session = Some(name.to_string());
+        }
+    }
+
+    /// End the current session (notes remembered afterwards have none).
+    pub fn end_session(&mut self) {
+        self.current_session = None;
+    }
+
+    /// The active session, if any.
+    pub fn current_session(&self) -> Option<&str> {
+        self.current_session.as_deref()
+    }
+
+    /// The notes saved under `session`, newest first.
+    pub fn session_notes(&self, session: &str) -> Vec<&Note> {
+        self.notes
+            .iter()
+            .rev()
+            .filter(|n| n.session == session)
+            .collect()
+    }
+
+    /// Every session that has notes, each with how many, most notes first (ties by name).
+    pub fn sessions(&self) -> Vec<(String, usize)> {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for note in &self.notes {
+            if !note.session.is_empty() {
+                *counts.entry(note.session.as_str()).or_default() += 1;
+            }
+        }
+        let mut out: Vec<(String, usize)> = counts
+            .into_iter()
+            .map(|(s, c)| (s.to_string(), c))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
     }
 
     /// Write the most recently added note to its file. Atomic: temp file then rename.
@@ -294,6 +349,9 @@ fn render_note(note: &Note) -> String {
     if !note.source.is_empty() {
         text.push_str(&format!("source: {}\n", note.source));
     }
+    if !note.session.is_empty() {
+        text.push_str(&format!("session: {}\n", note.session));
+    }
     text.push('\n');
     text.push_str(note.body.trim_end());
     text.push('\n');
@@ -305,6 +363,7 @@ fn parse_note(text: &str, path: PathBuf, saved_at: SystemTime) -> Note {
     let mut title = slug_to_title(&path);
     let mut date = ymd(saved_at);
     let mut source = String::new();
+    let mut session = String::new();
     let mut lines = text.lines();
     if let Some(first) = lines.next()
         && let Some(t) = first.strip_prefix("# ")
@@ -323,6 +382,8 @@ fn parse_note(text: &str, path: PathBuf, saved_at: SystemTime) -> Note {
             date = v.trim().to_string();
         } else if let Some(v) = line.strip_prefix("source:") {
             source = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("session:") {
+            session = v.trim().to_string();
         } else {
             // No blank line after the header: treat the rest as body.
             in_body = true;
@@ -334,6 +395,7 @@ fn parse_note(text: &str, path: PathBuf, saved_at: SystemTime) -> Note {
         date,
         source,
         body: body_lines.join("\n").trim().to_string(),
+        session,
         path: Some(path),
         saved_at,
     }
@@ -403,12 +465,17 @@ impl Tool for RememberTool {
         }
         let mut store = self.notes.borrow_mut();
         let saves = store.saves();
+        // If a research session is active, say which one the note joined (add-deeper-research).
+        let in_session = store
+            .current_session()
+            .map(|s| format!(" (session: {s})"))
+            .unwrap_or_default();
         match store.remember(title, body, "") {
             Ok(()) if saves => Decision::Say(format!(
-                "Saved to memory: \"{title}\". Try \"recall {title}\" later."
+                "Saved to memory: \"{title}\"{in_session}. Try \"recall {title}\" later."
             )),
             Ok(()) => Decision::Say(format!(
-                "Noted \"{title}\" for this session (dry run — not saved to disk)."
+                "Noted \"{title}\"{in_session} for this session (dry run — not saved to disk)."
             )),
             Err(e) => Decision::Say(format!("Could not save that note: {e}")),
         }
@@ -540,6 +607,93 @@ impl Tool for GraphTool {
     }
 }
 
+const SESSION_USAGE: &str = "Usage: \"session start <name>\" to begin a research session (notes you remember join it), \"session end\" to finish, \"session\" to see it.";
+
+/// `session [start <name>|end]`: group a line of research (add-deeper-research). With no argument,
+/// it shows the current session and its findings, or lists every session when none is active.
+pub struct SessionTool {
+    pub notes: SharedNotes,
+}
+
+impl Tool for SessionTool {
+    fn name(&self) -> &str {
+        "session"
+    }
+    fn help(&self) -> &str {
+        "session start <name> / session end / session: group what you remember into a research session"
+    }
+    fn claims(&self, step: &str) -> bool {
+        after_prefix(step.trim(), "session").is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let arg = after_prefix(step.trim(), "session")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let lower = arg.to_ascii_lowercase();
+        // "session start <name>" / "session <name>": begin.
+        if let Some(name) = after_prefix(&arg, "start").or_else(|| {
+            // Bare "session <name>" (not "end") also starts it.
+            (!arg.is_empty() && lower != "end" && lower != "stop" && lower != "list")
+                .then_some(arg.as_str())
+        }) {
+            let name = name.trim();
+            if name.is_empty() {
+                return Decision::Say(SESSION_USAGE.to_string());
+            }
+            self.notes.borrow_mut().start_session(name);
+            return Decision::Say(format!(
+                "Research session \"{name}\" started. What you \"remember\" now joins it; \"session end\" when done."
+            ));
+        }
+        // "session end" / "session stop": finish.
+        if lower == "end" || lower == "stop" {
+            let mut store = self.notes.borrow_mut();
+            return match store.current_session().map(str::to_string) {
+                Some(name) => {
+                    store.end_session();
+                    Decision::Say(format!("Research session \"{name}\" ended."))
+                }
+                None => Decision::Say("No research session is active.".to_string()),
+            };
+        }
+        // "session": show the current one and its findings, or list all sessions.
+        let store = self.notes.borrow();
+        if let Some(name) = store.current_session() {
+            let notes = store.session_notes(name);
+            if notes.is_empty() {
+                return Decision::Say(format!(
+                    "Research session \"{name}\" is active — nothing remembered yet. Save with \"remember <title>\"."
+                ));
+            }
+            let lines: Vec<String> = notes
+                .iter()
+                .map(|n| format!("  {}  ({})", n.title, n.date))
+                .collect();
+            return Decision::Say(format!(
+                "Research session \"{name}\" — {} note(s):\n{}",
+                notes.len(),
+                lines.join("\n")
+            ));
+        }
+        let sessions = store.sessions();
+        if sessions.is_empty() {
+            return Decision::Say(
+                "No research session is active and none has notes. Start one with \"session start <name>\"."
+                    .to_string(),
+            );
+        }
+        let lines: Vec<String> = sessions
+            .iter()
+            .map(|(name, count)| format!("  {name}  ({count} note(s))"))
+            .collect();
+        Decision::Say(format!(
+            "No session is active. Past sessions:\n{}\nStart one with \"session start <name>\".",
+            lines.join("\n")
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,6 +797,69 @@ mod tests {
             "cargo shares the subject, cooking does not"
         );
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_session_tags_notes_and_persists() {
+        let dir = temp_dir("session");
+        {
+            let mut store = NoteStore::load(Some(dir.clone()), true);
+            store.start_session("kernels");
+            store.remember("linux", "the kernel", "").unwrap();
+            store.remember("bsd", "another kernel", "").unwrap();
+            store.end_session();
+            store.remember("cooking", "a recipe", "").unwrap();
+            // Two notes under the session, one under none.
+            assert_eq!(store.session_notes("kernels").len(), 2);
+            assert_eq!(store.sessions(), [("kernels".to_string(), 2)]);
+            assert!(store.current_session().is_none());
+        }
+        // The session tag survives a reload from disk.
+        let store = NoteStore::load(Some(dir.clone()), true);
+        let linux = store.notes().find(|n| n.title == "linux").unwrap();
+        assert_eq!(linux.session, "kernels");
+        let cooking = store.notes().find(|n| n.title == "cooking").unwrap();
+        assert_eq!(cooking.session, "");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_session_tool_start_show_end() {
+        let notes = Rc::new(RefCell::new(NoteStore::load(None, false)));
+        let tool = SessionTool {
+            notes: notes.clone(),
+        };
+        let remember = RememberTool {
+            notes: notes.clone(),
+        };
+        let mut memory = Memory::default();
+        memory.set_last_output("something to save".to_string(), std::path::Path::new("."));
+        // No session yet.
+        match tool.decide("session", &memory) {
+            Decision::Say(s) => assert!(s.contains("No research session is active"), "{s}"),
+            _ => panic!("expected Say"),
+        }
+        // Start one, remember under it.
+        let _ = tool.decide("session start kernels", &memory);
+        assert_eq!(notes.borrow().current_session(), Some("kernels"));
+        match remember.decide("remember linux", &memory) {
+            Decision::Say(s) => assert!(s.contains("session: kernels"), "{s}"),
+            _ => panic!("expected Say"),
+        }
+        // "session" now shows the session and its note.
+        match tool.decide("session", &memory) {
+            Decision::Say(s) => {
+                assert!(s.contains("kernels") && s.contains("linux"), "{s}")
+            }
+            _ => panic!("expected Say"),
+        }
+        // End it; a later note has no session.
+        let _ = tool.decide("session end", &memory);
+        assert!(notes.borrow().current_session().is_none());
+        match tool.decide("session", &memory) {
+            Decision::Say(s) => assert!(s.contains("kernels") && s.contains("note(s)"), "{s}"),
+            _ => panic!("expected Say"),
+        }
     }
 
     #[test]
