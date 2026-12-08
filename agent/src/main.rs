@@ -219,6 +219,59 @@ fn load(
     }
 }
 
+/// Switch the terminal to the alternate screen (a clean fixed page that is thrown away on exit, so
+/// the real terminal and its scrollback are untouched) and turn on mouse reporting so the wheel can
+/// scroll the conversation. Dropping it turns both off again and restores the terminal, even on a
+/// panic (the drop runs while the stack unwinds). Unix only, like the frame itself.
+#[cfg(unix)]
+struct AltScreen;
+
+#[cfg(unix)]
+impl AltScreen {
+    fn enter() -> Self {
+        // ?1049h: alternate screen. ?1000h + ?1006h: mouse reporting (SGR) for the wheel. Then
+        // clear and home so the frame starts from a blank page.
+        print!("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[H");
+        let _ = io::stdout().flush();
+        AltScreen
+    }
+}
+
+#[cfg(unix)]
+impl Drop for AltScreen {
+    fn drop(&mut self) {
+        // Mouse off, leave the alternate screen (restoring the real one), show the cursor.
+        print!("\x1b[?1006l\x1b[?1000l\x1b[?1049l\x1b[?25h");
+        let _ = io::stdout().flush();
+    }
+}
+
+/// Run the interactive session on the alternate screen as a full-screen frame. Starts a background
+/// thread that checks GitHub once for a newer release (silent on failure) and shows it as an
+/// indicator in the input box when it arrives. Unix only.
+#[cfg(unix)]
+fn run_fullscreen(agent: &mut Agent, banner: &str) -> io::Result<()> {
+    use std::sync::{Arc, Mutex};
+    let updates: agent::frame::Updates = Arc::new(Mutex::new(None));
+    let background = Arc::clone(&updates);
+    std::thread::spawn(move || {
+        if let Some(latest) = agent::upgrade::check_latest()
+            && let Ok(mut slot) = background.lock()
+        {
+            *slot = Some(latest);
+        }
+    });
+    let _screen = AltScreen::enter();
+    agent.run_framed(banner, updates)
+}
+
+/// The frame is Unix-only; elsewhere `settings_fullscreen()` is always false, so this is never
+/// reached, but it keeps the call site compiling.
+#[cfg(not(unix))]
+fn run_fullscreen(_agent: &mut Agent, _banner: &str) -> io::Result<()> {
+    unreachable!("the full-screen frame is only built on Unix")
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `cyore --version` and `cyore upgrade` (add-easy-install): only as the whole command line,
@@ -342,6 +395,9 @@ fn main() -> ExitCode {
         },
         // Arrow keys, history and Tab need a real terminal on both sides (and Unix).
         line_editor: cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal(),
+        // The full-screen viewport needs the same (a real terminal on both sides, Unix): there it
+        // runs as a bordered, scrollable frame (add-fullscreen-viewport).
+        fullscreen: cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal(),
         // ↑ and ↓ reach requests from earlier sessions (~/.config/cyore/history).
         history_file: agent::history::default_file(),
         brain_info: embedded::describe(&source, brain),
@@ -371,13 +427,20 @@ fn main() -> ExitCode {
     let mut input = stdin.lock();
     let mut out = io::stdout().lock();
     let result = if options.request.is_empty() {
-        let interactive = io::stdin().is_terminal();
-        if interactive {
-            let _ = write!(out, "{}", agent.banner(&embedded::describe(&source, brain)));
+        let banner = agent.banner(&embedded::describe(&source, brain));
+        // The full-screen frame runs on the alternate screen on Unix at a terminal (same test as
+        // the line editor); otherwise fall back to the plain streamed-line interactive loop.
+        if agent.settings_fullscreen() {
+            run_fullscreen(&mut agent, &banner).map(|_| true)
+        } else {
+            let interactive = io::stdin().is_terminal();
+            if interactive {
+                let _ = write!(out, "{banner}");
+            }
+            agent
+                .run_interactive(&mut input, &mut out, interactive)
+                .map(|_| true)
         }
-        agent
-            .run_interactive(&mut input, &mut out, interactive)
-            .map(|_| true)
     } else {
         agent
             .handle(&options.request.join(" "), &mut input, &mut out)

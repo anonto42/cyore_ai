@@ -39,6 +39,14 @@ pub enum Key {
     KillWord,
     /// Ctrl-R: search earlier requests (and, while searching, step to an older match).
     ReverseSearch,
+    /// Scroll the conversation up one line (Ctrl-Up or the mouse wheel; add-fullscreen-viewport).
+    ScrollUp,
+    /// Scroll the conversation down one line (Ctrl-Down or the mouse wheel).
+    ScrollDown,
+    /// Scroll the conversation up one page (PageUp).
+    PageUp,
+    /// Scroll the conversation down one page (PageDown).
+    PageDown,
 }
 
 /// Decode raw terminal bytes into keys. Returns the keys and how many bytes were used; the rest
@@ -91,12 +99,30 @@ fn escape(bytes: &[u8]) -> Option<(Option<Key>, usize)> {
         // Alt+key arrives as ESC + key: ignore the ESC, keep the key.
         return Some((None, 1));
     }
+    // SGR mouse report: `ESC [ < button ; col ; row (M|m)`. The wheel is buttons 64 (up) and 65
+    // (down); clicks and moves are ignored (add-fullscreen-viewport). Wait if it is not complete.
+    if introducer == b'[' && bytes.get(2) == Some(&b'<') {
+        let end = bytes[3..].iter().position(|b| *b == b'M' || *b == b'm')? + 3;
+        let button = std::str::from_utf8(&bytes[3..end])
+            .ok()
+            .and_then(|s| s.split(';').next())
+            .and_then(|n| n.parse::<u32>().ok());
+        let key = match button {
+            Some(64) => Some(Key::ScrollUp),
+            Some(65) => Some(Key::ScrollDown),
+            _ => None,
+        };
+        return Some((key, end + 1));
+    }
     // Parameters (digits and `;`) up to a final letter or `~`.
     let end = bytes[2..]
         .iter()
         .position(|b| !(b.is_ascii_digit() || *b == b';'))?
         + 2;
     let key = match (&bytes[2..end], bytes[end]) {
+        // Ctrl-Up / Ctrl-Down (`ESC [ 1 ; 5 A|B`) scroll the conversation a line at a time.
+        (b"1;5", b'A') => Some(Key::ScrollUp),
+        (b"1;5", b'B') => Some(Key::ScrollDown),
         (_, b'A') => Some(Key::Up),
         (_, b'B') => Some(Key::Down),
         (_, b'C') => Some(Key::Right),
@@ -104,6 +130,8 @@ fn escape(bytes: &[u8]) -> Option<(Option<Key>, usize)> {
         (_, b'H') | (b"1" | b"7", b'~') => Some(Key::Home),
         (_, b'F') | (b"4" | b"8", b'~') => Some(Key::End),
         (b"3", b'~') => Some(Key::Delete),
+        (b"5", b'~') => Some(Key::PageUp),
+        (b"6", b'~') => Some(Key::PageDown),
         _ => None,
     };
     Some((key, end + 1))
@@ -256,6 +284,9 @@ impl LineEditor {
             Key::Down => self.scroll(false),
             Key::Tab => self.tab(cwd, home),
             Key::Backspace | Key::Delete | Key::Eof => {} // nothing to delete
+            // Scrolling the conversation is the frame's job, not the line's: ignore it here so a
+            // stray scroll key never disturbs what is being typed (add-fullscreen-viewport).
+            Key::ScrollUp | Key::ScrollDown | Key::PageUp | Key::PageDown => {}
         }
         // Live slash menu: while typing a /command, list the matches under the box (unless Tab
         // already set a hint).
@@ -702,6 +733,24 @@ mod tests {
         assert_eq!(decode(&"é".as_bytes()[..1]), (vec![], 0));
         // Ctrl-right (ESC [ 1 ; 5 C) is still "right".
         assert_eq!(decode(b"\x1b[1;5C").0, [Key::Right]);
+    }
+
+    #[test]
+    fn test_decode_scroll_keys() {
+        // PageUp / PageDown.
+        assert_eq!(decode(b"\x1b[5~").0, [Key::PageUp]);
+        assert_eq!(decode(b"\x1b[6~").0, [Key::PageDown]);
+        // Ctrl-Up / Ctrl-Down scroll a line at a time (plain Up/Down still recall history).
+        assert_eq!(decode(b"\x1b[1;5A").0, [Key::ScrollUp]);
+        assert_eq!(decode(b"\x1b[1;5B").0, [Key::ScrollDown]);
+        assert_eq!(decode(b"\x1b[A").0, [Key::Up]);
+        // SGR mouse wheel: button 64 is up, 65 is down; a click (button 0) is ignored.
+        assert_eq!(decode(b"\x1b[<64;10;20M").0, [Key::ScrollUp]);
+        assert_eq!(decode(b"\x1b[<65;10;20M").0, [Key::ScrollDown]);
+        assert_eq!(decode(b"\x1b[<0;10;20M").0, []);
+        assert_eq!(decode(b"\x1b[<0;10;20m").0, []);
+        // A wheel report arriving in pieces waits for the final byte.
+        assert_eq!(decode(b"\x1b[<64;10"), (vec![], 0));
     }
 
     #[test]

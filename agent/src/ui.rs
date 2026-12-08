@@ -558,8 +558,25 @@ pub fn terminal_width() -> usize {
         .max(20)
 }
 
+/// The terminal's height in rows (for the full-screen viewport, add-fullscreen-viewport): asked
+/// from the terminal on Unix, otherwise `$LINES`, otherwise 24. At least 8 so the frame always has
+/// room for a border, one content row and the input box.
+pub fn terminal_height() -> usize {
+    os_size()
+        .map(|(_, rows)| rows)
+        .or_else(|| std::env::var("LINES").ok()?.parse().ok())
+        .unwrap_or(24)
+        .max(8)
+}
+
 #[cfg(unix)]
 fn os_width() -> Option<usize> {
+    os_size().map(|(cols, _)| cols)
+}
+
+/// The terminal's (columns, rows) from the driver, both non-zero, or `None`.
+#[cfg(unix)]
+fn os_size() -> Option<(usize, usize)> {
     // TIOCGWINSZ asks the terminal driver for the window size. `ws` is a plain struct that the
     // call fills in; it is only read when the call reports success.
     let mut ws = libc::winsize {
@@ -571,11 +588,16 @@ fn os_width() -> Option<usize> {
     // SAFETY: STDOUT_FILENO is a valid descriptor number for the whole process, and `ws` is a
     // properly sized, writable winsize, which is exactly what TIOCGWINSZ expects.
     let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } == 0;
-    (ok && ws.ws_col > 0).then_some(ws.ws_col as usize)
+    (ok && ws.ws_col > 0 && ws.ws_row > 0).then_some((ws.ws_col as usize, ws.ws_row as usize))
 }
 
 #[cfg(not(unix))]
 fn os_width() -> Option<usize> {
+    None
+}
+
+#[cfg(not(unix))]
+fn os_size() -> Option<(usize, usize)> {
     None
 }
 

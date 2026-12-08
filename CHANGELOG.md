@@ -5,6 +5,34 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- Web search that works out of the box, with no setup and no browser. `web <words>`, `search the
+  web for <words>` and `research <topic>` now call a search API with `curl` and show the top results
+  (or a report built from them). The built-in default is DuckDuckGo's Instant Answer API — free, no
+  key, nothing to install — so searching just works; it answers well-known (encyclopedic) topics.
+  For whole-internet results (general, current or person queries), set `CYORE_SEARCH_URL` (a
+  template with `{query}`, optionally `{key}`) and `CYORE_SEARCH_KEY` (plus an optional
+  `CYORE_SEARCH_HEADER` for header-key providers like Brave) to a search API you have a key for, or
+  a self-hosted SearXNG (no key); search then queries that instead. Provider-agnostic (SerpAPI,
+  SearXNG, Brave, …); no key ships in the binary; the key is masked everywhere shown or saved; every
+  search is shown and asks `y` first, and your query and key go to that provider. `web wikipedia
+  <words>` searches Wikipedia (via Lightpanda) as before; `/status` and `help web` show where search
+  points. Free, no-paid-engine routes are documented in `help web`: the DuckDuckGo default, a
+  self-hosted SearXNG, or Marginalia with a free key. (A robots-obeying browser can reach none of
+  the general engines directly — DuckDuckGo and SearXNG bot-CAPTCHA; Mojeek, Marginalia and the
+  search-API endpoints `Disallow` crawlers — hence an API client fetched with `curl`.)
+- Full-screen viewport at a terminal (Unix). Cyore now runs on the alternate screen as a fixed,
+  bordered box — a titled frame (`╭─ cyore ─╮`), a scrollable conversation region, and the input
+  box pinned at the bottom — so the conversation no longer flows into the terminal's scrollback and
+  the real terminal is restored untouched on quit. The conversation is kept in an in-memory buffer;
+  PageUp/PageDown, Ctrl-Up/Ctrl-Down and the mouse wheel scroll it, and new output snaps back to the
+  newest line. In this mode confirmations are typed (`y`/`n`) in the input box. Piped or scripted
+  use is unchanged (plain streamed lines, no alternate screen, no network call).
+- Update indicator and command. At startup a background thread checks GitHub once for a newer
+  release (silent on failure, no personal data, never for a source build); when one is available it
+  shows as `v<version> ⬆` at the input box's bottom right. The word `update` (or `/update`) runs the
+  same checked, confirmed upgrade as `cyore upgrade`.
+
 ## [0.10.1] - 2026-12-07
 
 ### Fixed

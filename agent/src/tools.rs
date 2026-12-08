@@ -46,10 +46,40 @@ pub enum Decision {
         /// Said after the report (e.g. how to teach a tool just read about: `learn`).
         after: Option<String>,
     },
+    /// Search through the search backend (add-web-search) instead of Wikipedia: the built-in
+    /// DuckDuckGo default, or the API in `CYORE_SEARCH_URL`. The agent shows it, asks `y`, fetches
+    /// with `curl`, and shows the results or, when `report`, a report built from them.
+    WebSearch {
+        query: String,
+        report: bool,
+        size: crate::webtext::ReportSize,
+    },
     /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
     /// questions such as "what can you do?" (the model's `about_cyore` intent).
     Help,
     Quit,
+}
+
+/// A web search or research request becomes a `WebSearch` (handled by the search backend — the
+/// built-in DuckDuckGo default, or the one in `CYORE_SEARCH_URL`) unless the user asked for
+/// Wikipedia by name, in which case this is `None` and the caller searches Wikipedia.
+pub fn web_backend_decision(
+    step: &str,
+    query: &str,
+    report: bool,
+    size: crate::webtext::ReportSize,
+) -> Option<Decision> {
+    let wants_wikipedia = step.to_ascii_lowercase().split_whitespace().any(|w| {
+        matches!(
+            w.trim_end_matches(['?', '!', '.', ',']),
+            "wikipedia" | "wiki"
+        )
+    });
+    (!wants_wikipedia).then(|| Decision::WebSearch {
+        query: query.to_string(),
+        report,
+        size,
+    })
 }
 
 pub trait Tool {
@@ -464,6 +494,9 @@ impl Tool for ReportTool {
         let Some(topic) = report_topic(step) else {
             return Decision::Say("Usage: give me a report about <topic>".to_string());
         };
+        if let Some(decision) = web_backend_decision(step, &topic, true, report_size(step)) {
+            return decision;
+        }
         match WebTool::search(&topic, format!("report on \"{topic}\" from Wikipedia")) {
             Decision::Propose(proposal) => Decision::Report {
                 proposal,
@@ -1413,7 +1446,7 @@ impl Tool for CommandTool {
 /// best-matching article.
 const WEB_SEARCH_URL: &str = "https://en.wikipedia.org/wiki/Special:Search?search=";
 
-const WEB_USAGE: &str = "Usage: \"web <words>\" (or \"search the web for <words>\") searches Wikipedia; \"web open <url>\" reads a page. Both need Lightpanda (https://lightpanda.io/).";
+const WEB_USAGE: &str = "Usage: \"web <words>\" (or \"search the web for <words>\") searches the web (DuckDuckGo by default; \"web wikipedia <words>\" searches Wikipedia); \"web open <url>\" reads a page (needs Lightpanda, https://lightpanda.io/).";
 
 /// Percent-encode search words for a URL: ASCII letters and digits stay, a space becomes `+`,
 /// and every other byte becomes `%XX`. So the URL has no whitespace (it stays one argument), no
@@ -1604,7 +1637,7 @@ impl Tool for WebTool {
         "web"
     }
     fn help(&self) -> &str {
-        "web <words>: search Wikipedia; web open <url>: read a page (needs Lightpanda)"
+        "web <words>: search the web (DuckDuckGo); web open <url>: read a page (needs Lightpanda)"
     }
     fn claims(&self, step: &str) -> bool {
         Self::rest(step).is_some()
@@ -1637,6 +1670,13 @@ impl Tool for WebTool {
         }
         if rest.is_empty() {
             return Decision::Say(WEB_USAGE.to_string());
+        }
+        // With a search backend configured, search the whole internet (add-web-search); otherwise,
+        // or when the user asked for Wikipedia by name, search Wikipedia as before.
+        if let Some(decision) =
+            web_backend_decision(step, rest, false, crate::webtext::ReportSize::Normal)
+        {
+            return decision;
         }
         // The encoded words, not the raw ones, are what reach the command line.
         let query = encode_query(rest);
@@ -2154,6 +2194,9 @@ fn research_report(topic: &str, step: &str) -> Decision {
     } else {
         format!("research \"{topic}\": a report from Wikipedia")
     };
+    if let Some(decision) = web_backend_decision(step, topic, true, report_size(step)) {
+        return decision;
+    }
     match WebTool::search(topic, why) {
         Decision::Propose(proposal) => Decision::Report {
             proposal,
@@ -2655,7 +2698,19 @@ mod tests {
         ] {
             assert_eq!(report_topic(step), None, "{step}");
         }
+        // A report uses the search backend (DuckDuckGo) by default…
         match ReportTool.decide("give me a report about black holes", &Memory::default()) {
+            Decision::WebSearch { query, report, .. } => {
+                assert_eq!(query, "black holes");
+                assert!(report);
+            }
+            other => panic!("{other:?}"),
+        }
+        // …and still reads the Wikipedia article when Wikipedia is named.
+        match research_report(
+            "black holes",
+            "give me a report about black holes from wikipedia",
+        ) {
             Decision::Report {
                 proposal, topic, ..
             } => {
@@ -2843,7 +2898,8 @@ mod tests {
 
     #[test]
     fn test_web_search_command() {
-        let p = proposed("web rust programming language");
+        // Naming Wikipedia keeps the Wikipedia search command (lightpanda).
+        let p = proposed("search wikipedia for rust programming language");
         assert_eq!(
             p.command,
             format!(
@@ -2852,13 +2908,20 @@ mod tests {
             )
         );
         assert!(check(&p.command, &p.slots, None).is_ok());
-        let p = proposed("search the web for black holes");
-        assert!(p.command.ends_with("search=black+holes"), "{}", p.command);
+        // A plain web search now goes to the search backend (DuckDuckGo by default).
+        match WebTool.decide("search the web for black holes", &Memory::default()) {
+            Decision::WebSearch { query, report, .. } => {
+                assert_eq!(query, "black holes");
+                assert!(!report);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
     fn test_web_special_characters_pass_safety() {
-        let p = proposed("web cats & dogs -rm");
+        // The Wikipedia command still encodes shell-unsafe characters and passes safety.
+        let p = proposed("search wikipedia for cats & dogs -rm");
         assert!(p.command.ends_with("cats+%26+dogs+%2Drm"), "{}", p.command);
         assert!(check(&p.command, &p.slots, None).is_ok());
     }
@@ -3621,27 +3684,19 @@ mod tests {
                     .collect(),
             )),
         };
+        // A web_research prediction now becomes a search-backend report (DuckDuckGo by default),
+        // which can answer how-to topics too, instead of a Wikipedia-only report.
         match tool.decide(steps[0].0, &Memory::default()) {
-            Decision::Report {
-                proposal, topic, ..
-            } => {
-                assert_eq!(topic, "instagram");
-                assert!(proposal.command.starts_with("lightpanda "));
-                assert!(proposal.command.ends_with("search=instagram"));
-                assert!(!proposal.why.contains("can't write"), "{}", proposal.why);
+            Decision::WebSearch { query, report, .. } => {
+                assert_eq!(query, "instagram");
+                assert!(report);
             }
             other => panic!("{other:?}"),
         }
         match tool.decide(steps[1].0, &Memory::default()) {
-            Decision::Report {
-                proposal, topic, ..
-            } => {
-                assert_eq!(topic, "facebook");
-                assert!(
-                    proposal.why.contains("can't write tips"),
-                    "{}",
-                    proposal.why
-                );
+            Decision::WebSearch { query, report, .. } => {
+                assert_eq!(query, "facebook");
+                assert!(report);
             }
             other => panic!("{other:?}"),
         }
@@ -3676,7 +3731,16 @@ mod tests {
         ] {
             assert_eq!(natural_web_query(step), None, "{step}");
         }
+        // A plain web search now goes to the search backend (DuckDuckGo by default).
         match WebTool.decide("search rust on the web", &Memory::default()) {
+            Decision::WebSearch { query, report, .. } => {
+                assert_eq!(query, "rust");
+                assert!(!report);
+            }
+            other => panic!("{other:?}"),
+        }
+        // Naming Wikipedia still searches Wikipedia (lightpanda).
+        match WebTool.decide("search wikipedia for rust", &Memory::default()) {
             Decision::Propose(p) => {
                 assert!(
                     p.command.ends_with("Special:Search?search=rust"),

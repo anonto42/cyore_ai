@@ -75,6 +75,41 @@ pub fn plan(current: &str, latest: &str) -> Plan {
     }
 }
 
+/// From the latest installer's text and the running version, the version worth advertising in the
+/// update indicator (add-fullscreen-viewport), or `None` when the installer is unstamped or not
+/// newer. The pure part of `check_latest`, so it is unit-tested without a network.
+pub fn newer_version(latest_script: &str, current: &str) -> Option<String> {
+    let latest = stamped_version(latest_script)?;
+    (compare(&latest, current) == Ordering::Greater).then_some(latest)
+}
+
+/// Ask GitHub for the latest release, for the startup update indicator. Returns the latest version
+/// when it is newer than this build, otherwise `None`. Silent on every failure (offline, no curl, a
+/// source build), so the indicator simply stays off. Makes one request (the stamped installer) and
+/// sends no personal data. Meant to run on a background thread so startup never blocks.
+pub fn check_latest() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    if is_source_build(&exe) {
+        return None; // a development build updates with git, not a release
+    }
+    let releases = std::env::var("CYORE_RELEASE_URL").unwrap_or_else(|_| RELEASES.to_string());
+    let script_name = if cfg!(windows) {
+        "install.ps1"
+    } else {
+        "install.sh"
+    };
+    let temp = std::env::temp_dir().join(format!("cyore-check-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).ok()?;
+    let script = temp.join(script_name);
+    let url = format!("{releases}/latest/download/{script_name}");
+    let result = download(&url, &script).ok().and_then(|()| {
+        let text = std::fs::read_to_string(&script).ok()?;
+        newer_version(&text, VERSION)
+    });
+    let _ = std::fs::remove_dir_all(&temp);
+    result
+}
+
 /// Download `url` to `file` with the system's own tools: curl (or wget), or PowerShell on
 /// Windows.
 fn download(url: &str, file: &Path) -> Result<(), String> {
@@ -238,6 +273,24 @@ mod tests {
                 from: "0.9.0".into(),
                 to: "0.10.0".into()
             }
+        );
+    }
+
+    #[test]
+    fn test_newer_version_for_indicator() {
+        let script = |v: &str| format!("#!/bin/sh\nSTAMPED_VERSION=\"{v}\"\n");
+        // Newer release → advertise it.
+        assert_eq!(
+            newer_version(&script("0.11.0"), "0.10.1").as_deref(),
+            Some("0.11.0")
+        );
+        // Same or older → nothing.
+        assert_eq!(newer_version(&script("0.10.1"), "0.10.1"), None);
+        assert_eq!(newer_version(&script("0.9.0"), "0.10.1"), None);
+        // Unstamped installer → nothing.
+        assert_eq!(
+            newer_version("#!/bin/sh\nSTAMPED_VERSION=\"\"\n", "0.10.1"),
+            None
         );
     }
 

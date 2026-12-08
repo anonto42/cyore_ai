@@ -58,7 +58,7 @@ release's `SHA256SUMS.txt`** (it refuses to install on a mismatch), puts `cyore`
 
 | Do this | Command |
 |---|---|
-| Update | `cyore upgrade` (asks `y` first), or run the install command again |
+| Update | `cyore upgrade`, or `update` inside cyore (both ask `y` first), or run the install command again |
 | Check the version | `cyore --version` |
 | A specific version | `curl -fsSL …/install.sh \| sh -s -- --version 0.9.0` |
 | Uninstall | `curl -fsSL …/install.sh \| sh -s -- --uninstall` (Windows: download `install.ps1`, run `.\install.ps1 -Uninstall`) |
@@ -88,7 +88,7 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 - **Agent Loop in Rust**: Read the input, run the model, get the command, show it, ask `Run this? (y/n)`, then execute it with `std::process::Command` and show the output.
 - **Safety Layer**: An allowlist of permitted commands, a blocklist (`rm -rf /`, `mkfs`, `dd`, `shutdown`), timeouts, and a confidence threshold. If the model is unsure, it asks you instead of guessing.
 - **Multi-Step Tasks**: A loop for multi-step tasks, simple memory of recent commands, and a `Tool` trait so new tools are easy to add.
-- **Web Tool**: `web <words>` searches Wikipedia and `web open <url>` reads a page, through the optional [Lightpanda](https://lightpanda.io/) headless browser. It obeys robots.txt, blocks private networks, and is confirmed like every other command.
+- **Web Tool**: `web <words>`, `search the web for <words>` and `research <topic>` search the web out of the box — fetched with `curl`, no setup and no browser — defaulting to [DuckDuckGo](https://duckduckgo.com/)'s free Instant Answer API (well-known/encyclopedic topics). For **whole-internet** results, set `CYORE_SEARCH_URL`/`CYORE_SEARCH_KEY` to a search API you have a key for (SerpAPI, Brave, a self-hosted SearXNG, …) and search queries that instead. `web open <url>` reads a page through the optional [Lightpanda](https://lightpanda.io/) headless browser (obeys robots.txt, blocks private networks); `web wikipedia <words>` searches Wikipedia. Every search is shown and confirmed like any command, and the key is kept secret. See `help web`.
 - **Recon Tools**: `scan ports <address>` / `scan network <range>` (built-in port scan and device discovery, own machine and private networks only), built-in `whois <domain>`, `shodan <public ip>` (passive Shodan InternetDB lookup), and link-only `map <place>` (OpenStreetMap) and `dork <query>` (Google operators).
 - **Your Shortcuts**: `teach deploy site = git push origin main` saves your own phrase → command shortcuts, still checked and confirmed.
 - **Notebook**: `remember <title>` keeps the last answer (a report, a listing, any output) in `~/.config/cyore/notes/`; `recall <query>` searches your notes by keyword and lists related topics. Memory, not learning — plain local text, searched with the standard library, shown and never run.

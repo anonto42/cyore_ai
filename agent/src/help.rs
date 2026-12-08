@@ -153,21 +153,47 @@ What you can do:
                                        google; \"search src for TODO\" stays a local search)
   give me a report about black holes · search about \"rust\" and give me a report · research X
   find out about instagram · how can I use facebook to get good captions
-                                       research requests: a Wikipedia report on the topic (Cyore
-                                       reads facts; it can't write tips or captions)
+                                       research requests: a report on the topic, built from web
+                                       search results (DuckDuckGo by default; see below)
   a short report about X (3 sentences) · a detailed report on X (9 sentences, more facts)
-                                       a report: summary, key facts and sections of the Wikipedia
-                                       article, made by Cyore's own summary (no AI)
-  who was Napoleon · tell me about black holes   questions about the world go to Wikipedia too
+                                       a report: a summary and the top results' facts, made by
+                                       Cyore's own summary (no AI)
+  who was Napoleon · tell me about black holes   questions about the world go to web search too
                                        (when their subject is a word Cyore's model never saw, or
                                        the model has no command); \"what is the date\" stays local
   web open https://example.com         reads one page (example.com alone works too)
-How it works: Lightpanda, a small headless browser, loads the page and prints it as text;
-  Cyore removes links, table marks and citation numbers so it reads cleanly. Wikipedia is used
-  because general search engines forbid bots.
-Uses: lightpanda (install it from https://lightpanda.io/), always with the same flags: obey
-  each site's robots.txt, never open private network addresses, stop on HTTP errors, wait up to
-  20 s, keep at most 20 KB. Web commands get 30 s.
+How it works: search and research call a search API with curl (no browser, nothing to install)
+  and show the top results, or a report built from them. Out of the box that API is DuckDuckGo's
+  Instant Answer endpoint — free, no key, no setup — which answers well-known (encyclopedic)
+  topics. \"web open <url>\" reads one page with Lightpanda, a small headless browser, cleaned to
+  plain text.
+Whole-internet search (optional): DuckDuckGo answers encyclopedic topics but not general, current
+  or person queries. For whole-web results, point CYORE_SEARCH_URL at a search API; \"search the
+  web\"/\"research\" then queries it instead, showing the top results (or a report from them).
+  CYORE_SEARCH_URL   a template with {query} (and optionally {key}); for example SerpAPI:
+                     https://serpapi.com/search.json?engine=google&api_key={key}&q={query}
+  CYORE_SEARCH_KEY   your provider key (fills {key}); kept out of everything shown and saved
+  CYORE_SEARCH_HEADER (optional) a header key, e.g. \"X-Subscription-Token: {key}\" (Brave)
+  Cyore fetches this with curl (not Lightpanda, which would obey the API's robots.txt). Every
+  search is shown and asks y first; your query and key go to that provider. \"web wikipedia X\"
+  searches Wikipedia instead.
+Free options (no paid engine):
+  DuckDuckGo is already the default (free, no key, NO setup) — but only well-known topics: an
+    encyclopedic summary and official links, and nothing for general, current or person queries.
+  Self-hosted SearXNG (free, no key, aggregates Google/Bing/…; most complete). Run it (Docker),
+    enable JSON (add 'json' under search: formats: and set server: limiter: false), then:
+      CYORE_SEARCH_URL=http://127.0.0.1:8080/search?format=json&q={query}
+    curl reaches localhost (unlike Lightpanda), so a local instance just works.
+  Marginalia (free, independent index of the non-commercial web; email contact@marginalia-search.com
+    for a free non-commercial key — the shared 'public' key is usually rate-limited):
+      CYORE_SEARCH_URL=https://api2.marginalia-search.com/search?query={query}
+      CYORE_SEARCH_HEADER=API-Key: {key}      (with CYORE_SEARCH_KEY=your-free-key)
+  There is no free, comprehensive, zero-setup whole-web search API — the open engines block bots,
+    so whole-web search needs either your own SearXNG or a free key.
+Uses: curl for search (and the search API's one host); lightpanda (install from
+  https://lightpanda.io/) only for \"web open <url>\", always with the same flags: obey each site's
+  robots.txt, never open private network addresses, stop on HTTP errors, wait up to 20 s, keep at
+  most 20 KB. Web commands get 30 s.
 You can't: log in, fill forms, run site scripts, download files, or open file:// or local
   addresses. Only http(s) pages.
 If it doesn't work: \"RobotsBlocked\" means the site forbids bots; \"The site answered HTTP 404\"

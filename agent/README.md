@@ -132,18 +132,34 @@ apply:
   `✻ Working… (Ns · esc to stop)` until output arrives, and **Esc stops** a running process;
   output over 12 lines folded to 10 and `… +N lines (/output to see all)`; **colour-highlighted
   commands** (program, options, values) and **Markdown research reports** (headings, bullets,
-  emphasis); slash commands `/help /status /brain /theme /clear /history /output /shortcuts /exit`
+  emphasis); slash commands `/help /status /brain /theme /clear /history /output /shortcuts /update /exit`
   with a **live menu** under the box and **Tab completion** as you type `/`; a rounded input box
   with `? for shortcuts` and the folder and branch in the footer. `/brain joint|transformer`
   switches the model without restarting; `/theme <name>` changes the accent colour (cyan, green,
   blue, magenta, yellow, red). Piped input keeps plain lines and the one-line question. Cyore
   keeps its own name and colours.
+- **Full-screen viewport** (add-fullscreen-viewport, `screen.rs` + `frame.rs`, at a terminal on
+  Unix): Cyore runs on the **alternate screen** as a fixed, bordered box — `╭─ cyore ─╮` at the
+  top, the conversation in a scrollable region, the **input box pinned at the bottom** — so the
+  conversation never flows into your terminal's scrollback and the real terminal is restored
+  untouched on quit. The conversation is kept in an in-memory buffer and only a window of it is
+  drawn; **PageUp/PageDown**, **Ctrl-Up/Ctrl-Down** and the **mouse wheel** scroll it, and new
+  output snaps the view back to the newest line. The window reflows when you resize the terminal.
+  In this mode confirmations are answered by typing `y`/`n` in the input box (the arrow-key menu,
+  the spinner and output folding, which all assume the terminal's own layout, are off). When
+  input or output is not a terminal, none of this runs and the output stays plain streamed lines.
+- **Update from GitHub** (add-fullscreen-viewport): at startup a background thread checks GitHub
+  **once** for a newer release (silent on failure, no personal data sent, never for a source
+  build). When one is newer than the running build, `v<version> ⬆` appears at the input box's
+  **bottom right**. Type **`update`** (or **`/update`**) to run the same checked, confirmed
+  upgrade as `cyore upgrade`, answered in the input box.
 - **Keys** (`editor.rs`, at a terminal on Unix): ↑ ↓ earlier requests (the last 500 are kept
   in `~/.config/cyore/history`, readable only by you; `quit` is not saved), **Ctrl-R** searches
   them, ← → Home End, Tab completes file and folder names or a `/command` (choices show under the
   box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
-  clears the line, Ctrl-D on an empty line quits. The terminal is in raw mode only while you type
-  (restored before the y/n question and before any command runs).
+  clears the line, Ctrl-D on an empty line quits, PageUp/PageDown and Ctrl-Up/Ctrl-Down scroll the
+  conversation. The terminal is in raw mode only while you type
+  (restored before any command runs).
 - **Ctrl+G in your own shell** (`--suggest`, `--shell-init zsh|bash`): add
   `eval "$(cyore --shell-init zsh)"` to `~/.zshrc` (or `bash` to `~/.bashrc`). Type a request at
   your normal prompt and press Ctrl+G: the line becomes the checked command (`ls -la agent`),
@@ -289,14 +305,76 @@ Run this? (y/n) y
 | You type | What it does |
 |---|---|
 | `web <words>` or `search the web for <words>` | searches English Wikipedia (about 1–2 s) |
-| `give me a report about black holes`, `search about "rust" and give me a report`, `write a report on X`, `research X` | a **report** from the Wikipedia article, made by Cyore's own code (no AI): the article's first sentence plus its most important sentences (each scored by how often its meaningful words appear in the article, the subject's own name not counted, the opening paragraphs favoured), key facts from the info box, the content section headings (navigation/reference sections left out), a **"Read more"** list of the article's most-referenced other Wikipedia topics to research next, and the source (`webtext::make_report`) |
+| `give me a report about black holes`, `search about "rust" and give me a report`, `write a report on X`, `research X` | a **report** built from web search results (DuckDuckGo by default): a summary and the top results' facts, made by Cyore's own code (no AI). `… from wikipedia` instead builds the fuller report from the Wikipedia article (`webtext::make_report`: the article's first and most important sentences, info-box facts, section headings, and a **"Read more"** list) |
 | questions about the world: `who was Napoleon`, `tell me about black holes`, `what is the capital of France` | the same search, when the subject starts with a word the model never saw or the model has no command; "what is the date" or "what is in src" stay local (a test checks every dataset sentence). "what is python" gives `pgrep` (python is a program name it knows): say `web python` |
-| plain English with a web word: `search rust on the web`, `look up Alan Turing online`, `search wikipedia for X`, `google X` | the same search (a search verb + web, internet, online, wikipedia or google; without a web word, "search src for TODO" stays a local search) |
-| `web open <url>` | reads one `http(s)` page |
+| plain English with a web word: `search rust on the web`, `look up Alan Turing online`, `search wikipedia for X`, `google X` | the same search (a search verb + web, internet, online, wikipedia or google; naming "wikipedia" uses Wikipedia; without a web word, "search src for TODO" stays a local search) |
+| `web open <url>` | reads one `http(s)` page (Lightpanda) |
 
-- **Why Wikipedia, not a search engine?** DuckDuckGo and Mojeek answer bots with a captcha,
-  and Brave and Bing forbid `/search` in their `robots.txt`. Wikipedia allows `Special:Search`
-  and jumps straight to the best-matching article.
+### Web search (`websearch.rs`)
+
+Search works out of the box, with **no setup and no browser**: `web <words>`,
+`search the web for <words>` and `research X` call a search API with `curl` and show the top results
+(title, link, snippet) or, for a research request, a short report built from them. The built-in
+default is **DuckDuckGo's Instant Answer API** — free, no key, nothing to install — which answers
+well-known (encyclopedic) topics.
+
+To search the **whole internet** (general, current or person queries, which DuckDuckGo leaves
+empty), point Cyore at a search API you have a key for by setting two environment variables; then
+search queries that instead.
+
+```sh
+# SerpAPI (free tier, key in the URL); {query} and {key} are filled in by Cyore.
+export CYORE_SEARCH_URL='https://serpapi.com/search.json?engine=google&api_key={key}&q={query}'
+export CYORE_SEARCH_KEY='your-key'
+# A header-key provider (e.g. Brave) instead:
+# export CYORE_SEARCH_URL='https://api.search.brave.com/res/v1/web/search?q={query}'
+# export CYORE_SEARCH_HEADER='X-Subscription-Token: {key}'
+```
+
+**Free options (no paid engine).** The default (DuckDuckGo) is already free and keyless, but only
+encyclopedic. There is no free, comprehensive, zero-setup *whole-web* API — the open engines block
+bots — but two genuinely free whole-web routes work with the same config, because Cyore fetches with
+`curl` (so it can reach `localhost` and send a header):
+
+```sh
+# DuckDuckGo Instant Answer — this is the built-in default, so you need set nothing for it. Shown
+# here only for completeness. Free, no key; answers well-known encyclopedic topics (a summary +
+# official links), empty for general, current or person queries (its real web results are CAPTCHA'd).
+# export CYORE_SEARCH_URL='https://api.duckduckgo.com/?q={query}&format=json&no_html=1&skip_disambig=1'
+
+# Self-hosted SearXNG — free, no key, aggregates Google/Bing/… (most complete). Run it with Docker,
+# enable JSON output (add 'json' under `search: formats:` and set `server: limiter: false`), then:
+export CYORE_SEARCH_URL='http://127.0.0.1:8080/search?format=json&q={query}'
+
+# Marginalia — free, independent index of the non-commercial web. Email
+# contact@marginalia-search.com for a free non-commercial key (the shared 'public' key is usually
+# rate-limited). The key goes in a header:
+export CYORE_SEARCH_URL='https://api2.marginalia-search.com/search?query={query}'
+export CYORE_SEARCH_HEADER='API-Key: {key}'
+export CYORE_SEARCH_KEY='your-free-key'
+```
+
+- **Fetched with `curl`, not Lightpanda.** A search API `Disallow`s crawlers in `robots.txt`, and
+  Lightpanda obeys robots; but an authorized client holding your key is not a crawler, so the search
+  is fetched directly with `curl` (as `cyore upgrade` already does for GitHub). Only the one host in
+  the template is contacted. The JSON is parsed tolerantly (it finds the result array across
+  providers: `organic_results`, `results`, `web.results`, `items`, …), so SerpAPI, a self-hosted
+  SearXNG with `format=json`, Brave and others all fit by their own template.
+- **Human-in-the-loop and privacy.** Every search is shown as `● Search("<query>") · via <host>`
+  and asks `y` before any network call; `--dry-run` fetches nothing. Your **query and key go to that
+  provider**. The **key is never shown or saved** — it is masked in the shown command, in history,
+  and in errors. `/status` and `help web` say whether web search is on and where it points.
+- **Default and fallbacks.** With the variables unset, search uses the built-in DuckDuckGo default
+  (only `api.duckduckgo.com` contacted). `web wikipedia <words>` always uses Wikipedia (via
+  Lightpanda) even when a backend is configured.
+
+- **Why DuckDuckGo by default, not a full search engine?** DuckDuckGo's Instant Answer API is the
+  one whole-engine endpoint that is **keyless and reachable with `curl`** — no signup, nothing to
+  install, so search works on a fresh install. Its tradeoff is coverage: encyclopedic topics only.
+  The general engines block anonymous bots (DuckDuckGo/Mojeek captcha, SearXNG verification wall,
+  Marginalia and the search APIs `Disallow` `/search`), so a keyless *whole-web* default is
+  impossible — hence the opt-in key or self-hosted SearXNG above. Wikipedia (via Lightpanda) remains
+  for `web wikipedia <words>` and `web open <url>`.
 - **Why a `web` prefix?** A bare "search …" already means a *local* search ("search src for
   TODO"), which the model handles.
 - **Safe flags.** `--obey-robots` respects each site's rules for bots (a refused page prints

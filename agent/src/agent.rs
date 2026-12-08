@@ -56,6 +56,7 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("history", "the last commands"),
     ("output", "the last output in full"),
     ("shortcuts", "your shortcuts"),
+    ("update", "update Cyore to the latest release (asks y)"),
     ("exit", "leave Cyore"),
 ];
 
@@ -288,6 +289,11 @@ pub struct Settings {
     /// Read requests with the line editor (arrow keys, history, Tab): only when input and
     /// output are a terminal, on Unix (editor.rs).
     pub line_editor: bool,
+    /// Run on the alternate screen as a bordered, scrollable frame with the input box pinned at the
+    /// bottom (add-fullscreen-viewport, frame.rs). Set when `line_editor` is, by main.rs. When on,
+    /// confirmations are typed in the box (no arrow-key menu) and there is no spinner, since both
+    /// assume the terminal's own layout.
+    pub fullscreen: bool,
     /// Where typed requests are kept between sessions for ↑ and ↓ (history.rs); `None` keeps
     /// them for this session only.
     pub history_file: Option<PathBuf>,
@@ -508,9 +514,17 @@ impl<'r> Agent<'r> {
     }
 
     /// Columns to wrap at: the setting, or the terminal's width right now (so resizing the
-    /// window works). 0 means never wrap.
+    /// window works). 0 means never wrap. In the full-screen frame, output lives inside the
+    /// border, so it wraps to the inner width (4 columns narrower) and no line has to be
+    /// re-wrapped by the frame (add-fullscreen-viewport).
     fn width(&self) -> usize {
-        self.settings.width.unwrap_or_else(terminal_width)
+        match self.settings.width {
+            Some(w) => w,
+            None if self.settings.fullscreen => {
+                crate::screen::Screen::inner_width(terminal_width())
+            }
+            None => terminal_width(),
+        }
     }
 
     /// Columns for the input box's rules, which always need a width.
@@ -711,6 +725,7 @@ impl<'r> Agent<'r> {
             "status" => writeln!(out, "{}", style.say(&self.status_text()))?,
             "theme" => writeln!(out, "{}", style.say(&self.set_theme(rest.trim())))?,
             "brain" => writeln!(out, "{}", style.say(&self.set_brain(rest.trim())))?,
+            "update" | "upgrade" => return self.run_update(input, out),
             other => writeln!(
                 out,
                 "{}",
@@ -849,6 +864,18 @@ impl<'r> Agent<'r> {
             }
         ));
         lines.push(format!(
+            "  web search: {}",
+            match crate::websearch::Config::from_env() {
+                Some(config) => format!(
+                    "whole internet, via {} (your query and key go there)",
+                    config.host()
+                ),
+                None => "DuckDuckGo (built-in, no setup; encyclopedic topics). \
+                     Set CYORE_SEARCH_URL for whole-internet search"
+                    .to_string(),
+            }
+        ));
+        lines.push(format!(
             "  mode:       {}",
             if self.settings.dry_run {
                 "dry run: nothing is executed"
@@ -875,8 +902,10 @@ impl<'r> Agent<'r> {
         // The box needs raw mode, which is Unix-only; elsewhere `title` and `what` are unused.
         #[cfg(not(unix))]
         let _ = (title, what);
+        // In the full-screen frame the arrow-key menu (which draws with cursor-up tricks) cannot
+        // live inside the managed frame, so there the answer is typed in the input box (confirm).
         #[cfg(unix)]
-        if self.settings.line_editor {
+        if self.settings.line_editor && !self.settings.fullscreen {
             let width = self.box_width();
             let mut body = vec![command.to_string()];
             if let Some(what) = what {
@@ -1154,6 +1183,12 @@ impl<'r> Agent<'r> {
         &self.warnings
     }
 
+    /// Whether to run on the alternate screen as a bordered, scrollable frame (main.rs decides how
+    /// to start the session from this).
+    pub fn settings_fullscreen(&self) -> bool {
+        self.settings.fullscreen
+    }
+
     pub fn memory(&self) -> &Memory {
         &self.memory
     }
@@ -1187,6 +1222,138 @@ impl<'r> Agent<'r> {
         }
     }
 
+    /// Record a typed request for ↑/↓ recall and the history file, as the line editor does.
+    /// `quit` and friends are not worth recalling (they would be the first thing ↑ shows).
+    fn record_history(&mut self, line: &str) {
+        if crate::tools::is_word(line, &["quit", "exit", "bye"]) {
+            return;
+        }
+        if self.history.last().map(String::as_str) != Some(line) {
+            self.history.push(line.to_string());
+            // Saving is a convenience: a full disk or a read-only home must not stop Cyore.
+            if let Some(file) = &self.settings.history_file {
+                let _ = crate::history::append(file, line);
+            }
+        }
+    }
+
+    /// Interactive mode on the alternate screen as a bordered, scrollable frame (add-fullscreen-
+    /// viewport). The caller (main.rs) switches to the alternate screen around this and restores it
+    /// on return. `banner` is shown first; `updates` carries the background update check's result,
+    /// shown as an indicator at the input box's bottom right.
+    #[cfg(unix)]
+    pub fn run_framed(&mut self, banner: &str, updates: crate::frame::Updates) -> io::Result<()> {
+        let frame = crate::frame::Frame::new(updates);
+        {
+            let style = self.style();
+            let mut w = frame.writer();
+            for warning in &self.warnings {
+                writeln!(w, "{}", style.error(&format!("warning: {warning}")))?;
+            }
+            write!(w, "{banner}")?;
+        }
+        loop {
+            let home = self.settings.home.clone();
+            let line = match frame.read_line_framed(
+                &self.history,
+                &slash_names(),
+                &self.cwd,
+                home.as_deref(),
+            )? {
+                Some(line) => line.trim().to_string(),
+                None => return Ok(()),
+            };
+            if line.is_empty() {
+                continue;
+            }
+            let style = self.style();
+            frame.echo(&format!("{} {}", style.bold("\u{203a}"), style.bold(&line)));
+            self.record_history(&line);
+            let mut reader = frame.reader(self.cwd.clone(), home);
+            let mut writer = frame.writer();
+            if self.handle(&line, &mut reader, &mut writer)?.quit {
+                return Ok(());
+            }
+        }
+    }
+
+    /// `update` / `/update`: update Cyore itself to the latest release, the same checked and
+    /// confirmed flow as `cyore upgrade` (upgrade.rs). Reads the y/n answer from `input` and shows
+    /// its messages on `out`, so in the full-screen frame it is answered in the input box like any
+    /// other command. A failure is shown, not fatal.
+    fn run_update(
+        &mut self,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<RequestReport> {
+        if let Err(message) = crate::upgrade::run(input, out) {
+            writeln!(out, "{}", self.style().error(&message))?;
+        }
+        Ok(RequestReport::default())
+    }
+
+    /// Search the whole internet through the configured search API (add-web-search). Shows the
+    /// search (naming the host, never the key), asks `y` before the network call, fetches with
+    /// `curl`, then shows the top results or a report built from them. Returns false only when the
+    /// request itself failed (so later steps stop); no results is not a failure.
+    fn web_search(
+        &mut self,
+        query: &str,
+        report: bool,
+        _size: crate::webtext::ReportSize,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let style = self.style();
+        // Always have a backend: the env one if set, else the built-in DuckDuckGo default.
+        let config = crate::websearch::Config::resolve();
+        let host = config.host();
+        writeln!(
+            out,
+            "{}",
+            style.tool_call("Search", query, &format!("the web · via {host}"))
+        )?;
+        if self.settings.dry_run {
+            writeln!(
+                out,
+                "{}",
+                style.dim(&style.output("Dry run: not searching."))
+            )?;
+            return Ok(true);
+        }
+        if !web_confirm(&style, input, out)? {
+            writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
+            return Ok(true);
+        }
+        // Web requests get more time than a local command (a page can be slow), like the web tool.
+        let timeout = Duration::from_secs(self.settings.timeout.as_secs().max(30));
+        let body = match crate::websearch::fetch(&config, query, timeout) {
+            Ok(body) => body,
+            Err(why) => {
+                writeln!(out, "{}", style.error(&why))?;
+                return Ok(false);
+            }
+        };
+        let results = crate::websearch::parse_results(&body, 8);
+        let text = if report {
+            crate::websearch::format_report(query, &host, &results)
+        } else {
+            crate::websearch::format_results(query, &host, &results)
+        };
+        // Kept so `save it to …` and `remember` work on the results.
+        self.memory.set_last_output(text.clone(), &self.cwd);
+        if report {
+            writeln!(
+                out,
+                "{}",
+                style.markdown(&text, style.width.saturating_sub(5))
+            )?;
+        } else {
+            writeln!(out, "{}", style.output(&text))?;
+        }
+        Ok(true)
+    }
+
     /// One request: perceive (split into steps), then decide → act → observe for each step.
     /// `input` is also where confirmations are read from.
     pub fn handle(
@@ -1204,6 +1371,11 @@ impl<'r> Agent<'r> {
         if request.trim() == "?" {
             writeln!(out, "{}", self.style().say(&keys_and_commands()))?;
             return Ok(report);
+        }
+        // `update` (the word on its own, or `/update`) updates Cyore itself (add-fullscreen-
+        // viewport): the same checked, confirmed flow as `cyore upgrade`.
+        if crate::tools::is_word(request.trim(), &["update"]) {
+            return self.run_update(input, out);
         }
         let steps = split_steps(request);
         for (i, step) in steps.iter().enumerate() {
@@ -1249,6 +1421,11 @@ impl<'r> Agent<'r> {
                     }
                     ok
                 }
+                Decision::WebSearch {
+                    query,
+                    report,
+                    size,
+                } => self.web_search(&query, report, size, input, out)?,
             };
             if !ok {
                 report.failed = true;
@@ -1305,6 +1482,7 @@ impl<'r> Agent<'r> {
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
             Decision::Help => Err("ask that inside cyore".to_string()),
             Decision::Report { .. } => Err("reports are made inside cyore".to_string()),
+            Decision::WebSearch { .. } => Err("web search works inside cyore".to_string()),
             Decision::Save(_) => Err("saving output works inside cyore".to_string()),
             Decision::WriteFile { .. } => Err("the graph is written inside cyore".to_string()),
             Decision::Quit => Err("nothing to do".to_string()),
@@ -1401,12 +1579,15 @@ impl<'r> Agent<'r> {
             // At a terminal: "✻ Working… (3s · esc to stop)" until output arrives, and Esc
             // stops the command (activity.rs).
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let activity = self
-                .settings
-                .line_editor
+            // No spinner in the full-screen frame: it writes its own status line assuming the
+            // terminal's own layout, which the managed frame does not have.
+            let activity = (self.settings.line_editor && !self.settings.fullscreen)
                 .then(|| crate::activity::Activity::start(cancel.clone(), self.settings.color));
-            // Fold long output at a terminal, but never a report (it is the answer itself).
-            let fold = self.settings.line_editor && self.report_topic.is_none();
+            // Fold long output at a terminal, but never a report (it is the answer itself). In the
+            // full-screen frame nothing is folded: scrolling reaches it instead.
+            let fold = self.settings.line_editor
+                && !self.settings.fullscreen
+                && self.report_topic.is_none();
             let mut shown_lines = 0;
             let mut held: Vec<String> = Vec::new();
             let mut hidden = 0;
@@ -1508,6 +1689,22 @@ impl<'r> Agent<'r> {
         });
         Ok(ok)
     }
+}
+
+/// Ask before a web search (add-web-search). Only `y`/`yes` (any case) searches. Reads one line
+/// from `input`, so it works at a terminal, in the full-screen frame and when piped.
+fn web_confirm(style: &Style, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
+    write!(out, "  {} ", style.bold("Search the web? (y/n)"))?;
+    out.flush()?;
+    let mut answer = String::new();
+    if input.read_line(&mut answer)? == 0 {
+        writeln!(out)?;
+        return Ok(false);
+    }
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
 }
 
 /// Ask "Run this? (y/n, ? explains)". Only `y`/`yes` (any case) runs; `?` explains the command
@@ -1823,6 +2020,7 @@ mod tests {
             color: false,
             width: Some(0),
             line_editor: false,
+            fullscreen: false,
             history_file: None,
             brain_info: String::new(),
             brain: crate::embedded::Brain::Transformer,
@@ -2329,7 +2527,13 @@ mod tests {
     #[test]
     fn test_web_dry_run_shows_command_and_runs_nothing() {
         let runner = RecordingRunner::default();
-        let (text, ran) = session(&runner, true, "web rust programming language\n");
+        // Naming Wikipedia keeps the Wikipedia (lightpanda) command this test checks; a plain
+        // "web rust …" now goes to the search backend (DuckDuckGo) instead.
+        let (text, ran) = session(
+            &runner,
+            true,
+            "search wikipedia for rust programming language\n",
+        );
         assert!(ran.is_empty());
         assert!(
             text.contains("● Web(https://")
@@ -2370,7 +2574,7 @@ mod tests {
         );
         // `again` replays the stored command and still gets the web timeout.
         let runner = RecordingRunner::default();
-        let (text, ran) = session(&runner, false, "web rust\ny\nagain\ny\n");
+        let (text, ran) = session(&runner, false, "search wikipedia for rust\ny\nagain\ny\n");
         assert_eq!(ran.len(), 2);
         assert_eq!(ran[0], ran[1]);
         assert_eq!(text.matches("Run this?").count(), 2);
@@ -2395,7 +2599,11 @@ mod tests {
             silent: true,
             ..Default::default()
         };
-        let (text, _) = session(&runner, false, "web rust\ny\nshow files\ny\n");
+        let (text, _) = session(
+            &runner,
+            false,
+            "search wikipedia for rust\ny\nshow files\ny\n",
+        );
         assert_eq!(text.matches("✓ done: no output").count(), 2, "{text}");
         // The retry hint is only for web commands.
         assert_eq!(text.matches("Try again").count(), 1, "{text}");
@@ -2407,7 +2615,11 @@ mod tests {
             missing: vec!["lightpanda", "ls"],
             ..Default::default()
         };
-        let (text, _) = session(&runner, false, "web rust\ny\nshow files\ny\n");
+        let (text, _) = session(
+            &runner,
+            false,
+            "search wikipedia for rust\ny\nshow files\ny\n",
+        );
         assert_eq!(text.matches("could not start").count(), 2, "{text}");
         assert_eq!(text.matches("https://lightpanda.io/").count(), 1, "{text}");
     }
