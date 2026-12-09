@@ -6,6 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Connected-device support for running Cyore on a small host with other hardware plugged in
+  (add-device-tools). Cyore describes the sibling devices from built-in knowledge — "what is
+  beewave", "what is the zt9101 dongle", "what is the walpad" — before the model, running nothing.
+  A new read-only `beewave` built-in reads a bounded snapshot of a BeeWave board's serial debug log
+  (`/dev/ttyACM0` by default, or a `/dev/ttyACM*` / `/dev/ttyUSB*` device you name); shown, needs
+  `y`, and never writes to the device. (BeeWave's own Wi-Fi/BLE telemetry is binary-over-Bluetooth
+  to its PWA, which Cyore does not decode.) The ZT9101 dongle's offensive capabilities
+  (monitor mode, injection, deauth, handshake capture, cracking) remain refused by design.
 - Web search that works out of the box, with no setup and no browser. `web <words>`, `search the
   web for <words>` and `research <topic>` now call a search API with `curl` and show the top results
   (or a report built from them). The built-in default is DuckDuckGo's Instant Answer API — free, no

@@ -132,7 +132,9 @@ pub const ARG_SPACE: char = '\u{E000}';
 /// - `portscan <address>`: TCP connect scan of 100 common ports (one private address).
 /// - `netscan <range>`: which devices answer (one private address or CIDR /24–/32).
 /// - `whois <domain>`: the public registration record (one plain domain name).
-pub const BUILTINS: &[&str] = &["portscan", "netscan", "whois"];
+/// - `beewave [device]`: read a bounded snapshot of a BeeWave monitor's passive serial telemetry,
+///   read-only (one `/dev/ttyACM*` / `/dev/ttyUSB*` path, default `/dev/ttyACM0`; add-device-tools).
+pub const BUILTINS: &[&str] = &["portscan", "netscan", "whois", "beewave"];
 
 /// The only flags `lightpanda` may run with, in this order, followed by exactly one URL.
 /// The web tool builds its commands from this list, so the tool and the rule cannot drift apart.
@@ -578,6 +580,34 @@ fn check_scan(program: &str, args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
+/// A serial-device path `beewave` may read: `/dev/ttyACM<n>` or `/dev/ttyUSB<n>`, with `<n>` a run
+/// of digits. Only these two USB-serial families, so the rule can never be widened into "read any
+/// file under /dev" (block devices like `/dev/sda` are a blocked pattern anyway) or an arbitrary
+/// path. No trailing text, no `..`, no option-looking argument.
+pub fn is_serial_device(path: &str) -> bool {
+    let digits = path
+        .strip_prefix("/dev/ttyACM")
+        .or_else(|| path.strip_prefix("/dev/ttyUSB"));
+    matches!(digits, Some(n) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `beewave`: read-only snapshot of a BeeWave monitor's passive serial telemetry. It takes no
+/// argument (then the built-in reads `/dev/ttyACM0`) or exactly one serial-device path
+/// (`/dev/ttyACM*` / `/dev/ttyUSB*`). Nothing else: no second argument, no option, no other path,
+/// so the built-in can only ever open a USB-serial device, and only to read it.
+fn check_beewave(args: &[&str]) -> Result<(), Refusal> {
+    match args {
+        [] => Ok(()),
+        [path] if is_serial_device(path) => Ok(()),
+        [path] => Err(Refusal(format!(
+            "beewave reads a serial device: `{path}` is not a /dev/ttyACM* or /dev/ttyUSB* path"
+        ))),
+        _ => Err(Refusal(
+            "beewave takes no argument (reads /dev/ttyACM0) or one serial-device path".to_string(),
+        )),
+    }
+}
+
 /// Folders whose contents keep the system running. cp and mv may not write there or take from
 /// there by an absolute path (`sudo` is blocked, so permissions protect the rest of them too).
 const SYSTEM_DIRS: &[&str] = &[
@@ -959,6 +989,7 @@ pub fn check_with(
         "lightpanda" => check_lightpanda(args)?,
         "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
+        "beewave" => check_beewave(args)?,
         "cp" | "mv" => check_copy_move(program, args)?,
         "cargo" => check_cargo(args)?,
         "env" => check_env(args)?,
@@ -1500,6 +1531,38 @@ mod tests {
             let err = refused(command, &no_slots());
             assert!(err.contains(why), "{command}: {err}");
         }
+    }
+
+    #[test]
+    fn test_beewave_rule() {
+        // No argument (default /dev/ttyACM0) and the two allowed serial families are accepted.
+        assert!(check("beewave", &no_slots(), None).is_ok());
+        assert!(check("beewave /dev/ttyACM0", &no_slots(), None).is_ok());
+        assert!(check("beewave /dev/ttyACM1", &no_slots(), None).is_ok());
+        assert!(check("beewave /dev/ttyUSB0", &no_slots(), None).is_ok());
+        for (command, why) in [
+            ("beewave /etc/passwd", "not a /dev/ttyACM"),
+            ("beewave /dev/sda", "/dev/sd"), // a block device: blocked pattern, before the rule
+            ("beewave /dev/ttyS0", "not a /dev/ttyACM"), // not a USB-serial family
+            ("beewave /dev/ttyACM", "not a /dev/ttyACM"), // needs a number
+            ("beewave /dev/ttyACMx", "not a /dev/ttyACM"),
+            ("beewave /dev/ttyACM0 /dev/ttyACM1", "no argument"), // at most one path
+            ("beewave -r", "not a /dev/ttyACM"),
+        ] {
+            let err = refused(command, &no_slots());
+            assert!(err.contains(why), "{command}: {err}");
+        }
+    }
+
+    #[test]
+    fn test_is_serial_device() {
+        assert!(is_serial_device("/dev/ttyACM0"));
+        assert!(is_serial_device("/dev/ttyUSB12"));
+        assert!(!is_serial_device("/dev/ttyACM"));
+        assert!(!is_serial_device("/dev/ttyACM0x"));
+        assert!(!is_serial_device("/dev/ttyS0"));
+        assert!(!is_serial_device("/dev/sda"));
+        assert!(!is_serial_device("ttyACM0"));
     }
 
     #[test]

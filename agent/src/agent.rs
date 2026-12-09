@@ -23,10 +23,10 @@ use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool
 use crate::skills::{LearnTool, SharedSkills, SkillStore, SkillTool};
 use crate::steps::split_steps;
 use crate::tools::{
-    AgainTool, CdTool, CommandTool, Decision, FilterTool, FixTool, FolderSearchTool, FollowUpTool,
-    GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool, ModelTool, Proposal, QuitTool,
-    RefineTool, ReportTool, SaveTool, ScanTool, SecurityToolInfoTool, ShodanTool, Tool, WebTool,
-    WhoisTool,
+    AgainTool, CdTool, CommandTool, Decision, DeviceInfoTool, FilterTool, FixTool,
+    FolderSearchTool, FollowUpTool, GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool,
+    ModelTool, Proposal, QuitTool, RefineTool, ReportTool, SaveTool, ScanTool,
+    SecurityToolInfoTool, ShodanTool, Tool, WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -451,6 +451,9 @@ impl<'r> Agent<'r> {
         // Before HelpTool (which can resolve "what is nmap" to the scan help topic): a
         // definitional question about an offensive tool is answered with its description, not help.
         tools.insert(0, Box::new(SecurityToolInfoTool));
+        // Likewise for a connected device ("what is beewave"): described from built-in knowledge.
+        // A bare `beewave` is not claimed here, so it still runs as the `beewave` built-in command.
+        tools.insert(0, Box::new(DeviceInfoTool));
         // Earlier sessions' requests, for ↑ and ↓.
         let history = settings
             .history_file

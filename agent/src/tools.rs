@@ -1352,6 +1352,31 @@ impl Tool for SecurityToolInfoTool {
     }
 }
 
+/// Answers "what is <device>" for the sibling hardware plugged into the Cyore host (BeeWave, the
+/// ZT9101 Wi-Fi dongle, the WalPad host) from Cyore's own built-in description (add-device-tools).
+/// It only describes; it never runs anything, and for the ZT9101 it states that Cyore does not
+/// drive monitor mode or injection. Placed before the model and before HelpTool so a definitional
+/// question is answered here. A bare `beewave` is not claimed (it stays a command to run).
+pub struct DeviceInfoTool;
+
+impl Tool for DeviceInfoTool {
+    fn name(&self) -> &str {
+        "device info"
+    }
+    fn help(&self) -> &str {
+        "what is <device>: describe a connected device (beewave, zt9101 dongle, walpad). Cyore reads BeeWave with `beewave` but does not drive the dongle's attacks."
+    }
+    fn claims(&self, step: &str) -> bool {
+        crate::help::device_info(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        match crate::help::device_info(step) {
+            Some(answer) => Decision::Say(answer),
+            None => Decision::Say("I don't have a description for that device.".to_string()),
+        }
+    }
+}
+
 /// The folder-search shape as a tool (`folder_search`), so the folder is never lost.
 pub struct FolderSearchTool;
 

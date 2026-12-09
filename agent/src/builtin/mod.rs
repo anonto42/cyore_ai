@@ -5,6 +5,7 @@
 //
 // Standard library only: `std::net` for TCP, `std::thread` for doing many probes at once.
 
+pub mod beewave;
 pub mod netscan;
 pub mod ports;
 pub mod portscan;
@@ -58,7 +59,10 @@ pub fn run(program: &str, args: &[String], deadline: Instant) -> Option<Output> 
         ("portscan", [target, ports]) => Some(portscan::run(target, Some(ports), deadline)),
         ("netscan", [target]) => Some(netscan::run(target, deadline)),
         ("whois", [name]) => Some(whois::run(name, deadline)),
-        ("portscan" | "netscan" | "whois", _) => wrong(),
+        // `beewave` with no argument reads the default device; with one, that serial device.
+        ("beewave", []) => Some(beewave::run("/dev/ttyACM0", deadline)),
+        ("beewave", [device]) => Some(beewave::run(device, deadline)),
+        ("portscan" | "netscan" | "whois" | "beewave", _) => wrong(),
         _ => None,
     }
 }

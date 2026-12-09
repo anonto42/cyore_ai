@@ -239,12 +239,15 @@ only accepts a `CheckedCommand`, so the compiler guarantees nothing unchecked ev
 
 1. **Confirmation.** Only `y` or `yes` runs a command. Anything else, an empty line, or end of
    input skips it. There is no "yes to all". (`agent.rs`, `confirm`)
-2. **Allowlist.** 41 programs (`ls`, `df`, `git`, `cp`, `mv`, `cargo`, …, `lightpanda`), plus 3 **built-in
-   programs** Cyore implements itself (`portscan`, `netscan`, `whois`; see Recon tools). A
+2. **Allowlist.** 41 programs (`ls`, `df`, `git`, `cp`, `mv`, `cargo`, …, `lightpanda`), plus 4 **built-in
+   programs** Cyore implements itself (`portscan`, `netscan`, `whois`, `beewave`; see Recon tools and
+   Devices). A
    test checks that every command in the dataset catalog, filled with real slot values, passes
    the check. Some programs have an extra **argument rule**: `lightpanda <WEB_FLAGS> <one
    http(s) URL>` (no browser server, cookie files or scripts), `portscan <one private
    address>`, `netscan <one private address or range>`, `whois <one plain domain or IPv4>`,
+   `beewave [one /dev/ttyACM* or /dev/ttyUSB* device]` (read-only serial snapshot, default
+   `/dev/ttyACM0`; see Devices),
    `cp`/`mv` (options `-r -R -p -v -n` only, never `/` or a system folder, and Cyore adds
    `-n -v` so nothing is overwritten and what moved is listed), and `cargo` (build, check,
    test, run, fmt, clippy, doc, tree, new, init, bench, metadata, version; not install,
@@ -450,6 +453,27 @@ https://www.openstreetmap.org/search?query=Dhaka
   normal checked `lightpanda fetch`, so no API key and no new program. **Hunter.io** is not
   included: it finds people's e-mail addresses (personal data) and needs a key, which conflicts
   with the privacy rules.
+
+## Devices
+
+Cyore can run on a small Linux host (an aarch64 tablet, say) with other hardware plugged in. It
+knows two things about them, and only those:
+
+- **Describe them.** "what is beewave", "what is the zt9101 dongle", "what is the walpad" are
+  answered from Cyore's own built-in table (`DEVICES` in `help.rs`), before the model, running
+  nothing. Each answer states what Cyore will and will not do with the device.
+- **Read BeeWave's serial log.** `beewave` reads a **read-only** snapshot of a BeeWave board's
+  serial **debug log** (`/dev/ttyACM0` by default, or a `/dev/ttyACM*` / `/dev/ttyUSB*` device you
+  name). It is a built-in like the scanners: shown, needs `y`, bounded by a byte cap and a few
+  seconds, and it **never writes** to the device. Note: BeeWave's actual Wi-Fi/BLE *telemetry* is
+  binary frames sent over Bluetooth LE to its companion PWA, not over USB serial — Cyore does not
+  decode that (it is not a Bluetooth client). This command is for watching a plugged-in board's log.
+
+What Cyore does **not** do: it does not drive the **ZT9101** dongle's monitor mode, injection,
+deauth, handshake capture or cracking — those are attacks on other people's networks, which Cyore
+refuses by design (safety rule 11). It describes the dongle and declines to run those. Driver
+bring-up tools (`iw`, `wpa_supplicant`, `insmod`) are not on the allowlist either; a dongle used
+as a normal Wi-Fi adapter is managed by the host's own system, not by Cyore.
 
 ## Your shortcuts (`teach`)
 

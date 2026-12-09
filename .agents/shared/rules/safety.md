@@ -39,6 +39,15 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      private IPv4 address, `netscan` one such address or CIDR /24–/32, `whois` one plain
      domain. `nmap` is not on the allowlist. No public scan targets, host names, raw packets,
      OS or version detection, or root.
+   - `beewave` (add-device-tools) is a read-only built-in that reads a bounded snapshot of a
+     BeeWave board's serial debug log (its real Wi-Fi/BLE telemetry is binary-over-Bluetooth to the
+     PWA, which Cyore does not decode). Its argument rule (`check_beewave`) takes no
+     argument (default `/dev/ttyACM0`) or exactly one `/dev/ttyACM*` / `/dev/ttyUSB*` device; it
+     opens the device read-only and never writes to it. Cyore describes the connected devices
+     (BeeWave, the ZT9101 Wi-Fi dongle, the WalPad host) from a built-in table (`DEVICES`,
+     help.rs) but drives none of the ZT9101's offensive capabilities (monitor mode, injection,
+     deauth, handshake capture, cracking) — those are attack tools, refused under rule 11. Driver
+     bring-up (`iw`, `wpa_supplicant`, `insmod`) is not on the allowlist.
    - Built-ins run only through the runner after `safety::check` and `y`, like processes.
    - `shodan` only queries Shodan's public InternetDB for public IPv4 addresses (passive), via
      the checked Lightpanda fetch. Hunter.io-style e-mail finding is not allowed (personal data).

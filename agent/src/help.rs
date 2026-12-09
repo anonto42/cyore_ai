@@ -573,6 +573,52 @@ pub fn security_tool_info(step: &str) -> Option<String> {
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// Knowing the sibling hardware you plug into the Cyore host (add-device-tools).
+//
+// The owner runs Cyore on a small Linux tablet and connects other devices to it. Cyore keeps a
+// short, factual description of each, so "what is BeeWave" or "what is the zt9101 dongle" is
+// answered from built-in knowledge rather than guessed. Each description also states plainly what
+// Cyore will and will not do with the device — in particular that it does not drive the ZT9101's
+// monitor mode or packet injection, which are attacks on other systems (safety rule 11).
+
+/// (name shown, words that name it, one-paragraph description).
+pub const DEVICES: &[(&str, &[&str], &str)] = &[
+    (
+        "BeeWave",
+        &["beewave", "bee wave"],
+        "a strictly receive-only ESP32 Wi-Fi/BLE security monitor. It passively sniffs 802.11 and BLE frames — classifying networks, spotting deauth/beacon floods and rogue APs — without ever transmitting. Its telemetry is binary frames sent over Bluetooth LE to its companion web app (Web Bluetooth), which is how you actually read it. Plugged into the Cyore host over USB it also presents a serial console carrying the board's debug log, and Cyore's `beewave` command reads a read-only snapshot of that log (not the Bluetooth telemetry — Cyore is not a Bluetooth client). Cyore only ever reads it; it never sends anything to the device.",
+    ),
+    (
+        "ZT9101 Wi-Fi dongle",
+        &["zt9101", "zt 9101", "zt9101 dongle"],
+        "a ZTOP ZT9101 USB Wi-Fi adapter. With a patched driver it can do monitor mode and packet injection (the aircrack-ng workflow: capturing handshakes, deauthenticating clients). Cyore will describe the dongle, but it does NOT drive monitor mode, injection, deauth, handshake capture or cracking — those act on other people's networks, and Cyore refuses attack tooling by design. As a normal Wi-Fi adapter it is managed by the host's own system, not by Cyore.",
+    ),
+    (
+        "WalPad host",
+        &["walpad", "wal pad", "walpad.8g"],
+        "the small aarch64 Linux tablet (a recovered Walton WalPad 8G) that runs the `cyore` binary itself. Cyore cross-compiles to a single static ARM64 musl binary that runs on it with every safety rule intact. It is the host you plug the other devices into, not a device Cyore reads.",
+    ),
+];
+
+/// If `step` asks what one of the `DEVICES` is, its description; otherwise None. Only a
+/// *definitional* question matches ("what is beewave", "tell me about the zt9101 dongle"): a bare
+/// name like `beewave` is deliberately NOT matched, so it stays a `beewave` command to run rather
+/// than a request to describe. An action request ("put the dongle in monitor mode") is not
+/// definitional, so it returns None and is refused/`unknown` as before.
+pub fn device_info(step: &str) -> Option<String> {
+    let low = step.trim().to_ascii_lowercase();
+    let low = low.trim_end_matches([' ', '?', '!', '.', ',']).trim_start();
+    let spaced = format!(" {} ", low.replace([',', '?', '!', '.'], " "));
+    let (name, _aliases, desc) = DEVICES
+        .iter()
+        .find(|(_, aliases, _)| aliases.iter().any(|a| spaced.contains(&format!(" {a} "))))?;
+    let definitional = DEFINITION_STARTS
+        .iter()
+        .any(|s| low.starts_with(&format!("{s} ")));
+    definitional.then(|| format!("{name}: {desc}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -644,5 +690,27 @@ mod tests {
             assert!(topic_list().contains(&format!("help {}", t.name)));
             assert!(!t.text.is_empty() && !t.summary.is_empty());
         }
+    }
+
+    #[test]
+    fn test_device_info() {
+        // Definitional questions are answered from the DEVICES table.
+        assert!(
+            device_info("what is beewave")
+                .unwrap()
+                .starts_with("BeeWave:")
+        );
+        assert!(device_info("tell me about the zt9101 dongle").is_some());
+        assert!(device_info("what is the walpad").unwrap().contains("ARM64"));
+        // The ZT9101 answer makes the refusal explicit.
+        let z = device_info("what is zt9101").unwrap();
+        assert!(z.contains("does NOT") && z.to_lowercase().contains("injection"));
+        // A bare device name is NOT a describe request: it must stay a command to run.
+        assert!(device_info("beewave").is_none());
+        assert!(device_info("beewave /dev/ttyACM0").is_none());
+        // An action request is not definitional.
+        assert!(device_info("put the zt9101 in monitor mode").is_none());
+        // Unknown devices are left alone.
+        assert!(device_info("what is a toaster").is_none());
     }
 }

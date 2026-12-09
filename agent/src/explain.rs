@@ -87,6 +87,10 @@ const PROGRAMS: &[(&str, &str)] = &[
         "whois",
         "Cyore's built-in lookup of who registered a domain or IP block",
     ),
+    (
+        "beewave",
+        "Cyore's built-in read-only reader of a BeeWave board's serial debug log",
+    ),
 ];
 
 /// Options, per program: (program, option, meaning).
