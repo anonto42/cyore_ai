@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
 ### Added
 - Connected-device support for running Cyore on a small host with other hardware plugged in
   (add-device-tools). Cyore describes the sibling devices from built-in knowledge — "what is
@@ -393,7 +395,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/anonto42/cyore_ai/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/anonto42/cyore_ai/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/anonto42/cyore_ai/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/anonto42/cyore_ai/compare/v0.8.0...v0.9.0
