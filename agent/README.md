@@ -130,7 +130,7 @@ apply:
   with what it does and why; a **permission box** with a menu (`❯ 1. Yes / 2. Explain it first /
   3. No`: ↑/↓ and Enter, a number, `y`/`n`, Esc = No; no "don't ask again"); a spinner
   `✻ Working… (Ns · esc to stop)` until output arrives, and **Esc stops** a running process;
-  output over 12 lines folded to 10 and `… +N lines (/output to see all)`; **colour-highlighted
+  output over 12 lines folded to 10 and `… +N lines (ctrl+o or /output to see all)` (**Ctrl-O** on an empty line shows it all); **colour-highlighted
   commands** (program, options, values) and **Markdown research reports** (headings, bullets,
   emphasis); slash commands `/help /status /brain /theme /clear /history /output /shortcuts /update /exit`
   with a **live menu** under the box and **Tab completion** as you type `/`; a rounded input box
@@ -139,25 +139,36 @@ apply:
   blue, magenta, yellow, red). Piped input keeps plain lines and the one-line question. Cyore
   keeps its own name and colours.
 - **Full-screen viewport** (add-fullscreen-viewport, `screen.rs` + `frame.rs`, at a terminal on
-  Unix): Cyore runs on the **alternate screen** as a fixed, bordered box — `╭─ cyore ─╮` at the
-  top, the conversation in a scrollable region, the **input box pinned at the bottom** — so the
+  Unix): Cyore runs on the **alternate screen**, laid out like a terminal coding agent with no
+  outer border — a welcome header at the top (a small `>_` logo beside the name, version, brain
+  and folder), the conversation in a scrollable region under it, and the **`❯` input line pinned
+  at the bottom** between two rules, with the status line (`? for shortcuts` on the left, folder
+  and git branch on the right) under it — so the
   conversation never flows into your terminal's scrollback and the real terminal is restored
   untouched on quit. The conversation is kept in an in-memory buffer and only a window of it is
   drawn; **PageUp/PageDown**, **Ctrl-Up/Ctrl-Down** and the **mouse wheel** scroll it, and new
-  output snaps the view back to the newest line. The window reflows when you resize the terminal.
-  In this mode confirmations are answered by typing `y`/`n` in the input box (the arrow-key menu,
-  the spinner and output folding, which all assume the terminal's own layout, are off). When
-  input or output is not a terminal, none of this runs and the output stays plain streamed lines.
+  output snaps the view back to the newest line. Resizing the terminal redraws at once (the
+  window-resize signal wakes the input). Under the input, typing `/` lists the matching commands
+  with what each does; Tab's choices and the Ctrl-R search show there too. A long request wraps
+  onto more input rows (up to six, then it scrolls with the cursor). The permission menu (Yes /
+  Explain it first / No) takes the input area's place while it asks; `✻ Working… (esc to stop)`
+  sits just above the input while a command runs, and Esc (or Ctrl-C) stops it — a mouse-wheel
+  scroll does not. Long output folds as it does elsewhere (Ctrl-O shows it all). The frame fits
+  any window, down to a couple of rows: rows are given up from the top (the conversation, then the
+  hint row) and the status line goes before the input, which is always the last row left. When
+  input or output is not
+  a terminal, none of this runs and the output stays plain streamed lines.
 - **Update from GitHub** (add-fullscreen-viewport): at startup a background thread checks GitHub
   **once** for a newer release (silent on failure, no personal data sent, never for a source
-  build). When one is newer than the running build, `v<version> ⬆` appears at the input box's
-  **bottom right**. Type **`update`** (or **`/update`**) to run the same checked, confirmed
+  build). When one is newer than the running build, `v<version> ⬆ /update` appears **just above
+  the input line**, at the right (with `↓ PgDn for newer` beside it while you are scrolled back). Type **`update`** (or **`/update`**) to run the same checked, confirmed
   upgrade as `cyore upgrade`, answered in the input box.
 - **Keys** (`editor.rs`, at a terminal on Unix): ↑ ↓ earlier requests (the last 500 are kept
   in `~/.config/cyore/history`, readable only by you; `quit` is not saved), **Ctrl-R** searches
   them, ← → Home End, Tab completes file and folder names or a `/command` (choices show under the
   box), Ctrl-A/E, Ctrl-U/K/W, Ctrl-C
-  clears the line, Ctrl-D on an empty line quits, PageUp/PageDown and Ctrl-Up/Ctrl-Down scroll the
+  clears the line, Ctrl-D on an empty line quits, Ctrl-O on an empty line shows the last output in
+  full, PageUp/PageDown and Ctrl-Up/Ctrl-Down scroll the
   conversation. The terminal is in raw mode only while you type
   (restored before any command runs).
 - **Ctrl+G in your own shell** (`--suggest`, `--shell-init zsh|bash`): add

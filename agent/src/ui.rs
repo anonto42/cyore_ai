@@ -224,6 +224,28 @@ impl Style {
         lines
     }
 
+    /// The permission question on one line, for a window too short for the box: `Run <command>?`
+    /// then the options, the `selected` one marked `❯` in the accent colour. The frame cuts it to
+    /// the screen width, so the options come before the command could push them off.
+    pub fn permission_line(&self, command: &str, options: &[&str], selected: usize) -> String {
+        let choices: Vec<String> = options
+            .iter()
+            .enumerate()
+            .map(|(i, option)| {
+                if i == selected {
+                    self.accent(&format!("\u{276f} {}. {option}", i + 1))
+                } else {
+                    format!("  {}. {option}", i + 1)
+                }
+            })
+            .collect();
+        format!(
+            "{} {}",
+            choices.join(" "),
+            self.dim(&format!("· run {command}?"))
+        )
+    }
+
     /// A command's output: `  ⎿  ` before the first line, five spaces before the others. Long
     /// lines are cut into pieces that fit, so they stay inside the column.
     pub fn output(&self, text: &str) -> String {
@@ -297,6 +319,34 @@ impl Style {
         }
         out.push_str(&border(&format!("╰{}╯", "─".repeat(inner + 2))));
         out.push('\n');
+        out
+    }
+
+    /// The full-screen welcome (claude-style-viewport): no border, a three-row logo (a little
+    /// terminal window with a `>_` prompt) on the left, and beside it the bold name with
+    /// `version`, then the `info` lines dim. `hint` follows after a blank line. Starts and ends
+    /// with a blank line so it sits apart from the top edge and the first request.
+    pub fn header(&self, version: &str, info: &[String], hint: &str) -> String {
+        const LOGO: [&str; 3] = [
+            "\u{2597}\u{2584}\u{2584}\u{2584}\u{2596}",
+            "\u{2590}>_ \u{258c}",
+            "\u{259d}\u{2580}\u{2580}\u{2580}\u{2598}",
+        ];
+        let mut text = vec![format!("{} {}", self.bold("Cyore"), self.dim(version))];
+        text.extend(info.iter().map(|line| self.dim(line)));
+        let mut out = String::from("\n");
+        for (i, line) in text.iter().enumerate() {
+            // Rows past the logo line up with the text column (logo 5 wide + 3 spaces).
+            let logo = LOGO
+                .get(i)
+                .map_or_else(|| " ".repeat(5), |row| self.accent(row));
+            out.push_str(&format!("{logo}   {line}\n"));
+        }
+        // A short header still shows the whole logo.
+        for row in LOGO.iter().skip(text.len()) {
+            out.push_str(&format!("{}\n", self.accent(row)));
+        }
+        out.push_str(&format!("\n{}\n", self.dim(hint)));
         out
     }
 
@@ -559,14 +609,14 @@ pub fn terminal_width() -> usize {
 }
 
 /// The terminal's height in rows (for the full-screen viewport, add-fullscreen-viewport): asked
-/// from the terminal on Unix, otherwise `$LINES`, otherwise 24. At least 8 so the frame always has
-/// room for a border, one content row and the input box.
+/// from the terminal on Unix, otherwise `$LINES`, otherwise 24. The real height, however small: the
+/// frame fits itself to it (screen.rs drops rows from the top, keeping the input).
 pub fn terminal_height() -> usize {
     os_size()
         .map(|(_, rows)| rows)
         .or_else(|| std::env::var("LINES").ok()?.parse().ok())
         .unwrap_or(24)
-        .max(8)
+        .max(1)
 }
 
 #[cfg(unix)]
@@ -650,6 +700,22 @@ mod tests {
     }
 
     #[test]
+    fn test_header_has_logo_and_info() {
+        let h = PLAIN.header("v1.2.3", &["transformer".into(), "~/x".into()], "/help");
+        let lines: Vec<&str> = h.lines().collect();
+        assert_eq!(lines[0], "", "a blank line above");
+        assert!(lines[1].ends_with("   Cyore v1.2.3"), "{h:?}");
+        assert!(lines[2].contains(">_") && lines[2].ends_with("   transformer"));
+        assert!(lines[3].ends_with("   ~/x"));
+        assert_eq!(lines[5], "/help");
+        // No border.
+        assert!(!h.contains('│') && !h.contains('╭'));
+        // A fourth info line lines up under the others.
+        let h = PLAIN.header("v1", &["a".into(), "b".into(), "dry run".into()], "x");
+        assert!(h.lines().any(|l| l == "        dry run"), "{h:?}");
+    }
+
+    #[test]
     fn test_colour_only_when_asked() {
         assert!(!PLAIN.proposal("ls", "x").contains('\x1b'));
         let colour = Style {
@@ -716,6 +782,12 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("│   3. No")), "{lines:?}");
         // Every line has the same width, so the right border lines up.
         assert!(lines.iter().all(|l| l.chars().count() == 30), "{lines:?}");
+    }
+
+    #[test]
+    fn test_permission_line() {
+        let line = PLAIN.permission_line("df -h", &["Yes", "Explain it first", "No"], 2);
+        assert_eq!(line, "  1. Yes   2. Explain it first ❯ 3. No · run df -h?");
     }
 
     #[test]

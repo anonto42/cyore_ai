@@ -82,6 +82,7 @@ const KEYS: &str = "Shortcuts
   Tab            complete a file or folder name, or a /command
   Ctrl-A / E     start / end of the line;  Ctrl-U / K / W  delete before / after / a word
   Ctrl-C         clear the line;  Ctrl-D on an empty line: quit
+  Ctrl-O         on an empty line: the last output in full (/output)
   Esc            while a command runs: stop it;  in the permission box: No
   Ctrl-G         in your own shell (cyore --shell-init zsh|bash): request → command";
 
@@ -101,7 +102,7 @@ const FOLD_SHOW: usize = 10;
 
 /// The note under folded output.
 fn fold_note(hidden: usize) -> String {
-    format!("… +{hidden} lines (/output to see all)")
+    format!("… +{hidden} lines (ctrl+o or /output to see all)")
 }
 
 /// Commands that ran at least this long show `took …` in the next prompt (like starship).
@@ -342,6 +343,10 @@ pub struct Agent<'r> {
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
     #[cfg_attr(not(unix), allow(dead_code))]
     history: Vec<String>,
+    /// The full-screen frame while `run_framed` drives the session, so a menu (the permission
+    /// box) can be drawn in place of its input area. `None` everywhere else.
+    #[cfg(unix)]
+    frame: Option<crate::frame::Frame>,
 }
 
 impl<'r> Agent<'r> {
@@ -473,6 +478,8 @@ impl<'r> Agent<'r> {
             took: Duration::ZERO,
             help: text,
             history,
+            #[cfg(unix)]
+            frame: None,
             report_topic: None,
             accent: crate::ui::DEFAULT_ACCENT,
             brain,
@@ -486,6 +493,20 @@ impl<'r> Agent<'r> {
 
     /// The welcome box shown once at an interactive start.
     pub fn banner(&self, brain: &str) -> String {
+        let dir = display_dir(&self.cwd, self.settings.home.as_deref());
+        // Full screen: no box, a small logo with the name, the brain and the folder beside it,
+        // like a terminal agent's start screen (claude-style-viewport).
+        if self.settings.fullscreen {
+            let mut info = vec![brain.to_string(), dir];
+            if self.settings.dry_run {
+                info.push("dry run: nothing will be executed".to_string());
+            }
+            return self.style().header(
+                &format!("v{}", env!("CARGO_PKG_VERSION")),
+                &info,
+                "/help for help, /status for your current setup",
+            );
+        }
         // Short, like Claude Code's welcome: the details are one /status away. (`brain` is
         // shown by /status; kept as a parameter for callers that describe it.)
         let _ = brain;
@@ -493,10 +514,7 @@ impl<'r> Agent<'r> {
             String::new(),
             "/help for help, /status for your current setup".to_string(),
             String::new(),
-            format!(
-                "cwd: {}",
-                display_dir(&self.cwd, self.settings.home.as_deref())
-            ),
+            format!("cwd: {dir}"),
         ];
         if self.settings.dry_run {
             lines.push("dry run: nothing will be executed".to_string());
@@ -543,6 +561,22 @@ impl<'r> Agent<'r> {
     fn status_line(&self) -> String {
         let style = self.style();
         // Left: the hint; right: where you are. Lengths are counted before painting.
+        let (left, right) = self.status_parts();
+        let width = self.box_width();
+        let gap = width
+            .saturating_sub(2 + left.chars().count() + right.chars().count() + 1)
+            .max(2);
+        format!(
+            "  {}{}{}",
+            style.dim(left),
+            " ".repeat(gap),
+            style.dim(&right)
+        )
+    }
+
+    /// The status line's two halves, plain text: the hint, and where you are (folder, git branch,
+    /// how long the last commands took, dry run). Shared by the input box and the full-screen frame.
+    fn status_parts(&self) -> (&'static str, String) {
         let left = "? for shortcuts";
         let mut parts = vec![display_dir(&self.cwd, self.settings.home.as_deref())];
         // Like a shell prompt: the git branch of the folder you are in.
@@ -555,17 +589,7 @@ impl<'r> Agent<'r> {
         if self.settings.dry_run {
             parts.push("dry run".to_string());
         }
-        let right = parts.join(" · ");
-        let width = self.box_width();
-        let gap = width
-            .saturating_sub(2 + left.chars().count() + right.chars().count() + 1)
-            .max(2);
-        format!(
-            "  {}{}{}",
-            style.dim(left),
-            " ".repeat(gap),
-            style.dim(&right)
-        )
+        (left, parts.join(" · "))
     }
 
     /// Read one request at a terminal, agent style:
@@ -905,41 +929,62 @@ impl<'r> Agent<'r> {
         // The box needs raw mode, which is Unix-only; elsewhere `title` and `what` are unused.
         #[cfg(not(unix))]
         let _ = (title, what);
-        // In the full-screen frame the arrow-key menu (which draws with cursor-up tricks) cannot
-        // live inside the managed frame, so there the answer is typed in the input box (confirm).
+        // At a terminal: the arrow-key menu. In the full-screen frame it is drawn by the frame in
+        // place of the input area (like an agent's permission prompt); otherwise it is drawn under
+        // the transcript and erased with cursor-up moves.
         #[cfg(unix)]
-        if self.settings.line_editor && !self.settings.fullscreen {
-            let width = self.box_width();
+        if self.settings.line_editor {
             let mut body = vec![command.to_string()];
             if let Some(what) = what {
                 body.push(what.to_string());
             }
+            let question = "Do you want to run it?";
             let options = ["Yes", "Explain it first", "No"];
             loop {
-                let height = style
-                    .permission_box(width, title, &body, "Do you want to run it?", &options, 0)
-                    .len();
-                let mut drawn = false;
-                let mut draw = |selected: usize| -> io::Result<()> {
-                    if drawn {
+                let choice = match &self.frame {
+                    Some(frame) => frame.choose(options.len(), &|selected| {
+                        // As wide as the screen, re-measured on every draw (resizes). A window
+                        // too short for the box (it needs the box plus a row of conversation and
+                        // the hint row) gets the question on one compact line instead, so the
+                        // options are never cut off.
+                        let full = style.permission_box(
+                            terminal_width(),
+                            title,
+                            &body,
+                            question,
+                            &options,
+                            selected,
+                        );
+                        if full.len() + 2 <= crate::ui::terminal_height() {
+                            full
+                        } else {
+                            vec![style.permission_line(command, &options, selected)]
+                        }
+                    })?,
+                    None => {
+                        let width = self.box_width();
+                        let height = style
+                            .permission_box(width, title, &body, question, &options, 0)
+                            .len();
+                        let mut drawn = false;
+                        let mut draw = |selected: usize| -> io::Result<()> {
+                            if drawn {
+                                write!(out, "\x1b[{height}A\r\x1b[J")?;
+                            }
+                            for line in style
+                                .permission_box(width, title, &body, question, &options, selected)
+                            {
+                                write!(out, "{line}\r\n")?;
+                            }
+                            drawn = true;
+                            out.flush()
+                        };
+                        let choice = crate::editor::choose(options.len(), &mut draw)?;
+                        // The box is gone once answered, as in Claude Code.
                         write!(out, "\x1b[{height}A\r\x1b[J")?;
+                        choice
                     }
-                    for line in style.permission_box(
-                        width,
-                        title,
-                        &body,
-                        "Do you want to run it?",
-                        &options,
-                        selected,
-                    ) {
-                        write!(out, "{line}\r\n")?;
-                    }
-                    drawn = true;
-                    out.flush()
                 };
-                let choice = crate::editor::choose(options.len(), &mut draw)?;
-                // The box is gone once answered, as in Claude Code.
-                write!(out, "\x1b[{height}A\r\x1b[J")?;
                 match choice {
                     Some(0) => return Ok(true),
                     Some(1) => {
@@ -1246,7 +1291,8 @@ impl<'r> Agent<'r> {
     /// shown as an indicator at the input box's bottom right.
     #[cfg(unix)]
     pub fn run_framed(&mut self, banner: &str, updates: crate::frame::Updates) -> io::Result<()> {
-        let frame = crate::frame::Frame::new(updates);
+        let frame = crate::frame::Frame::new(updates, self.settings.color);
+        self.frame = Some(frame.clone());
         {
             let style = self.style();
             let mut w = frame.writer();
@@ -1257,6 +1303,8 @@ impl<'r> Agent<'r> {
         }
         loop {
             let home = self.settings.home.clone();
+            let (left, right) = self.status_parts();
+            frame.set_status(left, &right);
             let line = match frame.read_line_framed(
                 &self.history,
                 &slash_names(),
@@ -1270,7 +1318,9 @@ impl<'r> Agent<'r> {
                 continue;
             }
             let style = self.style();
-            frame.echo(&format!("{} {}", style.bold("\u{203a}"), style.bold(&line)));
+            // A blank line before each request separates the turns, as in an agent's transcript.
+            frame.echo("");
+            frame.echo(&format!("{} {}", style.dim("\u{276f}"), style.bold(&line)));
             self.record_history(&line);
             let mut reader = frame.reader(self.cwd.clone(), home);
             let mut writer = frame.writer();
@@ -1582,15 +1632,19 @@ impl<'r> Agent<'r> {
             // At a terminal: "✻ Working… (3s · esc to stop)" until output arrives, and Esc
             // stops the command (activity.rs).
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            // No spinner in the full-screen frame: it writes its own status line assuming the
-            // terminal's own layout, which the managed frame does not have.
-            let activity = (self.settings.line_editor && !self.settings.fullscreen)
-                .then(|| crate::activity::Activity::start(cancel.clone(), self.settings.color));
-            // Fold long output at a terminal, but never a report (it is the answer itself). In the
-            // full-screen frame nothing is folded: scrolling reaches it instead.
-            let fold = self.settings.line_editor
-                && !self.settings.fullscreen
-                && self.report_topic.is_none();
+            // In the full-screen frame the spinner is pinned above the input, output scrolling
+            // above it (claude-style-viewport).
+            let activity = self.settings.line_editor.then(|| {
+                if self.settings.fullscreen {
+                    crate::activity::Activity::start_pinned(cancel.clone(), self.settings.color)
+                } else {
+                    crate::activity::Activity::start(cancel.clone(), self.settings.color)
+                }
+            });
+            // Fold long output at a terminal (the full-screen frame too: one long listing should
+            // not push the conversation away), but never a report (it is the answer itself).
+            // Ctrl-O or /output shows all of it.
+            let fold = self.settings.line_editor && self.report_topic.is_none();
             let mut shown_lines = 0;
             let mut held: Vec<String> = Vec::new();
             let mut hidden = 0;

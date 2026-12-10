@@ -21,3 +21,25 @@
       and on panic); spawn the background check thread; `run_framed` entry when at a terminal on Unix
 - [x] 7. Docs (agent/README.md, README, CHANGELOG), `make check`,
       `openspec validate add-fullscreen-viewport --strict`
+- [x] 8. Borderless agent look (owner request before release): `screen.rs` draws no outer box —
+      content with a one-column margin, then hint row (update indicator, scroll hint), rule, `❯`
+      input, rule, status line (`Agent::status_parts`); `Style::header` (logo + name, version,
+      brain, folder) replaces the welcome box in full screen; tests for the row layout, status
+      line, hint row and header
+- [x] 9. Tested by hand in a real terminal (tmux) and fixed what fell short: the /command menu,
+      Tab's choices and the Ctrl-R prompt under the input (`frame::menu_rows`); a long request
+      wraps onto up to six input rows with the cursor where it is (`frame::input_layout`; the
+      cursor no longer jumps to the end on ←); SIGWINCH handler so a resize redraws at once (and
+      `editor::choose` redraws instead of cancelling on it); the permission menu drawn in place of
+      the input (`Frame::choose`, `Screen::set_panel`); the spinner pinned above the input with
+      Esc to stop (`Activity::start_pinned`), a lone Esc only (an arrow or wheel event is not a
+      stop); frame and spinner share one terminal writer (`frame::write_terminal`) because
+      main.rs holds Rust's stdout lock all session; the bottom area is cut to fit small screens
+      and rows wider than the screen are cut, never wrapped
+- [x] 10. Long output folds in the frame too (`… +N lines (ctrl+o or /output to see all)`); Ctrl-O
+      on an empty line runs `/output` (`Key::ExpandOutput`, both modes, listed under `?`);
+      `terminal_height` reports the real height (no floor of 8) and `Screen::overflow` drops rows
+      from the top on very short screens so the input is the last row left; the pinned spinner
+      skips drawing when the hint row is gone (`idle_hint_row` → `Option`); tests for heights 1–6
+- [x] 11. A window too short for the permission box gets it on one line (`Style::permission_line`:
+      the options first, then `· run <command>?`); ← → move the menu highlight as well as ↑ ↓

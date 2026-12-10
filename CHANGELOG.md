@@ -29,16 +29,24 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   self-hosted SearXNG, or Marginalia with a free key. (A robots-obeying browser can reach none of
   the general engines directly — DuckDuckGo and SearXNG bot-CAPTCHA; Mojeek, Marginalia and the
   search-API endpoints `Disallow` crawlers — hence an API client fetched with `curl`.)
-- Full-screen viewport at a terminal (Unix). Cyore now runs on the alternate screen as a fixed,
-  bordered box — a titled frame (`╭─ cyore ─╮`), a scrollable conversation region, and the input
-  box pinned at the bottom — so the conversation no longer flows into the terminal's scrollback and
+- Full-screen viewport at a terminal (Unix). Cyore now runs on the alternate screen laid out like
+  a terminal coding agent, with no outer border: a welcome header (a small `>_` logo beside the
+  name, version, brain and folder) at the top, the scrollable conversation under it, and at the
+  bottom the `❯` input line between two rules with the status line (`? for shortcuts`, folder and
+  git branch) under it — so the conversation no longer flows into the terminal's scrollback and
   the real terminal is restored untouched on quit. The conversation is kept in an in-memory buffer;
   PageUp/PageDown, Ctrl-Up/Ctrl-Down and the mouse wheel scroll it, and new output snaps back to the
-  newest line. In this mode confirmations are typed (`y`/`n`) in the input box. Piped or scripted
+  newest line; resizing redraws at once. Typing `/` lists the matching commands under the input
+  (Tab's choices and the Ctrl-R search show there too); a long request wraps onto more rows; the
+  permission menu takes the input's place; `✻ Working…` sits above the input while a command runs,
+  and Esc stops it (a mouse-wheel scroll no longer counts as Esc); long output folds, and Ctrl-O
+  (on an empty line, in either mode) shows it all, like `/output`; the frame fits any window down
+  to two rows, the input always the last row left (a window too short for the permission box asks
+  on one line; ← → move its highlight too). Piped or scripted
   use is unchanged (plain streamed lines, no alternate screen, no network call).
 - Update indicator and command. At startup a background thread checks GitHub once for a newer
   release (silent on failure, no personal data, never for a source build); when one is available it
-  shows as `v<version> ⬆` at the input box's bottom right. The word `update` (or `/update`) runs the
+  shows as `v<version> ⬆ /update` just above the input line, at the right. The word `update` (or `/update`) runs the
   same checked, confirmed upgrade as `cyore upgrade`.
 
 ## [0.10.1] - 2026-12-07

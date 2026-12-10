@@ -10,21 +10,19 @@
 // module only wraps, pads and frames them. When output is not a terminal, this module is not used
 // at all and output stays plain streamed lines (so pipes, scripts and tests are unaffected).
 //
-// The chrome is four rows: the top border (with the `cyore` title), a separator, the input row and
-// the bottom border. Everything between the top border and the separator is the content region.
+// The look follows a terminal coding agent's start screen (claude-style-viewport): no outer border.
+// The conversation fills the top of the screen with a one-column margin; at the bottom sit the
+// chrome rows — a hint row (update indicator, "more below" hint), a rule, the input (`❯ …`, one or
+// more rows: a long request wraps), a second rule, and under it either the status line (`? for
+// shortcuts` left, folder and branch right) or a menu (the matching /commands, Tab's choices, the
+// Ctrl-R search). A *panel* (the permission menu) replaces the rules, input and status line while
+// it is shown, as an agent's permission prompt takes the input's place.
 
-/// Rows of chrome around the content: top border, separator, input row, bottom border.
-pub const CHROME_ROWS: usize = 4;
+/// Rows of chrome under the content in the usual case: hint, rule, input row, rule, status line.
+pub const CHROME_ROWS: usize = 5;
 
-/// The frame's box-drawing pieces (rounded, matching the welcome box).
-const TL: char = '╭';
-const TR: char = '╮';
-const BL: char = '╰';
-const BR: char = '╯';
+/// The horizontal rule drawn above and below the input row.
 const H: char = '─';
-const V: char = '│';
-const ML: char = '├';
-const MR: char = '┤';
 
 /// The visible width of `s` in columns, ignoring ANSI escape sequences (`\x1b[…m`), which take no
 /// space on screen. Non-ASCII is counted one column per `char` (good enough for the box and Cyore's
@@ -90,17 +88,6 @@ pub fn wrap_visible(s: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Pad `s` with spaces to exactly `width` visible columns (truncating is the caller's job via
-/// `wrap_visible`). ANSI codes are preserved.
-fn pad_to(s: &str, width: usize) -> String {
-    let w = visible_width(s);
-    if w >= width {
-        s.to_string()
-    } else {
-        format!("{s}{}", " ".repeat(width - w))
-    }
-}
-
 /// The in-memory conversation and the window currently shown.
 pub struct Screen {
     /// Every finished line the agent has produced, in order (may contain ANSI colour).
@@ -112,6 +99,17 @@ pub struct Screen {
     scroll: usize,
     width: usize,
     height: usize,
+    /// Whether to paint the chrome (dim rules and status line). Off for plain tests.
+    color: bool,
+    /// The status line's left and right parts, plain text (the agent sets them before each prompt:
+    /// the folder can change with `cd`). Painted dim and laid out to the width at render time.
+    status: (String, String),
+    /// The input rows, already rendered (`❯ ` on the first, an indent on the rest).
+    input: Vec<String>,
+    /// Rows shown under the bottom rule instead of the status line (a menu), when not empty.
+    below: Vec<String>,
+    /// Rows shown instead of the whole input area (the permission menu), when not empty.
+    panel: Vec<String>,
 }
 
 impl Screen {
@@ -122,17 +120,104 @@ impl Screen {
             scroll: 0,
             width,
             height,
+            color: false,
+            status: (String::new(), String::new()),
+            input: vec![String::new()],
+            below: Vec::new(),
+            panel: Vec::new(),
         }
     }
 
-    /// The text width inside the borders (`│ ` + text + ` │`).
-    pub fn inner_width(width: usize) -> usize {
-        width.saturating_sub(4).max(1)
+    /// The input rows to draw between the rules (at least one row is always drawn).
+    pub fn set_input(&mut self, rows: Vec<String>) {
+        self.input = rows;
+        self.clamp_scroll();
     }
 
-    /// How many content rows fit between the top border and the separator.
-    pub fn content_height(height: usize) -> usize {
-        height.saturating_sub(CHROME_ROWS).max(1)
+    /// A menu to show under the input instead of the status line; empty brings the status back.
+    pub fn set_below(&mut self, rows: Vec<String>) {
+        self.below = rows;
+        self.clamp_scroll();
+    }
+
+    /// A panel to show instead of the whole input area; empty brings the input back.
+    pub fn set_panel(&mut self, rows: Vec<String>) {
+        self.panel = rows;
+        self.clamp_scroll();
+    }
+
+    /// Whether a panel is shown (the cursor is hidden then: there is no input to type into).
+    pub fn has_panel(&self) -> bool {
+        !self.panel.is_empty()
+    }
+
+    /// Paint the chrome dim (a colour terminal).
+    pub fn set_color(&mut self, color: bool) {
+        self.color = color;
+    }
+
+    /// Whether the chrome is painted (so menus drawn with it can match).
+    pub fn color(&self) -> bool {
+        self.color
+    }
+
+    /// The status line under the input: `left` hint and `right` location, plain text.
+    pub fn set_status(&mut self, left: &str, right: &str) {
+        self.status = (left.to_string(), right.to_string());
+    }
+
+    /// The text width of a content row: one column of margin on each side.
+    pub fn inner_width(width: usize) -> usize {
+        width.saturating_sub(2).max(1)
+    }
+
+    /// The hint row (1-based) while no request is being typed — one input row and the status line,
+    /// as while a command runs — for the pinned spinner (activity.rs), which draws there from its
+    /// own thread without access to the screen.
+    /// `None` when the screen is so short that the hint row is not drawn at all.
+    pub fn idle_hint_row(height: usize) -> Option<usize> {
+        let idle = Screen::new(1, height);
+        (idle.content_height() + 1)
+            .checked_sub(idle.overflow())
+            .filter(|row| *row > 0)
+    }
+
+    /// The bottom area (everything under the hint row), cut to fit: it may take every row but the
+    /// hint row and one row of conversation. A panel keeps its *last* rows (the permission menu's
+    /// options are at its end); otherwise rows go from the end (the menu, then the status line),
+    /// keeping at least the rule and the input, so the input row never moves.
+    fn bottom(&self) -> Vec<String> {
+        let room = self.height.saturating_sub(2);
+        if !self.panel.is_empty() {
+            let skip = self.panel.len().saturating_sub(room.max(1));
+            return self.panel[skip..].to_vec();
+        }
+        let rule = self.paint("2", &H.to_string().repeat(self.width));
+        let mut rows = vec![rule.clone()];
+        if self.input.is_empty() {
+            rows.push(String::new());
+        }
+        rows.extend(self.input.iter().cloned());
+        let keep = rows.len();
+        rows.push(rule);
+        if self.below.is_empty() {
+            rows.push(self.status_row());
+        } else {
+            rows.extend(self.below.iter().cloned());
+        }
+        rows.truncate(room.max(keep));
+        rows
+    }
+
+    /// How many content rows fit above the chrome (the hint row, then the bottom area).
+    pub fn content_height(&self) -> usize {
+        self.height.saturating_sub(1 + self.bottom().len()).max(1)
+    }
+
+    /// On a very short screen (a few rows) even one content row, the hint row and the input don't
+    /// all fit: this many rows are dropped from the top, so the input is the last thing to go.
+    fn overflow(&self) -> usize {
+        (self.content_height() + 1 + self.bottom().len()).saturating_sub(self.height)
     }
 
     /// Append freshly produced output (which may contain several `\n`-separated lines, and may end
@@ -177,7 +262,7 @@ impl Screen {
 
     /// How many rows PageUp/PageDown move: one content region, keeping one row of overlap.
     pub fn page_rows(&self) -> usize {
-        Self::content_height(self.height).saturating_sub(1).max(1)
+        self.content_height().saturating_sub(1).max(1)
     }
 
     /// Every content line wrapped to the inner width (what is actually drawable, in order).
@@ -197,7 +282,7 @@ impl Screen {
 
     fn max_scroll(&self) -> usize {
         let total = self.visual_rows().len();
-        total.saturating_sub(Self::content_height(self.height))
+        total.saturating_sub(self.content_height())
     }
 
     fn clamp_scroll(&mut self) {
@@ -223,75 +308,117 @@ impl Screen {
         self.scroll > 0
     }
 
-    /// Build the whole frame as one string that redraws the screen from the home position: the top
-    /// border with the title, the content window, the separator, the input row (with the optional
-    /// update `indicator` at its right), and the bottom border. `input` is the already-rendered
-    /// input text (e.g. `› show me the files`); the caller positions the cursor afterwards. Each row
-    /// ends with `\x1b[K` (erase to end of line) so leftovers from a taller previous frame are
-    /// cleared without a full-screen wipe (less flicker).
-    pub fn frame(&self, input: &str, indicator: Option<&str>) -> String {
-        let inner = Self::inner_width(self.width);
-        let content_h = Self::content_height(self.height);
-        let rows = self.visual_rows();
-        // The window of content rows currently visible.
-        let end = rows.len().saturating_sub(self.scroll);
-        let start = end.saturating_sub(content_h);
-        let window = &rows[start..end];
-
-        let mut out = String::from("\x1b[H"); // cursor home
-        // Top border: ╭─ cyore ─────╮
-        let title = " cyore ";
-        // The region between the two corners is `inner + 2` wide; it holds one leading `─`, the
-        // title, then dashes.
-        let dashes = (inner + 1).saturating_sub(visible_width(title));
-        out.push_str(&format!(
-            "{TL}{H}{title}{}{TR}\x1b[K\n",
-            H.to_string().repeat(dashes)
-        ));
-        // Content rows, padded; blanks fill a short conversation so the box keeps its height.
-        for i in 0..content_h {
-            let line = window.get(i).map(String::as_str).unwrap_or("");
-            out.push_str(&format!("{V} {} {V}\x1b[K\n", pad_to(line, inner)));
+    /// Paint `text` with the ANSI code `code` when colour is on.
+    fn paint(&self, code: &str, text: &str) -> String {
+        if self.color && !text.is_empty() {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_string()
         }
-        // Separator.
-        out.push_str(&format!(
-            "{ML}{}{MR}\x1b[K\n",
-            H.to_string().repeat(inner + 2)
-        ));
-        // Input row: `│ › … [indicator] │`. The indicator sits at the right, inside the border.
-        out.push_str(&format!(
-            "{V} {} {V}\x1b[K\n",
-            self.input_cell(input, indicator, inner)
-        ));
-        // Bottom border.
-        out.push_str(&format!(
-            "{BL}{}{BR}\x1b[K",
-            H.to_string().repeat(inner + 2)
-        ));
+    }
+
+    /// Every screen row, top to bottom, as plain row text (no cursor movement): the content window,
+    /// then the hint row, then either the panel or the rule, the input rows, a rule and the status
+    /// line (or the menu under the input). `indicator` is the update notice, if any. Kept apart from
+    /// `frame` so tests can check the layout row by row.
+    pub fn rows(&self, indicator: Option<&str>) -> Vec<String> {
+        let content_h = self.content_height();
+        let visual = self.visual_rows();
+        // The window of content rows currently visible.
+        let end = visual.len().saturating_sub(self.scroll);
+        let start = end.saturating_sub(content_h);
+        let window = &visual[start..end];
+
+        let mut rows = Vec::with_capacity(self.height);
+        // Content rows with a one-column left margin; blanks fill a short conversation so the input
+        // stays pinned to the bottom of the screen.
+        for i in 0..content_h {
+            rows.push(match window.get(i) {
+                Some(line) => format!(" {line}"),
+                None => String::new(),
+            });
+        }
+        rows.push(self.hint_row(indicator));
+        rows.extend(self.bottom());
+        let over = self.overflow().min(rows.len());
+        rows.drain(..over);
+        rows
+    }
+
+    /// Build the whole frame as one string that redraws the screen: each row is placed with an
+    /// absolute cursor move and cleared before it is written (`\x1b[K`), so leftovers from a
+    /// previous frame vanish without a full-screen wipe (less flicker), and a row that fills the
+    /// last column never makes the terminal scroll. The caller positions the cursor afterwards.
+    pub fn frame(&self, indicator: Option<&str>) -> String {
+        let mut out = String::new();
+        for (i, row) in self.rows(indicator).iter().enumerate() {
+            out.push_str(&format!("\x1b[{};1H\x1b[K{}", i + 1, self.fit(row)));
+        }
         out
     }
 
-    /// The text between the input row's borders: the input on the left, the indicator (if any) at
-    /// the right, padded to the inner width. If they would collide, the indicator is dropped.
-    fn input_cell(&self, input: &str, indicator: Option<&str>, inner: usize) -> String {
-        match indicator {
-            Some(ind) if visible_width(input) + 1 + visible_width(ind) <= inner => {
-                let gap = inner - visible_width(input) - visible_width(ind);
-                format!("{input}{}{ind}", " ".repeat(gap))
-            }
-            _ => pad_to(input, inner),
+    /// `row` cut to the screen width, so a row never wraps onto the next one (which would push the
+    /// layout down). A cut row ends with a colour reset, in case the cut fell inside a coloured run.
+    fn fit(&self, row: &str) -> String {
+        if visible_width(row) <= self.width {
+            return row.to_string();
+        }
+        let mut cut = wrap_visible(row, self.width).swap_remove(0);
+        if self.color {
+            cut.push_str("\x1b[0m");
+        }
+        cut
+    }
+
+    /// The row just above the input: right-aligned notices — "more below" while scrolled back, and
+    /// the update indicator (e.g. `v0.11.0 ⬆ /update`) once the background check finds a release.
+    fn hint_row(&self, indicator: Option<&str>) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let mut width = 0;
+        if self.scrolled_back() {
+            let more = "\u{2193} PgDn for newer";
+            width += visible_width(more);
+            parts.push(self.paint("2", more));
+        }
+        if let Some(ind) = indicator {
+            let text = format!("{ind} /update");
+            width += visible_width(&text) + if parts.is_empty() { 0 } else { 3 };
+            parts.push(self.paint("1", &text));
+        }
+        if parts.is_empty() || width + 1 > self.width {
+            return String::new();
+        }
+        let joined = parts.join(&self.paint("2", " \u{b7} "));
+        format!("{}{joined}", " ".repeat(self.width - width - 1))
+    }
+
+    /// The status line: the hint on the left, where you are on the right, both dim. When they do
+    /// not both fit, the hint goes first; a location wider than the screen is cut from its start.
+    fn status_row(&self) -> String {
+        let (left, right) = (&self.status.0, &self.status.1);
+        let (lw, rw) = (left.chars().count(), right.chars().count());
+        // Two columns of margin on the left (under the input text), one on the right.
+        let room = self.width.saturating_sub(3);
+        if lw + 2 + rw <= room {
+            let gap = room - lw - rw;
+            format!(
+                "  {}{}{}",
+                self.paint("2", left),
+                " ".repeat(gap),
+                self.paint("2", right)
+            )
+        } else {
+            let cut: String = right.chars().skip(rw.saturating_sub(room)).collect();
+            format!("  {}", self.paint("2", &cut))
         }
     }
 
-    /// The screen column (1-based) where the cursor sits after `frame` is written, given the input
-    /// text's visible width. The input row is `│ ` (2 cols) then the text.
-    pub fn input_cursor_col(input_visible: usize) -> usize {
-        3 + input_visible
-    }
-
-    /// The screen row (1-based) of the input line: top border + content + separator, then here.
-    pub fn input_row(height: usize) -> usize {
-        1 + Self::content_height(height) + 1 + 1
+    /// The screen row (1-based) of the first input row: content, hint row and the first rule,
+    /// then here.
+    pub fn input_row(&self) -> usize {
+        (self.content_height() + 3)
+            .saturating_sub(self.overflow())
+            .max(1)
     }
 }
 
@@ -320,44 +447,163 @@ mod tests {
     }
 
     #[test]
-    fn test_frame_layout_is_rectangular() {
+    fn test_frame_layout_pins_input_between_rules() {
         let mut s = Screen::new(30, 10);
+        s.set_status("? for shortcuts", "~/x");
         s.push("one\ntwo\nthree\n");
-        let frame = s.frame("› go", None);
-        let lines: Vec<&str> = frame.trim_start_matches("\x1b[H").split('\n').collect();
-        // Chrome + content rows = height.
-        assert_eq!(lines.len(), 10, "{frame:?}");
-        // Top and bottom borders.
-        assert!(lines[0].starts_with("╭─ cyore ─"));
-        assert!(lines.last().unwrap().starts_with("╰"));
-        // Every visible row (ANSI stripped, minus the erase code) is the same width.
-        let widths: Vec<usize> = lines
-            .iter()
-            .map(|l| visible_width(&l.replace("\x1b[K", "")))
-            .collect();
-        assert!(widths.iter().all(|&w| w == 30), "{widths:?}");
+        s.set_input(vec!["❯ go".to_string()]);
+        let rows = s.rows(None);
+        // Content + chrome = height, and the input sits where the cursor is parked.
+        assert_eq!(rows.len(), 10, "{rows:?}");
+        assert_eq!(s.input_row(), 8);
+        // Content starts at the top with a one-column margin; no border around it.
+        assert_eq!(rows[0], " one");
+        assert_eq!(rows[2], " three");
+        assert_eq!(rows[3], "");
+        // Hint row (empty), rule, input, rule, status line.
+        let rule = "─".repeat(30);
+        assert_eq!(rows[5], "");
+        assert_eq!(rows[6], rule);
+        assert_eq!(rows[7], "❯ go");
+        assert_eq!(rows[8], rule);
+        assert!(rows[9].starts_with("  ? for shortcuts"), "{:?}", rows[9]);
+        assert!(rows[9].ends_with("~/x"));
+        assert_eq!(visible_width(&rows[9]), 29, "one column spare on the right");
+        // The drawn frame places every row with an absolute cursor move.
+        let frame = s.frame(None);
+        assert!(frame.starts_with("\x1b[1;1H\x1b[K one"));
+        assert!(frame.contains("\x1b[8;1H\x1b[K❯ go"));
+        assert!(!frame.contains('\n'));
+    }
+
+    #[test]
+    fn test_multirow_input_menu_and_panel_reshape_the_bottom() {
+        let mut s = Screen::new(30, 12);
+        s.set_status("? for shortcuts", "~/x");
+        // Two input rows: the content shrinks by one, the cursor row moves up by one.
+        s.set_input(vec!["❯ a long".to_string(), "  request".to_string()]);
+        let rows = s.rows(None);
+        assert_eq!(rows.len(), 12);
+        // 6 content rows, the hint row, a rule, then the input (1-based row 9).
+        assert_eq!(s.input_row(), 9);
+        assert_eq!(rows[8], "❯ a long");
+        assert_eq!(rows[9], "  request");
+        assert!(rows[11].contains("shortcuts"));
+        // A menu replaces the status line.
+        s.set_below(vec!["  /help".to_string(), "  /history".to_string()]);
+        let rows = s.rows(None);
+        assert_eq!(rows.len(), 12);
+        assert_eq!(rows[10], "  /help");
+        assert_eq!(rows[11], "  /history");
+        assert!(!rows.iter().any(|r| r.contains("shortcuts")));
+        // A panel replaces rules, input and menu.
+        s.set_panel(vec![
+            "╭─╮".to_string(),
+            "│❯│".to_string(),
+            "╰─╯".to_string(),
+        ]);
+        let rows = s.rows(None);
+        assert_eq!(rows.len(), 12);
+        assert_eq!(rows[9..], ["╭─╮", "│❯│", "╰─╯"]);
+        assert!(!rows.iter().any(|r| r.contains("❯ a long")));
+        assert!(s.has_panel());
+        s.set_panel(Vec::new());
+        assert!(!s.has_panel());
+    }
+
+    #[test]
+    fn test_idle_hint_row_matches_layout() {
+        let mut s = Screen::new(40, 20);
+        s.set_input(vec!["❯ ".to_string()]);
+        s.set_status("? for shortcuts", "~/x");
+        s.set_size(40, 20);
+        // The row `rows` puts the hint on is the one the pinned spinner draws on.
+        assert_eq!(Screen::idle_hint_row(20), Some(s.content_height() + 1));
+        assert_eq!(Screen::idle_hint_row(20), Some(16));
+        // Short screens: the hint row moves up with the dropped rows, then is gone.
+        assert_eq!(Screen::idle_hint_row(4), Some(2)); // conversation, hint, rule, input
+        assert_eq!(Screen::idle_hint_row(3), Some(1)); // the conversation row is dropped
+        assert_eq!(Screen::idle_hint_row(2), None);
+    }
+
+    #[test]
+    fn test_small_screen_never_overflows() {
+        // A 10-row menu on a 9-row screen: cut so the frame is exactly the screen's height.
+        let mut s = Screen::new(30, 9);
+        s.set_input(vec!["❯ /".to_string()]);
+        s.set_below((0..10).map(|i| format!("  /cmd{i}")).collect());
+        let rows = s.rows(None);
+        assert_eq!(rows.len(), 9, "{rows:?}");
+        assert_eq!(s.content_height(), 1);
+        assert_eq!(rows[s.input_row() - 1], "❯ /");
+        assert!(rows.contains(&"  /cmd0".to_string()));
+        // A tall panel keeps its last rows (the options).
+        s.set_panel((0..12).map(|i| format!("p{i}")).collect());
+        let rows = s.rows(None);
+        assert_eq!(rows.len(), 9);
+        assert_eq!(rows.last().unwrap(), "p11");
+        // Rows wider than the screen are cut, never wrapped.
+        let mut s = Screen::new(10, 8);
+        s.set_panel(vec!["x".repeat(25)]);
+        let frame = s.frame(None);
+        assert!(!frame.contains(&"x".repeat(11)));
+        assert!(frame.contains(&"x".repeat(10)));
+    }
+
+    #[test]
+    fn test_tiny_screens_keep_the_input() {
+        for height in 1..=6 {
+            let mut s = Screen::new(20, height);
+            s.set_input(vec!["❯ hi".to_string()]);
+            s.push("old\nnew\n");
+            let rows = s.rows(None);
+            assert_eq!(rows.len(), height, "height {height}: {rows:?}");
+            // The cursor row is the input row, whatever was dropped.
+            assert_eq!(rows[s.input_row() - 1], "❯ hi", "height {height}: {rows:?}");
+        }
+        // Five rows: conversation, hint, rule, input, rule (the status line goes first).
+        let mut s = Screen::new(20, 5);
+        s.set_input(vec!["❯ hi".to_string()]);
+        s.push("new\n");
+        assert_eq!(s.rows(None)[0], " new");
+        // A panel on a 3-row screen still shows its last row.
+        s.set_size(20, 3);
+        s.set_panel(vec!["a".into(), "b".into(), "3. No".into()]);
+        let rows = s.rows(None);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.last().unwrap(), "3. No");
+    }
+
+    #[test]
+    fn test_status_row_drops_hint_when_narrow() {
+        let mut s = Screen::new(20, 8);
+        s.set_status("? for shortcuts", "~/a/long/folder/name");
+        let status = s.rows(None).pop().unwrap();
+        assert!(!status.contains("shortcuts"));
+        assert!(visible_width(&status) <= 20);
+        assert!(status.ends_with("name"));
     }
 
     #[test]
     fn test_push_and_tail_follow() {
-        let mut s = Screen::new(40, 8); // content_height = 4
+        let mut s = Screen::new(40, 8); // content_height = 3
         for i in 0..10 {
             s.push(&format!("line {i}\n"));
         }
         // Following the tail: newest line is visible.
-        assert!(s.frame("", None).contains("line 9"));
-        assert!(!s.frame("", None).contains("line 0"));
+        assert!(s.frame(None).contains("line 9"));
+        assert!(!s.frame(None).contains("line 0"));
     }
 
     #[test]
     fn test_scroll_up_down_and_clamp() {
-        let mut s = Screen::new(40, 8); // content_height = 4
+        let mut s = Screen::new(40, 8); // content_height = 3
         for i in 0..10 {
             s.push(&format!("line {i}\n"));
         }
         assert!(s.scroll_up(3));
         assert!(s.scrolled_back());
-        assert!(s.frame("", None).contains("line 3")); // scrolled into older lines
+        assert!(s.frame(None).contains("line 4")); // scrolled into older lines
         // Cannot scroll past the top.
         assert!(s.scroll_up(1000));
         assert!(!s.scroll_up(1), "clamped at the top");
@@ -368,21 +614,32 @@ mod tests {
         s.scroll_up(5);
         s.push("newest\n");
         assert!(!s.scrolled_back());
-        assert!(s.frame("", None).contains("newest"));
+        assert!(s.frame(None).contains("newest"));
     }
 
     #[test]
-    fn test_indicator_placed_right_or_dropped() {
-        let s = Screen::new(40, 8);
-        let inner = Screen::inner_width(40); // 36
-        let cell = s.input_cell("› hi", Some("v1.2.3 ⬆"), inner);
-        assert_eq!(visible_width(&cell), inner);
-        assert!(cell.starts_with("› hi"));
-        assert!(cell.ends_with("v1.2.3 ⬆"));
-        // No room → indicator dropped, input still padded to width.
-        let long = "›".to_string() + &"x".repeat(40);
-        let cell = s.input_cell(&long, Some("v1 ⬆"), inner);
-        assert!(!cell.contains("v1 ⬆"));
+    fn test_hint_row_shows_indicator_and_scroll_hint() {
+        let mut s = Screen::new(40, 8); // content_height = 3
+        let hint = |s: &Screen, ind| s.rows(ind)[s.content_height()].clone();
+        // Nothing to say: an empty row.
+        assert_eq!(hint(&s, None), "");
+        // The update indicator sits at the right, one column spare.
+        let row = hint(&s, Some("v1.2.3 ⬆"));
+        assert!(row.ends_with("v1.2.3 ⬆ /update"), "{row:?}");
+        assert_eq!(visible_width(&row), 39);
+        // Scrolled back: the "newer below" hint joins it.
+        for i in 0..10 {
+            s.push(&format!("line {i}\n"));
+        }
+        s.scroll_up(2);
+        let row = hint(&s, Some("v1.2.3 ⬆"));
+        assert!(
+            row.contains("PgDn for newer") && row.contains("/update"),
+            "{row:?}"
+        );
+        // No room → nothing rather than a broken row.
+        let narrow = Screen::new(10, 8);
+        assert_eq!(hint(&narrow, Some("v1.2.3 ⬆")), "");
     }
 
     #[test]
@@ -391,7 +648,7 @@ mod tests {
         s.push("answer 1\n");
         // A prompt without a newline shows as the last line.
         s.push("Run this? (y/n) ");
-        assert!(s.frame("", None).contains("Run this? (y/n)"));
+        assert!(s.frame(None).contains("Run this? (y/n)"));
         // It is one line, not merged with the next write once finished.
         s.flush_partial();
         s.push("Skipped.\n");
@@ -408,7 +665,7 @@ mod tests {
         s.push("partial ");
         s.clear();
         assert_eq!(s.visual_rows().len(), 0);
-        assert!(!s.frame("", None).contains("something"));
+        assert!(!s.frame(None).contains("something"));
     }
 
     #[test]

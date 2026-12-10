@@ -29,6 +29,9 @@ pub enum Key {
     Tab,
     /// Ctrl-C: drop the current line, like a shell.
     Interrupt,
+    /// Ctrl-O on an empty line: show the last output in full (`/output`), as an agent expands a
+    /// folded tool result.
+    ExpandOutput,
     /// Ctrl-D: end of input on an empty line, otherwise delete under the cursor.
     Eof,
     /// Ctrl-U: delete everything before the cursor.
@@ -72,6 +75,7 @@ pub fn decode(bytes: &[u8]) -> (Vec<Key>, usize) {
             0x0b => (Some(Key::KillEnd), 1),
             0x17 => (Some(Key::KillWord), 1),
             0x12 => (Some(Key::ReverseSearch), 1),
+            0x0f => (Some(Key::ExpandOutput), 1),
             0x1b => match escape(rest) {
                 Some(found) => found,
                 None => break, // incomplete: wait for more bytes
@@ -264,6 +268,11 @@ impl LineEditor {
                 self.set(&[]);
                 self.shown = None;
             }
+            // Only on an empty line, so a half-typed request is never thrown away.
+            Key::ExpandOutput if self.buffer.is_empty() => {
+                return Action::Submit("/output".to_string());
+            }
+            Key::ExpandOutput => {}
             Key::KillStart => {
                 self.buffer.drain(..self.cursor);
                 self.cursor = 0;
@@ -539,8 +548,9 @@ pub enum MenuStep {
 /// second ("explain"), Esc and Ctrl-C cancel (= No).
 pub fn menu_key(key: &Key, selected: usize, count: usize) -> MenuStep {
     match key {
-        Key::Up => MenuStep::Move((selected + count - 1) % count),
-        Key::Down | Key::Tab => MenuStep::Move((selected + 1) % count),
+        // ← → as well as ↑ ↓: a short window shows the options on one line (permission_line).
+        Key::Up | Key::Left => MenuStep::Move((selected + count - 1) % count),
+        Key::Down | Key::Right | Key::Tab => MenuStep::Move((selected + 1) % count),
         Key::Enter => MenuStep::Pick(selected),
         Key::Char(c) if c.is_ascii_digit() => match c.to_digit(10) {
             Some(n) if (1..=count as u32).contains(&n) => MenuStep::Pick(n as usize - 1),
@@ -571,6 +581,12 @@ pub fn choose(
     loop {
         // SAFETY: fd 0 is stdin and `chunk` is a writable buffer of the length we pass.
         let n = unsafe { libc::read(0, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            // A signal, e.g. a window resize in the full-screen frame: redraw, keep waiting. (Not
+            // a cancel: a resize must never answer the question.)
+            draw(selected)?;
+            continue;
+        }
         if n <= 0 {
             return Ok(None);
         }
@@ -930,6 +946,8 @@ mod tests {
     fn test_menu_keys() {
         assert_eq!(menu_key(&Key::Down, 0, 3), MenuStep::Move(1));
         assert_eq!(menu_key(&Key::Up, 0, 3), MenuStep::Move(2));
+        assert_eq!(menu_key(&Key::Right, 0, 3), MenuStep::Move(1));
+        assert_eq!(menu_key(&Key::Left, 0, 3), MenuStep::Move(2));
         assert_eq!(menu_key(&Key::Enter, 2, 3), MenuStep::Pick(2));
         assert_eq!(menu_key(&Key::Char('2'), 0, 3), MenuStep::Pick(1));
         assert_eq!(menu_key(&Key::Char('9'), 0, 3), MenuStep::Ignore);
