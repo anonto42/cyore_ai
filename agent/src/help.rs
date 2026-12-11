@@ -41,8 +41,8 @@ Every command is shown first and runs only after you answer y. help safety",
         text: "Asking in plain English
 What it does: turns a sentence into one of 79 kinds of commands (files, disk, memory, processes,
   network settings, git, inspection, security checks, exploit search) and fills in the names you mention.
-How it works: a small model built into Cyore reads the sentence (the transformer by default, or
-  --brain joint). It never runs anything itself: it only proposes a command.
+How it works: a small model built into Cyore reads the sentence (the transformer by default,
+  --brain joint, or --brain gpt). It never runs anything itself: it only proposes a command.
 Examples:
   show the files in Downloads          → ls -la Downloads
   how much disk space is left          → df -h
@@ -314,15 +314,22 @@ History lasts until you quit.",
     },
     Topic {
         name: "brains",
-        keywords: &["brain", "brains", "transformer"],
-        summary: "the two models that read your requests",
-        text: "Brains: the two models that read plain English
+        keywords: &["brain", "brains", "transformer", "gpt"],
+        summary: "the three models that read your requests",
+        text: "Brains: the three models that read plain English
   cyore                        the tiny transformer reads first (default)
   cyore --brain joint          the joint model reads first
-Whichever reads first, the other one answers when the first cannot make a command (the reason
-then says \"answered by the joint model\"); a clear \"not supported\" is never overruled.
-Both are built into the one cyore file, run on the CPU, and need no internet or outside AI.
-Neither can run anything: they propose, the safety check decides, you answer y.",
+  cyore --brain gpt            the tiny GPT reads first (/brain gpt switches live)
+Whichever reads first, the next one answers when it cannot make a command (the reason then
+says \"answered by the joint model\"); a clear \"not supported\" is never overruled.
+The GPT can do more than write a command:
+  what is grep                 an answer in words (shown, never run)
+  check my network setup       a plan: every step shown first, then each one checked and
+                               confirmed on its own; a no, a refusal or a failure ends the plan
+  what does this mean?         after a command ran: its reading of the output (also /explain);
+                               check it against the output, a tiny model can be wrong
+All are built into the one cyore file, run on the CPU, and need no internet or outside AI.
+None can run anything: they propose, the safety check decides, you answer y.",
     },
     Topic {
         name: "safety",

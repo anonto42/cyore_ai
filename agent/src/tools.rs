@@ -54,6 +54,13 @@ pub enum Decision {
         report: bool,
         size: crate::webtext::ReportSize,
     },
+    /// Several commands for one goal (the GPT's plans, add-tiny-gpt). The agent shows the whole
+    /// plan, then checks, shows and confirms each step like any proposal, and stops at the first
+    /// step that is refused, blocked or fails.
+    Plan {
+        intro: String,
+        steps: Vec<Proposal>,
+    },
     /// Show Cyore's own help: its tools and the requests it knows. The answer to `help` and to
     /// questions such as "what can you do?" (the model's `about_cyore` intent).
     Help,
@@ -2079,6 +2086,38 @@ pub trait Interpreter {
     fn interpret_with_source(&self, text: &str) -> (Prediction, Option<&'static str>) {
         (self.interpret(text), None)
     }
+
+    /// The whole answer. The command brains only ever give a `Prediction`; the GPT can also
+    /// answer in words or with a plan (add-tiny-gpt).
+    fn answer(&self, text: &str) -> (Answer, Option<&'static str>) {
+        let (p, source) = self.interpret_with_source(text);
+        (Answer::Command(p), source)
+    }
+
+    /// Whether this brain can explain a command's output (only the GPT can).
+    fn can_explain(&self) -> bool {
+        false
+    }
+
+    /// Explain what `command` printed (`output`), in answer to `question`. `None` when this
+    /// brain cannot, or has nothing to say.
+    fn explain(&self, _command: &str, _output: &str, _question: &str) -> Option<String> {
+        None
+    }
+}
+
+/// What a brain made of a request.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    /// A command (or the reason there is none), as every brain gives.
+    Command(Prediction),
+    /// An answer in words (the GPT): shown, never run.
+    Words(String),
+    /// A plan (the GPT): its opening words and its commands, each still checked and confirmed.
+    Plan {
+        intro: String,
+        commands: Vec<String>,
+    },
 }
 
 /// Two brains as one (add-brain-fallback): the chosen one reads the request first; if it cannot
@@ -2091,12 +2130,26 @@ pub struct FallbackInterpreter {
     pub secondary_name: &'static str,
 }
 
+impl FallbackInterpreter {
+    /// After the primary made no command (and did not refuse): the secondary's command, named
+    /// by whichever brain in the rest of the chain made it, or `None`.
+    fn second_opinion(&self, text: &str) -> Option<(Prediction, &'static str)> {
+        let (second, source) = self.secondary.interpret_with_source(text);
+        (second.command.is_some() && second.intent != crate::tools::UNKNOWN_INTENT)
+            .then(|| (second, source.unwrap_or(self.secondary_name)))
+    }
+}
+
 impl Interpreter for FallbackInterpreter {
     fn interpret(&self, text: &str) -> Prediction {
         self.interpret_with_source(text).0
     }
     fn known_words(&self) -> &[String] {
-        self.primary.known_words()
+        // The GPT reads bytes and knows no word list; then typo correction uses the next brain's.
+        match self.primary.known_words() {
+            [] => self.secondary.known_words(),
+            words => words,
+        }
     }
     fn interpret_with_source(&self, text: &str) -> (Prediction, Option<&'static str>) {
         let first = self.primary.interpret(text);
@@ -2104,61 +2157,111 @@ impl Interpreter for FallbackInterpreter {
         if first.command.is_some() || refused {
             return (first, None);
         }
-        let second = self.secondary.interpret(text);
-        if second.command.is_some() && second.intent != crate::tools::UNKNOWN_INTENT {
-            (second, Some(self.secondary_name))
-        } else {
-            (first, None)
+        match self.second_opinion(text) {
+            Some((second, name)) => (second, Some(name)),
+            None => (first, None),
         }
     }
+    fn answer(&self, text: &str) -> (Answer, Option<&'static str>) {
+        let (first, source) = self.primary.answer(text);
+        // Words and plans are the primary's answer, as a refusal is: never overruled.
+        let Answer::Command(p) = &first else {
+            return (first, source);
+        };
+        if p.command.is_some() || p.intent == crate::tools::UNKNOWN_INTENT {
+            return (first, source);
+        }
+        match self.second_opinion(text) {
+            Some((second, name)) => (Answer::Command(second), Some(name)),
+            None => (first, source),
+        }
+    }
+    fn can_explain(&self) -> bool {
+        self.primary.can_explain() || self.secondary.can_explain()
+    }
+    fn explain(&self, command: &str, output: &str, question: &str) -> Option<String> {
+        self.primary
+            .explain(command, output, question)
+            .or_else(|| self.secondary.explain(command, output, question))
+    }
+}
+
+/// Chain brains in order: the first answers, and each later one is asked when all before it
+/// made no command. `brains` must not be empty.
+pub fn chain(brains: Vec<(Box<dyn Interpreter>, &'static str)>) -> Box<dyn Interpreter> {
+    // Build from the back: [a, b, c] → a, then (b, then c).
+    let mut rest = brains.into_iter().rev();
+    let (mut tail, mut tail_name) = rest.next().expect("at least one brain");
+    for (primary, name) in rest {
+        tail = Box::new(FallbackInterpreter {
+            primary,
+            secondary: tail,
+            secondary_name: tail_name,
+        });
+        tail_name = name;
+    }
+    tail
 }
 
 /// The model's name for "out of scope".
 pub const UNKNOWN_INTENT: &str = intent::predict::UNKNOWN;
 
-/// Build an interpreter from the brains **built into the binary**: `brain` is the primary, and
-/// the other embedded brain (if present) answers when the primary cannot (`FallbackInterpreter`),
-/// exactly as `main.rs` wires it at start. Used by `/brain` to switch at runtime (add-rich-tui).
-/// Returns an error if the chosen brain has no embedded model (a `--model DIR` build).
+/// Build an interpreter from the brains **built into the binary**: `brain` first, then the other
+/// embedded brains in `Brain::fallback_order`, each asked when all before it made no command
+/// (`FallbackInterpreter`), exactly as `main.rs` wires it at start. Used by `/brain` to switch at
+/// runtime (add-rich-tui). Returns an error if the chosen brain has no embedded model.
 pub fn embedded_interpreter(
     brain: crate::embedded::Brain,
     threshold: f32,
 ) -> Result<Box<dyn Interpreter>, String> {
-    use crate::embedded::Brain;
-    fn one(brain: Brain, threshold: f32) -> Result<Box<dyn Interpreter>, String> {
-        let (weights, meta) = brain
-            .embedded()
-            .ok_or_else(|| format!("the {} model is not built into this binary", brain.name()))?;
-        match brain {
-            Brain::Joint => {
-                intent::predict::Predictor::from_static(weights, meta).map(|predictor| {
-                    Box::new(ModelInterpreter {
-                        predictor,
-                        threshold,
-                    }) as Box<dyn Interpreter>
-                })
-            }
-            Brain::Transformer => intent::seq2seq::Seq2SeqPredictor::from_static(weights, meta)
-                .map(|predictor| {
-                    Box::new(TransformerInterpreter {
-                        predictor,
-                        threshold,
-                    }) as Box<dyn Interpreter>
-                }),
+    if brain.embedded().is_none() {
+        return Err(format!(
+            "the {} model is not built into this binary",
+            brain.name()
+        ));
+    }
+    let mut brains = Vec::new();
+    for b in brain.fallback_order() {
+        if b.embedded().is_some() {
+            brains.push((load_embedded(b, threshold)?, b.name()));
         }
     }
-    let primary = one(brain, threshold)?;
-    let other = match brain {
-        Brain::Transformer => Brain::Joint,
-        Brain::Joint => Brain::Transformer,
-    };
-    match other.embedded() {
-        Some(_) => Ok(Box::new(FallbackInterpreter {
-            primary,
-            secondary: one(other, threshold)?,
-            secondary_name: other.name(),
-        })),
-        None => Ok(primary),
+    Ok(chain(brains))
+}
+
+/// One brain from the copy built into the binary.
+pub fn load_embedded(
+    brain: crate::embedded::Brain,
+    threshold: f32,
+) -> Result<Box<dyn Interpreter>, String> {
+    use crate::embedded::Brain;
+    let (weights, meta) = brain
+        .embedded()
+        .ok_or_else(|| format!("the {} model is not built into this binary", brain.name()))?;
+    match brain {
+        Brain::Joint => intent::predict::Predictor::from_static(weights, meta).map(|predictor| {
+            Box::new(ModelInterpreter {
+                predictor,
+                threshold,
+            }) as Box<dyn Interpreter>
+        }),
+        Brain::Transformer => {
+            intent::seq2seq::Seq2SeqPredictor::from_static(weights, meta).map(|predictor| {
+                Box::new(TransformerInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
+        Brain::Gpt => {
+            let tokenizer = crate::embedded::gpt_tokenizer().ok_or("the GPT has no tokenizer")?;
+            intent::gpt::GptPredictor::from_static(weights, meta, tokenizer).map(|predictor| {
+                Box::new(GptInterpreter {
+                    predictor,
+                    threshold,
+                }) as Box<dyn Interpreter>
+            })
+        }
     }
 }
 
@@ -2191,6 +2294,84 @@ impl Interpreter for TransformerInterpreter {
     fn known_words(&self) -> &[String] {
         self.predictor.vocab().words()
     }
+}
+
+/// The tiny GPT (`cyore --brain gpt`, add-tiny-gpt). Commands come back as the same
+/// `Prediction` the other brains give (its intent found by matching the catalog's templates);
+/// words and plans come back as `Answer::Words` / `Answer::Plan`. Only text the GPT wrote inside
+/// `<|cmd|>…<|/cmd|>` ever becomes a command, and the agent checks and confirms it as usual.
+pub struct GptInterpreter {
+    pub predictor: intent::gpt::GptPredictor,
+    pub threshold: f32,
+}
+
+impl Interpreter for GptInterpreter {
+    fn interpret(&self, text: &str) -> Prediction {
+        self.predictor.predict(text, self.threshold)
+    }
+    fn answer(&self, text: &str) -> (Answer, Option<&'static str>) {
+        let (reply, confidence) = self
+            .predictor
+            .reply(text, &intent::gpt::Sampling::default());
+        let answer = if reply.plan && !reply.commands.is_empty() && confidence >= self.threshold {
+            Answer::Plan {
+                intro: reply.text.clone(),
+                commands: reply.commands.clone(),
+            }
+        } else if reply.commands.is_empty() && reply.finished && !reply.text.is_empty() {
+            Answer::Words(reply.text.clone())
+        } else {
+            Answer::Command(
+                self.predictor
+                    .to_prediction(text, &reply, confidence, self.threshold),
+            )
+        };
+        (answer, None)
+    }
+    fn can_explain(&self) -> bool {
+        true
+    }
+    fn explain(&self, command: &str, output: &str, question: &str) -> Option<String> {
+        let reply = self.predictor.explain(command, output, question);
+        (!reply.text.is_empty()).then_some(reply.text)
+    }
+}
+
+/// Whether `step` asks about the output just shown ("what does this mean?", "explain this",
+/// `/explain`), rather than for a new command.
+pub fn is_output_question(step: &str) -> bool {
+    if step.trim().starts_with("/explain") {
+        return true;
+    }
+    let lower = step
+        .trim()
+        .trim_end_matches(['?', '!', '.'])
+        .to_ascii_lowercase();
+    const ASKS: &[&str] = &[
+        "explain",
+        "what does this mean",
+        "what does that mean",
+        "what does it mean",
+        "what does the output mean",
+        "explain this",
+        "explain that",
+        "explain the output",
+        "explain this output",
+        "explain it",
+        "is this bad",
+        "is that bad",
+        "is this ok",
+        "is that ok",
+        "is this normal",
+        "is that normal",
+        "what am i looking at",
+        "what is this telling me",
+        "summarise this",
+        "summarize this",
+        "summarise the output",
+        "summarize the output",
+    ];
+    ASKS.contains(&lower.as_str())
 }
 
 /// The topic in the model's research label `cyore research <topic>` (add-web-research).
@@ -2251,7 +2432,36 @@ impl Tool for ModelTool {
     fn claims(&self, _: &str) -> bool {
         true
     }
-    fn decide(&self, step: &str, _: &Memory) -> Decision {
+    fn decide(&self, step: &str, memory: &Memory) -> Decision {
+        // "what does this mean?" after a command ran: a brain that can read output (the GPT)
+        // explains it, in words only (add-tiny-gpt). The output never leaves the machine.
+        if self.interpreter.can_explain() && is_output_question(step) {
+            let output = memory.last_output();
+            let Some(last) = memory.last().filter(|_| !output.trim().is_empty()) else {
+                return Decision::Say(
+                    "There is no output to explain yet: run a command first.".to_string(),
+                );
+            };
+            // `/explain` alone, or `explain`, asks the general question; `/explain <question>`
+            // asks that question.
+            let question = step.trim().trim_start_matches("/explain").trim();
+            let question = if question.is_empty() || question.eq_ignore_ascii_case("explain") {
+                "what does this mean?"
+            } else {
+                question
+            };
+            if let Some(text) = self.interpreter.explain(&last.command, output, question) {
+                return Decision::Say(format!(
+                    "{text}\n(The GPT's reading of the output of {}: check it against the output.)",
+                    last.command
+                ));
+            }
+        }
+        if step.trim().starts_with("/explain") {
+            return Decision::Say(
+                "Explaining output needs the GPT brain: switch with /brain gpt.".to_string(),
+            );
+        }
         // Quoted values ("My Files") become one-word stand-ins for the model (quoting.rs).
         let quoted = match crate::quoting::extract(step) {
             Ok(quoted) => quoted,
@@ -2266,7 +2476,29 @@ impl Tool for ModelTool {
             );
         }
         let (text, fixes) = crate::typo::correct(&quoted.text, self.interpreter.known_words());
-        let (mut p, source) = self.interpreter.interpret_with_source(&text);
+        let (answer, source) = self.interpreter.answer(&text);
+        let mut p = match answer {
+            Answer::Command(p) => p,
+            // The GPT answered in words: shown, never run.
+            Answer::Words(words) => return Decision::Say(words),
+            // The GPT planned several commands: each becomes an ordinary proposal, with any
+            // quoted value put back, and the agent checks and confirms each one.
+            Answer::Plan { intro, commands } => {
+                let steps = commands
+                    .iter()
+                    .map(|c| {
+                        let (command, slots, _) =
+                            crate::quoting::restore(c, &BTreeMap::new(), &quoted.values);
+                        Proposal {
+                            command,
+                            slots,
+                            why: "a step of the GPT's plan".to_string(),
+                        }
+                    })
+                    .collect();
+                return Decision::Plan { intro, steps };
+            }
+        };
         let source = source.map_or(String::new(), |name| format!("; answered by the {name}"));
         let read_as = if fixes.is_empty() {
             String::new()

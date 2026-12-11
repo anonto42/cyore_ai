@@ -5,8 +5,11 @@
 // phrasing (`grammar`). `human` reads a test set written by a person.
 
 pub mod catalog;
+pub mod gpt;
 pub mod grammar;
 pub mod human;
 pub mod learned;
+/// The seeded RNG (also compiled into the generator binary).
+pub mod random;
 pub mod template;
 pub mod tokenize;

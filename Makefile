@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data intent-train intent-eval intent-predict intent-quantize seq2seq-train seq2seq-quantize intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data intent-train intent-eval intent-predict intent-quantize seq2seq-train seq2seq-quantize gpt-data gpt-train gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -39,11 +39,17 @@ help:
 	@printf '%s\n' '  make intent-quantize Write the int8 copy of the model and compare its accuracy'
 	@printf '%s\n' '  make seq2seq-train   Train the tiny seq2seq transformer (cyore --brain transformer)'
 	@printf '%s\n' '  make seq2seq-quantize Write the int8 copy of the transformer'
+	@printf '%s\n' '  make gpt-data        Write the GPT corpus (chat transcripts) into data/gpt/'
+	@printf '%s\n' '  make gpt-train       Train the tiny GPT (cyore --brain gpt), ~1 hour on a laptop CPU'
+	@printf '%s\n' '  make gpt-eval        Score the GPT on the development set (commands, perplexity, explanations)'
+	@printf '%s\n' '  make gpt-quantize    Write the int8 copy of the GPT and compare it with f32'
+	@printf '%s\n' '  make gpt-chat        Talk to the GPT (shows replies, runs nothing)'
 	@printf '%s\n' '  make intent-eval-human Score the model on dataset/human_test.txt (totals only)'
 	@printf '%s\n' '  make human-add      Add your own requests to dataset/human_test.txt, guided'
 	@printf '%s\n' '  make agent         Build the cyore agent (release): ./target/release/cyore'
 	@printf '%s\n' '  make agent-run     Run cyore; one request via ARGS="show me the files", else interactive'
 	@printf '%s\n' '  make release       Dataset → train → int8 → one-file ./target/dist/cyore, model built in'
+	@printf '%s\n' '                     (the GPT is trained only if it has no model yet, or with GPT=1)'
 	@printf '%s\n' '  make cross-arm64   Cross-compile a static Linux ARM64 cyore (e.g. Raspberry Pi)'
 	@printf '%s\n' '  make docker-build  Build the container image for CRATE'
 	@printf '%s\n' '  make docker-run    Run the container image for CRATE'
@@ -138,6 +144,38 @@ seq2seq-train:
 seq2seq-quantize:
 	@$(CARGO) run --release -q -p intent -- quantize-seq2seq $(ARGS)
 
+# The tiny GPT (add-tiny-gpt). Training uses Burn's multi-threaded kernels (--features fast-train);
+# the cyore binary is built without them.
+GPT_FEATURES := --features fast-train
+gpt-data:
+	@$(CARGO) run --release -q -p dataset --bin gpt-corpus -- $(ARGS)
+
+gpt-train:
+	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- train-gpt $(ARGS)
+
+gpt-eval:
+	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- eval-gpt $(ARGS)
+
+gpt-quantize:
+	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- quantize-gpt $(ARGS)
+
+gpt-chat:
+	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- chat-gpt $(ARGS)
+
+# `make release` retrains the GPT only when asked (GPT=1) or when there is no GPT yet: it takes
+# about an hour, and its byte-level tokenizer never goes stale the way the word vocabularies do.
+GPT ?= auto
+gpt-release:
+	@if [ "$(GPT)" = 1 ] || { [ "$(GPT)" = auto ] && [ ! -f data/models/gpt/model.bpk ]; }; then \
+		$(MAKE) --no-print-directory gpt-data && \
+		$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- train-gpt && \
+		$(MAKE) --no-print-directory gpt-quantize; \
+	elif [ -f data/models/gpt/model.bpk ] && [ ! -f data/models/gpt/model-q8.bpk ]; then \
+		$(MAKE) --no-print-directory gpt-quantize; \
+	else \
+		printf '%s\n' 'GPT: keeping data/models/gpt (GPT=1 retrains it).'; \
+	fi
+
 # Asks for requests one at a time and appends checked lines to dataset/human_test.txt.
 human-add:
 	@$(CARGO) run --release -q -p dataset --bin human-add
@@ -155,7 +193,7 @@ agent-run:
 	@$(CARGO) run --release -q -p agent -- $(ARGS)
 
 # Stage 4: everything from scratch into one file. The build script embeds model-q8.bpk.
-release: commands-data intent-train intent-quantize seq2seq-train seq2seq-quantize
+release: commands-data intent-train intent-quantize seq2seq-train seq2seq-quantize gpt-release
 	@$(CARGO) build --profile dist -p agent
 	@printf 'Single-file binary: ./target/dist/cyore (%s bytes)\n' "$$(wc -c < target/dist/cyore)"
 	@./target/dist/cyore --help | tail -n 1

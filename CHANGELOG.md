@@ -5,6 +5,21 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- A third brain: a tiny GPT trained from scratch (add-tiny-gpt). `cyore --brain gpt` (or
+  `/brain gpt`) uses a ≈2.3M-weight decoder-only transformer with its own byte-level BPE
+  tokenizer (written from scratch, standard library only), trained on Cyore's own chat-format
+  corpus (`make gpt-data`, `make gpt-train`). Besides writing commands, it answers questions in
+  words ("what is grep"), plans a goal as several steps ("check my network setup": the whole plan
+  is shown, then every step is checked and confirmed on its own, and a no, a refusal or a failure
+  ends it), and explains the last output ("what does this mean?" or `/explain`, labelled as the
+  model's reading; the output never leaves the machine). Only text the GPT writes inside its
+  command markers can ever become a command, and it passes the same safety check and `y` as every
+  proposal. The default brain is unchanged; the GPT joins the fallback chain after the other two.
+  `intent train-gpt | eval-gpt | predict-gpt | chat-gpt | quantize-gpt`; training uses Burn's
+  multi-threaded kernels through the opt-in `intent` feature `fast-train` (the shipped binary
+  leaves them off). `make release` trains the GPT only when it has no model yet, or with `GPT=1`.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added

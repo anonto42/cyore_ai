@@ -146,6 +146,43 @@ impl Template {
         }
         Ok(out.join(" "))
     }
+
+    /// The reverse of `fill`: if `command` is this template with some slot values, return them
+    /// (add-tiny-gpt: the GPT writes whole commands, and this finds the intent they belong to).
+    /// A required slot takes exactly one word; an optional or default slot takes one word or
+    /// none. A default slot whose word equals its default counts as not given, as `fill` would
+    /// have written it. `ls -la src` matches `ls -la {dir?}` with dir = src.
+    pub fn matches(&self, command: &str) -> Option<BTreeMap<String, String>> {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let mut values = BTreeMap::new();
+        self.match_from(0, &words, &mut values).then_some(values)
+    }
+
+    /// Backtracking: does `self.words[at..]` match `rest`? Fills `values` on success.
+    fn match_from(&self, at: usize, rest: &[&str], values: &mut BTreeMap<String, String>) -> bool {
+        let Some(word) = self.words.get(at) else {
+            return rest.is_empty();
+        };
+        match word {
+            Word::Literal(text) => {
+                rest.first() == Some(&text.as_str()) && self.match_from(at + 1, &rest[1..], values)
+            }
+            Word::Slot { name, kind } => {
+                // Try taking one word first, then (if allowed) none.
+                if let Some(first) = rest.first() {
+                    let is_default = matches!(kind, SlotKind::Default(d) if d == first);
+                    if !is_default {
+                        values.insert(name.clone(), first.to_string());
+                    }
+                    if self.match_from(at + 1, &rest[1..], values) {
+                        return true;
+                    }
+                    values.remove(name);
+                }
+                *kind != SlotKind::Required && self.match_from(at + 1, rest, values)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -215,6 +252,32 @@ mod tests {
         assert_eq!(forms("head -n 20 {file}"), ["head {file}"]);
         assert_eq!(forms("ls -la {dir?}"), ["ls {dir}", "ls"]);
         assert_eq!(forms("printenv PATH"), ["printenv PATH"]);
+    }
+
+    #[test]
+    fn test_matches_is_the_reverse_of_fill() {
+        let t = |s: &str| Template::parse(s).unwrap();
+        assert_eq!(
+            t("ls -la {dir?}").matches("ls -la src"),
+            Some(values(&[("dir", "src")]))
+        );
+        assert_eq!(t("ls -la {dir?}").matches("ls -la"), Some(values(&[])));
+        assert_eq!(t("ls -la {dir?}").matches("ls -l"), None);
+        assert_eq!(t("cat {file}").matches("cat"), None);
+        // A default written literally counts as not given.
+        assert_eq!(
+            t("find {dir=.} -name {pattern}").matches("find . -name *.rs"),
+            Some(values(&[("pattern", "*.rs")]))
+        );
+        assert_eq!(
+            t("grep -rn {text} {dir=.}").matches("grep -rn TODO src"),
+            Some(values(&[("dir", "src"), ("text", "TODO")]))
+        );
+        assert_eq!(
+            t("grep -rn {text} {dir=.}").matches("grep -rn TODO"),
+            Some(values(&[("text", "TODO")]))
+        );
+        assert_eq!(t("pwd").matches("pwd extra"), None);
     }
 
     #[test]

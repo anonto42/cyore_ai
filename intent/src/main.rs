@@ -1,5 +1,7 @@
 // The `intent` command: train, evaluate, and try the Stage 2 model. See intent/README.md.
 
+mod gpt_cli;
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -32,6 +34,8 @@ Usage:
   intent quantize-seq2seq [--data DIR] [--model DIR]
   intent predict-seq2seq [--model DIR] [--threshold P] <request...>
 
+{GPT_USAGE}
+
 Options:
   --data DIR       Command dataset directory        [default: data/commands]
   --out DIR        Where train saves the model      [default: data/models/intent]
@@ -51,6 +55,11 @@ Options:
   --help           Show this message
 
 Generate the dataset with `make commands-data` first.";
+
+/// The usage text, with the GPT commands (gpt_cli.rs) in place.
+fn usage() -> String {
+    USAGE.replace("{GPT_USAGE}", gpt_cli::USAGE)
+}
 
 const VALIDATION_FRACTION: f64 = 0.1;
 const MIN_WORD_COUNT: usize = 2;
@@ -679,7 +688,7 @@ fn predict_seq2seq(o: &Options) -> Result<(), Failure> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{USAGE}");
+        println!("{}", usage());
         return if args.is_empty() {
             ExitCode::from(2)
         } else {
@@ -687,6 +696,19 @@ fn main() -> ExitCode {
         };
     }
     let rest = &args[1..];
+    if let Some(result) = gpt_cli::run(&args[0], rest) {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(gpt_cli::GptFailure::Usage(message)) => {
+                eprintln!("error: {message}\n\n{}", usage());
+                ExitCode::from(2)
+            }
+            Err(gpt_cli::GptFailure::Run(message)) => {
+                eprintln!("error: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result = match args[0].as_str() {
         "train" => parse_options(
             rest,
@@ -753,7 +775,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Usage(message)) => {
-            eprintln!("error: {message}\n\n{USAGE}");
+            eprintln!("error: {message}\n\n{}", usage());
             ExitCode::from(2)
         }
         Err(Failure::Run(message)) => {

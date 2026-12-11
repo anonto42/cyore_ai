@@ -3,7 +3,10 @@
 // `Predictor` from this library. See intent/README.md and the add-intent-model design.
 
 pub mod batch;
+pub mod bpe;
 pub mod data;
+pub mod gpt;
+pub mod gpt_train;
 pub mod metrics;
 pub mod model;
 pub mod ngrams;

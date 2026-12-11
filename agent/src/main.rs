@@ -9,7 +9,10 @@ use std::time::Duration;
 use agent::agent::{Agent, Settings};
 use agent::embedded::{self, Brain, ModelSource};
 use agent::runner::ProcessRunner;
-use agent::tools::{FallbackInterpreter, Interpreter, ModelInterpreter, TransformerInterpreter};
+use agent::tools::{
+    GptInterpreter, Interpreter, ModelInterpreter, TransformerInterpreter, chain, load_embedded,
+};
+use intent::gpt::GptPredictor;
 use intent::predict::{DEFAULT_THRESHOLD, Predictor};
 use intent::seq2seq::Seq2SeqPredictor;
 
@@ -24,9 +27,11 @@ Usage:
 
 Options:
   --brain NAME       Which of Cyore's own models reads requests: transformer (default, the
-                     tiny seq2seq transformer) or joint (the BiGRU model, refuses more)
+                     tiny seq2seq transformer), joint (the BiGRU model, refuses more) or gpt
+                     (the tiny GPT: also explains output, plans and answers questions)
   --model DIR        Load the brain's model from this directory instead of the one built in
-                     (without a built-in model: data/models/intent or data/models/seq2seq)
+                     (without a built-in model: data/models/intent, data/models/seq2seq or
+                     data/models/gpt)
   --threshold P      Minimum model confidence, 0..1        [default: 0.7]
   --timeout SECS     Kill a command after this many seconds [default: 10]
   --dry-run          Show commands but never run them (shortcuts and learned tools are not saved)
@@ -155,7 +160,9 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                     "--model" => o.model = Some(PathBuf::from(value)),
                     "--brain" => {
                         o.brain = Brain::parse(value).ok_or_else(|| {
-                            format!("--brain: unknown brain '{value}' (use joint or transformer)")
+                            format!(
+                                "--brain: unknown brain '{value}' (use transformer, joint or gpt)"
+                            )
                         })?
                     }
                     "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
@@ -184,38 +191,32 @@ fn load(
     source: &ModelSource,
     threshold: f32,
 ) -> Result<Box<dyn Interpreter>, String> {
-    match (brain, source, brain.embedded()) {
-        (_, ModelSource::Embedded, None) => Err("no embedded model".to_string()),
-        (Brain::Joint, ModelSource::Embedded, Some((weights, meta))) => {
-            Predictor::from_static(weights, meta).map(|predictor| {
-                Box::new(ModelInterpreter {
-                    predictor,
-                    threshold,
-                }) as Box<dyn Interpreter>
-            })
-        }
-        (Brain::Joint, ModelSource::Dir(dir), _) => Predictor::load(dir).map(|predictor| {
+    let dir = match source {
+        ModelSource::Embedded => return load_embedded(brain, threshold),
+        ModelSource::Dir(dir) => dir,
+    };
+    match brain {
+        Brain::Joint => Predictor::load(dir).map(|predictor| {
             Box::new(ModelInterpreter {
                 predictor,
                 threshold,
             }) as Box<dyn Interpreter>
         }),
-        (Brain::Transformer, ModelSource::Embedded, Some((weights, meta))) => {
-            Seq2SeqPredictor::from_static(weights, meta).map(|predictor| {
-                Box::new(TransformerInterpreter {
+        Brain::Transformer => Seq2SeqPredictor::load(dir).map(|predictor| {
+            Box::new(TransformerInterpreter {
+                predictor,
+                threshold,
+            }) as Box<dyn Interpreter>
+        }),
+        // The f32 model if there is one (just trained), else the int8 copy.
+        Brain::Gpt => GptPredictor::load(dir)
+            .or_else(|_| GptPredictor::load_q8(dir))
+            .map(|predictor| {
+                Box::new(GptInterpreter {
                     predictor,
                     threshold,
                 }) as Box<dyn Interpreter>
-            })
-        }
-        (Brain::Transformer, ModelSource::Dir(dir), _) => {
-            Seq2SeqPredictor::load(dir).map(|predictor| {
-                Box::new(TransformerInterpreter {
-                    predictor,
-                    threshold,
-                }) as Box<dyn Interpreter>
-            })
-        }
+            }),
     }
 }
 
@@ -310,9 +311,10 @@ fn main() -> ExitCode {
                 embedded::describe(&source, brain)
             };
             println!(
-                "{USAGE}\n\nThis build uses: {}; --brain joint: {}",
+                "{USAGE}\n\nThis build uses: {}; --brain joint: {}; --brain gpt: {}",
                 describe(Brain::Transformer),
-                describe(Brain::Joint)
+                describe(Brain::Joint),
+                describe(Brain::Gpt)
             );
             return ExitCode::SUCCESS;
         }
@@ -347,24 +349,22 @@ fn main() -> ExitCode {
         Path::new(brain.default_dir()),
     );
     let threshold = options.threshold;
-    // With both brains built in (and no --model), the other brain answers when the chosen one
-    // cannot make a command (FallbackInterpreter, add-brain-fallback).
-    let other = match brain {
-        Brain::Transformer => Brain::Joint,
-        Brain::Joint => Brain::Transformer,
-    };
-    let loaded =
-        load(brain, &source, threshold).and_then(|primary| match (&source, other.embedded()) {
-            (ModelSource::Embedded, Some(_)) => {
-                let secondary = load(other, &ModelSource::Embedded, threshold)?;
-                Ok(Box::new(FallbackInterpreter {
-                    primary,
-                    secondary,
-                    secondary_name: other.name(),
-                }) as Box<dyn Interpreter>)
+    // With the brains built in (and no --model), the next brain in the chain answers when all
+    // before it made no command (FallbackInterpreter, add-brain-fallback, add-tiny-gpt).
+    let loaded = load(brain, &source, threshold).and_then(|primary| {
+        let mut brains = vec![(primary, brain.name())];
+        if source == ModelSource::Embedded {
+            for other in &brain.fallback_order()[1..] {
+                if other.embedded().is_some() {
+                    brains.push((
+                        load(*other, &ModelSource::Embedded, threshold)?,
+                        other.name(),
+                    ));
+                }
             }
-            _ => Ok(primary),
-        });
+        }
+        Ok(chain(brains))
+    });
     let interpreter = match loaded {
         Ok(interpreter) => interpreter,
         Err(message) => {
