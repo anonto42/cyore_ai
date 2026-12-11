@@ -330,7 +330,28 @@ Search works out of the box, with **no setup and no browser**: `web <words>`,
 `search the web for <words>` and `research X` call a search API with `curl` and show the top results
 (title, link, snippet) or, for a research request, a short report built from them. The built-in
 default is **DuckDuckGo's Instant Answer API** — free, no key, nothing to install — which answers
-well-known (encyclopedic) topics.
+well-known (encyclopedic) topics. When it has no answer, Cyore reads **DuckDuckGo's plain results
+page** (`lite.duckduckgo.com`, robots.txt `Allow: /`) for real web results, after the same `y`.
+
+### Research the way you ask (`research.rs`)
+
+| You type | Cyore does |
+|---|---|
+| `web serch about the IELTS`, `reserch tmux` | fixes the verb, searches `IELTS` / `tmux` (no filler words in the query) |
+| `research the tmux tool that you have to use …` | researches `tmux` (a clause addressed to Cyore is not the topic) |
+| `research about this 'https://sohidul.site/'`, `what is on example.com`, `summarize <url>` | reads **that page** and reports on it (`lightpanda`, needs `y`) |
+| `open 2`, `read the first result` | reads result 2 / 1 of the last search as a report |
+| `make a note about tmux after web search`, `research rust and make a note` | two steps: research, then `remember <topic>` |
+| `make a note about tmux` | saves the last answer if it is about tmux, else researches first |
+| `learn about black holes` | research; `learn about tmux so you can operate it` → `learn tmux` |
+| `compare rust and go`, `difference between tcp and udp`, `python vs js` | researches `X vs Y` (files are still compared with `diff`) |
+| `search tmux on github` (stack overflow, reddit, youtube, crates.io, docs.rs, arxiv, …) | a search limited to that site |
+| `latest news about rust`, `what's new in python` | a search for its news |
+| `show the folder structure`, `folderstacter like tree`, `project layout of src` | `folders [dir]`: a built-in tree, two levels deep, hidden and build folders left closed |
+| `how many packages are installed`, `what tools are on my system` | `packages`: installed software per package manager (dpkg, pacman, apk, snap, flatpak, Homebrew, cargo, pipx, npm) and the programs on `PATH` |
+
+Every one of these is a rule in front of the model, tested never to take a sentence of the command
+dataset from its own intent.
 
 To search the **whole internet** (general, current or person queries, which DuckDuckGo leaves
 empty), point Cyore at a search API you have a key for by setting two environment variables; then
@@ -548,6 +569,39 @@ Not saved: a ssh form may name one destination and no command: …
   rewordings ("please ssh settings for github.com"). Name values after the dataset's slots
   (`{file}`, `{dir}`, `{host}`, `{text}`, `{pattern}`, `{program}`, `{process}`) or the form is
   used only as an exact phrase, not for training. `SKILLS=` turns this off.
+
+## Conversations (`/resume`, `--continue`, `/context`)
+
+Cyore keeps the conversation the way coding agents do (add-conversation-context):
+
+```
+cyore> show the files in src
+  `ls -la src`  … y …
+cyore> repeat it for docs please          (the model reads the turn before)
+  `ls -la docs`
+cyore> /context
+  This conversation has 2 turn(s). Saved in ~/.config/cyore/conversations/1765462000.jsonl.
+  The model sees the last 2 of 2 turn(s) with your next request: 210 of its 1024 tokens …
+  … quit, and later …
+$ cyore --continue                        (or /resume to pick one: /resume 2)
+  Resumed the conversation from 3 h ago (2 turn(s)):
+```
+
+- **Every turn is saved as it ends**: the request, Cyore's reply, the command, how it ended and
+  what it printed (the first 4,000 bytes), one JSON line each in
+  `~/.config/cyore/conversations/<start time>.jsonl`, synced to the disk. A crash or a power cut
+  loses at most the turn in progress; a line cut short is skipped when reading. The newest 50
+  conversations are kept. Nothing is saved in `--dry-run` or for a one-off `cyore <request>`.
+- **The model sees earlier turns.** With each request the GPT is given as many of the newest
+  whole turns as fit half of its context (the other half is for its reply); older turns stay in
+  the file but leave the prompt. Only a model trained on conversations
+  (`make gpt-data` writes follow-ups and chains) is given them; an older model sees the request
+  alone, and `/context` says so.
+- **Resuming restores everything the session used**: the turns (shown again), the command
+  memory (`again`, follow-ups), and the last output (`filter`, `/explain`, `save`, `/copy`), and new
+  turns go on in the same file. `/clear` keeps the old conversation and starts a new one.
+- A saved conversation is only ever shown and given to the model as text: nothing in it is
+  run again without being proposed, checked and confirmed like any other command.
 
 ## Notebook (`remember` / `recall`)
 

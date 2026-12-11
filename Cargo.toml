@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["mnist", "dataset", "intent", "agent"]
+members = ["mnist", "dataset", "intent", "agent", "rust-kb"]
 
 # Stage 4 of the learning plan: small, fast, single-file release binaries.
 [profile.release]

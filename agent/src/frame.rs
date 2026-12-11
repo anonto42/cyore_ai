@@ -160,6 +160,14 @@ impl Frame {
         }
     }
 
+    /// Show the model's answer while it is being written (live.rs), replacing the last version;
+    /// `""` removes it. Redraws at once, the cursor parked in the input.
+    pub fn set_live(&self, text: &str) {
+        let mut s = self.shared.borrow_mut();
+        s.screen.set_live(text);
+        let _ = s.draw((0, PROMPT_WIDTH));
+    }
+
     /// Put a finished line of conversation into the buffer (used to echo `❯ request`). The newline
     /// finishes it so the next output starts on its own line.
     pub fn echo(&self, line: &str) {
@@ -217,7 +225,37 @@ impl Frame {
                     Key::PageDown => {
                         s.screen.scroll_down(page);
                     }
+                    // A click on the "newer: PgDn/click" notice jumps to the newest output; a
+                    // click on the conversation starts a selection, a drag grows it, and letting
+                    // go copies it to the clipboard (clipboard.rs). Terminal rows and columns
+                    // count from 1, the screen's from 0.
+                    Key::Click { row, col } => {
+                        let (row, col) = (row.saturating_sub(1), col.saturating_sub(1));
+                        if s.screen.scrolled_back() && s.screen.hint_row_index() == Some(row) {
+                            s.screen.scroll_to_newest();
+                        } else {
+                            s.screen.start_selection(row, col);
+                        }
+                    }
+                    Key::Drag { row, col } => {
+                        s.screen
+                            .extend_selection(row.saturating_sub(1), col.saturating_sub(1));
+                    }
+                    Key::Release { .. } => {
+                        if let Some(text) = s.screen.finish_selection() {
+                            let osc = crate::clipboard::osc52(&text);
+                            let notice = match write_terminal(osc.as_bytes()) {
+                                Ok(()) => format!("Copied {} characters", text.chars().count()),
+                                Err(_) => "Could not copy".to_string(),
+                            };
+                            s.screen.set_notice(&notice);
+                        }
+                    }
                     other => {
+                        // Typing (or any editing key) while reading older replies brings the
+                        // newest output back, so what you type next is seen with its answer.
+                        s.screen.clear_selection();
+                        s.screen.scroll_to_newest();
                         drop(s);
                         match editor.key(other, cwd, home) {
                             Action::Edit => {}
@@ -316,28 +354,35 @@ pub fn menu_rows(editor: &LineEditor, width: usize, style: &Style) -> Vec<String
         let line: String = hint.chars().take(room).collect();
         return vec![format!("  {}", style.dim(&line))];
     }
-    let text = editor.text();
-    if let Some(prefix) = text.strip_prefix('/')
-        && !prefix.contains(' ')
-    {
-        let rows: Vec<String> = crate::agent::SLASH_COMMANDS
+    if let Some((names, pick)) = editor.slash_menu() {
+        // Show a window of at most MAX_MENU_ROWS entries that always contains the highlight.
+        let start = (pick + 1).saturating_sub(MAX_MENU_ROWS);
+        return names
             .iter()
-            .filter(|(name, _)| name.starts_with(prefix))
+            .enumerate()
+            .skip(start)
             .take(MAX_MENU_ROWS)
-            .map(|(name, help)| {
+            .map(|(i, name)| {
+                let help = crate::agent::SLASH_COMMANDS
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map_or("", |(_, h)| h);
                 let name = format!("/{name}");
-                // Name in a 14-column field, then what it does, cut to fit the line.
+                // Name in a 14-column field, then what it does, cut to fit the line. The
+                // highlighted entry (↑/↓) is marked and in the accent colour.
                 let help: String = help.chars().take(room.saturating_sub(14)).collect();
-                format!(
-                    "  {}{}",
-                    style.bold(&format!("{name:<14}")),
-                    style.dim(&help)
-                )
+                let field = format!("{name:<14}");
+                if i == pick {
+                    format!(
+                        "{}{}",
+                        style.accent(&style.bold(&format!("\u{276f} {field}"))),
+                        style.dim(&help)
+                    )
+                } else {
+                    format!("  {}{}", style.bold(&field), style.dim(&help))
+                }
             })
             .collect();
-        if !rows.is_empty() {
-            return rows;
-        }
     }
     wrap_chars(hint, room)
         .into_iter()
@@ -500,10 +545,19 @@ mod tests {
         e.key(Key::Char('/'), &here, None);
         e.key(Key::Char('h'), &here, None);
         let rows = menu_rows(&e, 60, &plain);
-        assert!(rows.iter().any(|r| r.starts_with("  /help")), "{rows:?}");
+        // The first match is highlighted; ↓ moves the highlight, Enter runs that command.
+        assert!(rows[0].starts_with("\u{276f} /help"), "{rows:?}");
         assert!(rows.iter().any(|r| r.starts_with("  /history")));
         assert!(rows.iter().all(|r| !r.contains("/status")));
         assert!(rows[0].contains("what Cyore can do"));
+        e.key(Key::Down, &here, None);
+        let rows = menu_rows(&e, 60, &plain);
+        assert!(rows[0].starts_with("  /help"), "{rows:?}");
+        assert!(rows[1].starts_with("\u{276f} /history"), "{rows:?}");
+        assert_eq!(
+            e.key(Key::Enter, &here, None),
+            Action::Submit("/history".into())
+        );
         // Ctrl-R: the search prompt.
         let mut e = LineEditor::new(&["list files".to_string()]);
         e.key(Key::ReverseSearch, &here, None);

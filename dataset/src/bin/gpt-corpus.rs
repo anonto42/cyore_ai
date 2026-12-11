@@ -16,7 +16,10 @@ Usage: gpt-corpus [--commands DIR] [--out DIR] [--seed N]
 
   --commands DIR  The command dataset (make commands-data)  [default: data/commands]
   --out DIR       Where to write train.txt and dev.txt      [default: data/gpt]
-  --seed N        Random seed (same seed = same files)       [default: 42]";
+  --seed N        Random seed (same seed = same files)       [default: 42]
+  --rust DIR      Verified Rust examples (add-rust-knowledge)   [default: rust-kb/src]
+  --skills FILE   The agent's learned tools (cyore `learn`/`teach`): their taught forms are
+                  allowed in the corpus, as `dataset --skills` added them to the dataset";
 
 fn read_examples(path: &Path) -> Result<Vec<CommandExample>, String> {
     let text = fs::read_to_string(path).map_err(|e| {
@@ -37,6 +40,15 @@ fn read_examples(path: &Path) -> Result<Vec<CommandExample>, String> {
                     .ok_or_else(|| format!("{}:{}: no text", path.display(), n + 1))?,
                 intent: field("intent").unwrap_or_default(),
                 command: field("command"),
+                slots: v
+                    .get("slots")
+                    .and_then(|s| s.as_object())
+                    .map(|m| {
+                        m.iter()
+                            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             })
         })
         .collect()
@@ -57,6 +69,8 @@ fn run(args: &[String]) -> Result<(), String> {
         PathBuf::from("data/gpt"),
         42u64,
     );
+    let mut skills: Option<PathBuf> = None;
+    let mut rust_dir = PathBuf::from("rust-kb/src");
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         let value = iter
@@ -65,6 +79,8 @@ fn run(args: &[String]) -> Result<(), String> {
         match flag.as_str() {
             "--commands" => commands = PathBuf::from(value),
             "--out" => out = PathBuf::from(value),
+            "--skills" => skills = Some(PathBuf::from(value)),
+            "--rust" => rust_dir = PathBuf::from(value),
             "--seed" => {
                 seed = value
                     .parse()
@@ -73,10 +89,48 @@ fn run(args: &[String]) -> Result<(), String> {
             _ => return Err(format!("unknown option '{flag}'\n\n{USAGE}")),
         }
     }
+    // The taught forms, as command templates ("tree {dir}"), so their commands pass the check.
+    let mut learned = Vec::new();
+    if let Some(file) = &skills {
+        let text = fs::read_to_string(file)
+            .map_err(|e| format!("could not read {}: {e}", file.display()))?;
+        let (tools, _) = dataset::learned::parse(&text);
+        for (_, command) in tools.iter().flat_map(|t| &t.forms) {
+            learned.push(dataset::template::Template::parse(command)?);
+        }
+    }
+    // The Rust examples, if this checkout has them (they are checked here and tested as a crate).
+    let rust = if rust_dir.is_dir() {
+        dataset::gpt::rust_kb::load(&rust_dir).map_err(|errors| {
+            format!(
+                "the Rust examples are not valid:\n  {}",
+                errors.join("\n  ")
+            )
+        })?
+    } else {
+        Vec::new()
+    };
     let train = read_examples(&commands.join("train.jsonl"))?;
     let dev = read_examples(&commands.join("dev.jsonl"))?;
-    let corpus = corpus::build(&train, &dev, &Sizes::default(), seed)
+    let mut corpus = corpus::build_with(&train, &dev, &Sizes::default(), seed, &learned, &rust)
         .map_err(|errors| format!("the corpus is not valid:\n  {}", errors.join("\n  ")))?;
+    // Held-out requests (dev, test, and the human set when it exists) never appear in training.
+    // Only a count is printed: the human set's sentences are never shown.
+    let mut held_out = std::collections::HashSet::new();
+    for set in ["dev", "test", "human"] {
+        let path = commands.join(format!("{set}.jsonl"));
+        if path.exists() {
+            held_out.extend(
+                read_examples(&path)?
+                    .into_iter()
+                    .map(|e| e.text.trim().to_lowercase()),
+            );
+        }
+    }
+    let dropped = corpus::drop_held_out(&mut corpus.train, &held_out);
+    if dropped > 0 {
+        println!("Left out {dropped} training transcript(s) whose request is a held-out one.");
+    }
     fs::create_dir_all(&out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
     let (train_text, dev_text) = (corpus::to_text(&corpus.train), corpus::to_text(&corpus.dev));
     write_atomic(&out, "train.txt", &train_text)?;
@@ -88,6 +142,13 @@ fn run(args: &[String]) -> Result<(), String> {
         corpus.dev.len(),
         out.display()
     );
+    if !rust.is_empty() {
+        println!(
+            "  including {} verified Rust examples from {}",
+            rust.len(),
+            rust_dir.display()
+        );
+    }
     Ok(())
 }
 

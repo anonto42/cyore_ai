@@ -186,10 +186,14 @@ impl ProcessRunner {
 
 impl Runner for ProcessRunner {
     fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome {
-        // Built-in programs run here, in-process; they stop by themselves at the deadline. They
-        // only use the network, so the folder does not matter to them.
-        if let Some(out) = builtin::run(command.program(), command.args(), Instant::now() + timeout)
-        {
+        // Built-in programs run here, in-process; they stop by themselves at the deadline.
+        // `folders` lists a folder relative to `cwd`; the others ignore it.
+        if let Some(out) = builtin::run(
+            command.program(),
+            command.args(),
+            cwd,
+            Instant::now() + timeout,
+        ) {
             return RunOutcome::Finished {
                 code: Some(out.code),
                 stdout: self.cap_text(out.stdout),

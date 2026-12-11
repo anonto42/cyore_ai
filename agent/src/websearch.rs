@@ -14,6 +14,11 @@
 // key instead. The design is provider-agnostic (SerpAPI, a self-hosted SearXNG with `format=json`,
 // Brave, …) and no key ships in the binary. `web wikipedia <words>` still searches Wikipedia.
 //
+// The Instant Answer API answers well-known topics only. When it has nothing (a personal site, a
+// how-to, a typo), the default backend reads DuckDuckGo's plain results page
+// (lite.duckduckgo.com), whose robots.txt allows every path (`Allow: /`), with the same `curl`
+// call after the same confirmation (improve-research-and-basics).
+//
 // The fetch uses `curl` (as `upgrade.rs` does for GitHub) — not Lightpanda, which would obey the
 // API's robots.txt and refuse. The request goes only to the one host in the template; the query is
 // URL-encoded (one argument, no shell syntax); the key is sent but masked everywhere it is shown.
@@ -32,6 +37,10 @@ const HEADER_VAR: &str = "CYORE_SEARCH_HEADER";
 /// well-known (encyclopedic) topics; for whole-internet results set `CYORE_SEARCH_URL`.
 const DUCKDUCKGO_URL: &str =
     "https://api.duckduckgo.com/?q={query}&format=json&no_html=1&skip_disambig=1";
+
+/// DuckDuckGo's plain (lite) results page: real web results, read when the Instant Answer API has
+/// no answer. Its robots.txt allows every path.
+const DUCKDUCKGO_LITE_URL: &str = "https://lite.duckduckgo.com/lite/?q={query}";
 
 /// The search backend. Taken from the environment when set, otherwise the built-in DuckDuckGo
 /// default (see `resolve`), so web search always has somewhere to go without any setup.
@@ -85,6 +94,23 @@ impl Config {
     /// The host the search is sent to, for showing the user where their query goes.
     pub fn host(&self) -> String {
         host_of(&self.url_template)
+    }
+
+    /// Where the search goes, as shown before asking `y`: the default backend names both
+    /// DuckDuckGo hosts it may use.
+    pub fn hosts_shown(&self) -> String {
+        if self.is_default() {
+            format!("{}, else {}", self.host(), host_of(DUCKDUCKGO_LITE_URL))
+        } else {
+            self.host()
+        }
+    }
+
+    /// The plain results page to read when the default backend's instant answer is empty;
+    /// `None` for a user's own backend.
+    pub fn fallback(&self) -> Option<Config> {
+        self.is_default()
+            .then(|| Config::new(DUCKDUCKGO_LITE_URL, None, None))
     }
 
     /// The real URL for `query`, with `{query}` and `{key}` filled in.
@@ -184,11 +210,10 @@ pub fn parse_results(body: &str, max: usize) -> Vec<SearchResult> {
     // The DuckDuckGo Instant Answer API has a distinctive shape whose most useful part (the
     // abstract) is not in an array, so it is parsed on its own. It only answers well-known
     // encyclopedic topics; for other queries it is empty, and we fall through to the generic walk.
+    // Read only as an instant answer: when it is empty, the rest of it (`meta` holds developer
+    // credits such as "zt https://duck.co/user/zt") is not a list of results.
     if value.get("RelatedTopics").is_some() || value.get("AbstractText").is_some() {
-        let ddg = parse_duckduckgo(&value, max);
-        if !ddg.is_empty() {
-            return ddg;
-        }
+        return parse_duckduckgo(&value, max);
     }
     let mut candidates: Vec<Vec<SearchResult>> = Vec::new();
     collect_candidates(&value, &mut candidates);
@@ -227,6 +252,23 @@ fn parse_duckduckgo(value: &serde_json::Value, max: usize) -> Vec<SearchResult> 
             .to_string()
     };
     let mut out = Vec::new();
+    // A direct answer ("2+2", a conversion) or a dictionary definition comes first.
+    let answer = field("Answer");
+    if !answer.is_empty() {
+        out.push(SearchResult {
+            title: "Answer".to_string(),
+            url: field("AbstractURL"),
+            snippet: answer,
+        });
+    }
+    let (definition, definition_url) = (field("Definition"), field("DefinitionURL"));
+    if !definition.is_empty() && definition_url.starts_with("http") {
+        out.push(SearchResult {
+            title: format!("Definition ({})", field("DefinitionSource")),
+            url: definition_url,
+            snippet: definition,
+        });
+    }
     let (abstract_text, abstract_url) = (field("AbstractText"), field("AbstractURL"));
     if !abstract_text.is_empty() && abstract_url.starts_with("http") {
         let heading = field("Heading");
@@ -244,6 +286,21 @@ fn parse_duckduckgo(value: &serde_json::Value, max: usize) -> Vec<SearchResult> 
     for result in array("Results").into_iter().flatten() {
         out.extend(ddg_topic(result));
     }
+    // "Official site" can come twice (ielts.org, www.ielts.org/): keep the first.
+    let mut seen: Vec<String> = Vec::new();
+    out.retain(|r| {
+        let new = !seen.iter().any(|u| same_page(u, &r.url));
+        seen.push(r.url.clone());
+        new || r.title == "Answer"
+    });
+    let official = field("OfficialWebsite");
+    if official.starts_with("http") && !out.iter().any(|r| same_page(&r.url, &official)) {
+        out.push(SearchResult {
+            title: format!("Official site: {}", host_of(&official)),
+            url: official,
+            snippet: String::new(),
+        });
+    }
     for topic in array("RelatedTopics").into_iter().flatten() {
         // A disambiguation group is `{ "Name": …, "Topics": [ … ] }`; otherwise a plain topic.
         match topic.as_object().and_then(|o| o.get("Topics")) {
@@ -255,8 +312,147 @@ fn parse_duckduckgo(value: &serde_json::Value, max: usize) -> Vec<SearchResult> 
             _ => out.extend(ddg_topic(topic)),
         }
     }
+    // An answer without a page of its own keeps no link; links back into DuckDuckGo (its
+    // category pages) are not results.
+    out.retain(|r| r.title == "Answer" || (r.url.starts_with("http") && !is_duckduckgo(&r.url)));
     out.truncate(max);
     out
+}
+
+/// The same page, give or take `www.`, the scheme and a trailing slash.
+fn same_page(a: &str, b: &str) -> bool {
+    let bare = |u: &str| {
+        let rest = u.split_once("://").map_or(u, |(_, r)| r);
+        rest.trim_start_matches("www.")
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    };
+    bare(a) == bare(b)
+}
+
+/// A link into DuckDuckGo itself (a category page, a profile), not a result.
+fn is_duckduckgo(url: &str) -> bool {
+    let host = host_of(url).to_ascii_lowercase();
+    ["duckduckgo.com", "duck.co", "duck.com"]
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
+/// Results from DuckDuckGo's plain (lite) results page: each result is a `result-link` anchor
+/// whose `uddg=` parameter holds the real address, then a `result-snippet` cell. Ads (links
+/// through `y.js`) and links into DuckDuckGo are skipped.
+pub fn parse_lite(html: &str, max: usize) -> Vec<SearchResult> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("class='result-link'") {
+        // The anchor's start: the last `<a ` before the class attribute.
+        let anchor = rest[..at].rfind("<a ").unwrap_or(at);
+        let tag_end = match rest[at..].find('>') {
+            Some(i) => at + i + 1,
+            None => break,
+        };
+        let close = rest[tag_end..]
+            .find("</a>")
+            .map_or(rest.len(), |i| tag_end + i);
+        let title = html_text(&rest[tag_end..close]);
+        let href = attribute(&rest[anchor..tag_end], "href").unwrap_or_default();
+        rest = &rest[close..];
+        // The snippet, if it comes before the next result.
+        let next = rest.find("class='result-link'").unwrap_or(rest.len());
+        let snippet = rest[..next]
+            .find("class='result-snippet'>")
+            .map(|i| {
+                let from = i + "class='result-snippet'>".len();
+                let to = rest[from..next].find("</td>").map_or(next, |j| from + j);
+                html_text(&rest[from..to])
+            })
+            .unwrap_or_default();
+        let Some(url) = real_link(&href) else {
+            continue;
+        };
+        if title.is_empty() || is_duckduckgo(&url) {
+            continue;
+        }
+        out.push(SearchResult {
+            title,
+            url,
+            snippet,
+        });
+        if out.len() == max {
+            break;
+        }
+    }
+    out
+}
+
+/// The value of `name="…"` (or `name='…'`) in an HTML tag.
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let at = tag.find(&format!("{name}="))? + name.len() + 1;
+    let quote = tag[at..].chars().next()?;
+    let value = &tag[at + 1..];
+    let end = value.find(quote)?;
+    Some(value[..end].replace("&amp;", "&"))
+}
+
+/// The real address behind a DuckDuckGo redirect (`//duckduckgo.com/l/?uddg=<encoded>&rut=…`),
+/// or the link itself when it is a plain http(s) one. Ads (`y.js`) have none.
+fn real_link(href: &str) -> Option<String> {
+    if href.contains("/y.js") {
+        return None;
+    }
+    let url = match href.split_once("uddg=") {
+        Some((_, encoded)) => percent_decode(encoded.split('&').next().unwrap_or("")),
+        None => href.to_string(),
+    };
+    url.starts_with("http").then_some(url)
+}
+
+/// Decode `%XX` escapes (and `+` as a space) of a URL parameter.
+fn percent_decode(text: &str) -> String {
+    let hex = |b: u8| (b as char).to_digit(16);
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = match (bytes[i], bytes.get(i + 1), bytes.get(i + 2)) {
+            (b'%', Some(&h), Some(&l)) => hex(h).zip(hex(l)).map(|(h, l)| (h * 16 + l) as u8),
+            _ => None,
+        };
+        match (escaped, bytes[i]) {
+            (Some(b), _) => {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+            (None, b'+') => out.push(b' '),
+            (None, b) => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The text of an HTML fragment: tags removed, common entities decoded, spaces evened out.
+fn html_text(fragment: &str) -> String {
+    let mut text = String::with_capacity(fragment.len());
+    let mut in_tag = false;
+    for c in fragment.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let text = text
+        .replace("&nbsp;", " ")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Walk the JSON, recording every array whose elements look like search results.
@@ -481,6 +677,60 @@ mod tests {
         // An empty Instant Answer (no results for a general query) yields nothing, not a crash.
         let json = r#"{"Heading":"","AbstractText":"","Results":[],"RelatedTopics":[]}"#;
         assert!(parse_results(json, 5).is_empty());
+        // Its `meta` block names developers with links: never shown as results ("zt").
+        let json = r#"{"AbstractText":"","RelatedTopics":[],"meta":{"developer":[
+            {"name":"zt","type":"ddg","url":"https://duck.co/user/zt"}],
+            "maintainer":{"github":"duckduckgo"},"src_options":{"a":[{"title":"t","url":"https://x.org"}]}}}"#;
+        assert!(parse_results(json, 5).is_empty());
+    }
+
+    #[test]
+    fn test_parse_duckduckgo_answer_definition_official_site() {
+        let json = r#"{"Answer":"4","AbstractText":"","AbstractURL":"",
+            "Definition":"ephemeral: lasting a very short time.","DefinitionSource":"Wordnik",
+            "DefinitionURL":"https://www.wordnik.com/words/ephemeral",
+            "OfficialWebsite":"https://ielts.org","Results":[],
+            "RelatedTopics":[{"FirstURL":"https://duckduckgo.com/c/Tests","Text":"Tests category"}]}"#;
+        let r = parse_results(json, 10);
+        let titles: Vec<&str> = r.iter().map(|x| x.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Answer", "Definition (Wordnik)", "Official site: ielts.org"],
+            "the DuckDuckGo category page is dropped"
+        );
+        assert_eq!(r[0].snippet, "4");
+    }
+
+    #[test]
+    fn test_parse_lite_results_page() {
+        let html = r#"<table><tr><td valign="top">1.&nbsp;</td><td>
+            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fielts.org%2F&amp;rut=e7" class='result-link'>IELTS | Welcome to <b>IELTS</b></a>
+            </td></tr><tr><td>&nbsp;</td><td class='result-snippet'>
+              Trusted by millions, <b>IELTS</b> is an English test &amp; more…
+            </td></tr>
+            <tr><td><a rel="nofollow" href="https://duckduckgo.com/y.js?ad_domain=x.com" class='result-link'>An ad</a></td></tr>
+            <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fduck.co%2Fuser%2Fzt" class='result-link'>zt</a></td></tr>
+            <tr><td><a rel="nofollow" href="https://example.org/a?b=1&amp;c=2" class='result-link'>Plain</a></td></tr>
+        </table>"#;
+        let r = parse_lite(html, 10);
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert_eq!(r[0].title, "IELTS | Welcome to IELTS");
+        assert_eq!(r[0].url, "https://ielts.org/");
+        assert_eq!(
+            r[0].snippet,
+            "Trusted by millions, IELTS is an English test & more…"
+        );
+        assert_eq!(r[1].url, "https://example.org/a?b=1&c=2");
+        assert!(r[1].snippet.is_empty(), "no snippet of its own");
+        assert!(parse_lite("<html>no results</html>", 5).is_empty());
+        assert_eq!(percent_decode("a%20b+c%2"), "a b c%2");
+        let lite = Config::default_backend().fallback().unwrap();
+        assert_eq!(lite.host(), "lite.duckduckgo.com");
+        assert!(
+            Config::new("https://s.example/?q={query}", None, None)
+                .fallback()
+                .is_none()
+        );
     }
 
     #[test]

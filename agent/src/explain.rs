@@ -91,6 +91,14 @@ const PROGRAMS: &[(&str, &str)] = &[
         "beewave",
         "Cyore's built-in read-only reader of a BeeWave board's serial debug log",
     ),
+    (
+        "folders",
+        "Cyore's built-in tree of a folder's folders and files, two levels deep (read-only)",
+    ),
+    (
+        "packages",
+        "Cyore's built-in count of installed software per package manager (read-only)",
+    ),
 ];
 
 /// Options, per program: (program, option, meaning).

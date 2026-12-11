@@ -4,9 +4,13 @@
 // calls `run` instead of starting a process.
 //
 // Standard library only: `std::net` for TCP, `std::thread` for doing many probes at once.
+// `folders` and `packages` (improve-research-and-basics) only read folder listings and package
+// records on disk.
 
 pub mod beewave;
+pub mod folders;
 pub mod netscan;
+pub mod packages;
 pub mod ports;
 pub mod portscan;
 pub mod whois;
@@ -43,7 +47,12 @@ impl Output {
 /// Run `program` if it is a built-in (`None` otherwise, so the runner starts a process).
 /// The arguments have already passed `safety::check`; each built-in still parses them
 /// defensively and fails with a message rather than panicking.
-pub fn run(program: &str, args: &[String], deadline: Instant) -> Option<Output> {
+pub fn run(
+    program: &str,
+    args: &[String],
+    cwd: &std::path::Path,
+    deadline: Instant,
+) -> Option<Output> {
     let wrong = || {
         Some(Output::failed(format!(
             "{program}: expected one target{}",
@@ -62,6 +71,17 @@ pub fn run(program: &str, args: &[String], deadline: Instant) -> Option<Output> 
         // `beewave` with no argument reads the default device; with one, that serial device.
         ("beewave", []) => Some(beewave::run("/dev/ttyACM0", deadline)),
         ("beewave", [device]) => Some(beewave::run(device, deadline)),
+        ("folders", []) => Some(folders::run(None, cwd, deadline)),
+        ("folders", [dir]) => Some(folders::run(Some(dir), cwd, deadline)),
+        ("packages", []) => Some(packages::run()),
+        ("folders" | "packages", _) => Some(Output::failed(format!(
+            "{program}: {}",
+            if program == "folders" {
+                "expected at most one folder"
+            } else {
+                "takes no argument"
+            }
+        ))),
         ("portscan" | "netscan" | "whois" | "beewave", _) => wrong(),
         _ => None,
     }
@@ -81,8 +101,11 @@ mod tests {
     #[test]
     fn test_only_builtins_are_run() {
         let later = Instant::now() + Duration::from_secs(5);
-        assert_eq!(run("ls", &["-la".to_string()], later), None);
-        let out = run("portscan", &[], later).unwrap();
+        let here = std::path::Path::new(".");
+        assert_eq!(run("ls", &["-la".to_string()], here, later), None);
+        let out = run("packages", &["x".to_string()], here, later).unwrap();
+        assert!(out.stderr.contains("takes no argument"));
+        let out = run("portscan", &[], here, later).unwrap();
         assert_eq!(out.code, 1);
         assert!(out.stderr.contains("expected one target"));
     }

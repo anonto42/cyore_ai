@@ -13,16 +13,20 @@ use intent::gpt::{
     self, GptConfig, GptMeta, GptPredictor, GptTrainingSummary, Sampling, parse_reply,
     read_transcripts,
 };
-use intent::gpt_train::{GptEvent, GptTrainConfig, encode_rows, mean_loss, train_gpt};
+use intent::gpt_train::{
+    CheckpointFiles, GptEvent, GptStart, GptTrainConfig, encode_rows, mean_loss, train_gpt,
+};
 use intent::metrics::evaluate;
 use intent::predict::DEFAULT_THRESHOLD;
 use intent::random::Rng;
+use serde::{Deserialize, Serialize};
 
 pub const USAGE: &str = "\
   intent train-gpt    [--data DIR] [--corpus DIR] [--out DIR] [--size tiny|small|base]
                       [--epochs N] [--seed N] [--lr R] [--batch-tokens N] [--vocab N]
-                      [--max-minutes M] [--limit N] [--context N]
-  intent eval-gpt     [--data DIR] [--corpus DIR] [--model DIR] [--set dev|test] [--q8]
+                      [--max-minutes M] [--limit N] [--context N] [--from DIR]
+  intent train-gpt    --resume [--data DIR] [--corpus DIR] [--out DIR]
+  intent eval-gpt     [--data DIR] [--corpus DIR] [--model DIR] [--set dev|test|human] [--q8]
   intent predict-gpt  [--model DIR] [--q8] [--threshold P] [--temperature T] [--top-k K] <request...>
   intent chat-gpt     [--model DIR] [--q8] [--temperature T] [--top-k K]   (one request per line)
   intent quantize-gpt [--data DIR] [--model DIR]
@@ -35,11 +39,20 @@ GPT options:
   --max-minutes M  Stop after the epoch that passes M minutes (0 = no limit)
   --limit N        Train on only N random transcripts (to measure speed)
   --context N      Longest transcript in tokens (overrides the size's context)
+  --from DIR       Fine-tune the GPT in DIR instead of starting from scratch: same size and
+                   tokenizer, 2 epochs at learning rate 3e-4 unless --epochs/--lr say otherwise
+                   (minutes, not hours: how a newly taught tool reaches the model)
+  --resume         Continue the run in --out that was stopped (power cut, Ctrl-C) from its last
+                   finished epoch, with the settings it started with; the corpus must not
+                   have changed
   --temperature T  0 = greedy (default); above 0 samples, seeded by --seed
   --top-k K        With sampling: choose among the K most likely tokens
   (the *-gpt commands use data/models/gpt unless --out/--model is given)";
 
 const GPT_DIR: &str = "data/models/gpt";
+/// What a run needs to be resumed, written next to its checkpoint when it starts.
+const SETUP_FILE: &str = "checkpoint-setup.json";
+const SETUP_TOKENIZER: &str = "checkpoint-tokenizer.json";
 const CORPUS_DIR: &str = "data/gpt";
 const VOCAB: usize = 2048;
 
@@ -62,6 +75,10 @@ struct Options {
     limit: Option<usize>,
     /// Override the size's context length.
     context: Option<usize>,
+    /// `--from DIR`: fine-tune this model instead of training from scratch.
+    from: Option<PathBuf>,
+    /// `--resume`: continue the stopped run in `model`.
+    resume: bool,
     words: Vec<String>,
 }
 
@@ -79,6 +96,8 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, GptFailure> {
         vocab: VOCAB,
         limit: None,
         context: None,
+        from: None,
+        resume: false,
         words: Vec::new(),
     };
     let mut iter = args.iter();
@@ -90,8 +109,9 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, GptFailure> {
         if !allowed.contains(&arg.as_str()) {
             return Err(GptFailure::Usage(format!("unknown option '{arg}'")));
         }
-        if arg == "--q8" {
-            o.q8 = true;
+        if arg == "--q8" || arg == "--resume" {
+            o.q8 |= arg == "--q8";
+            o.resume |= arg == "--resume";
             continue;
         }
         let value = iter
@@ -109,10 +129,11 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, GptFailure> {
             "--data" => o.data = PathBuf::from(value),
             "--corpus" => o.corpus = PathBuf::from(value),
             "--out" | "--model" => o.model = PathBuf::from(value),
+            "--from" => o.from = Some(PathBuf::from(value)),
             "--size" if ["tiny", "small", "base"].contains(&value.as_str()) => {
                 o.size = value.clone()
             }
-            "--set" if ["dev", "test"].contains(&value.as_str()) => o.set = value.clone(),
+            "--set" if ["dev", "test", "human"].contains(&value.as_str()) => o.set = value.clone(),
             "--epochs" => o.train.epochs = positive()?,
             "--batch-tokens" => o.train.batch_tokens = positive()?,
             "--vocab" => o.vocab = positive()?.max(bpe::SPECIALS.len() + 257),
@@ -182,9 +203,40 @@ pub fn run(command: &str, args: &[String]) -> Option<Result<(), GptFailure>> {
                 "--max-minutes",
                 "--limit",
                 "--context",
+                "--from",
+                "--resume",
             ],
         )
         .and_then(no_words)
+        .and_then(|o| {
+            // A resumed run keeps the settings it started with; only where to find things may
+            // be given again.
+            let fixed = ["--data", "--corpus", "--out", "--model", "--resume"];
+            match args
+                .iter()
+                .filter(|a| a.starts_with("--"))
+                .find(|a| o.resume && !fixed.contains(&a.as_str()))
+            {
+                Some(a) => Err(GptFailure::Usage(format!(
+                    "{a} cannot be given with --resume: the run goes on with the settings it \
+                     started with"
+                ))),
+                None => Ok(o),
+            }
+        })
+        .map(|mut o| {
+            // Fine-tuning only nudges a trained model: fewer epochs, a smaller step.
+            if o.from.is_some() {
+                if !args.iter().any(|a| a == "--epochs") {
+                    o.train.epochs = 2;
+                }
+                if !args.iter().any(|a| a == "--lr") {
+                    o.train.learning_rate = 3e-4;
+                }
+                o.train.warmup_steps = o.train.warmup_steps.min(50);
+            }
+            o
+        })
         .and_then(|o| train(&o)),
         "eval-gpt" => parse(args, &["--data", "--corpus", "--model", "--set", "--q8"])
             .and_then(no_words)
@@ -228,14 +280,75 @@ fn read_corpus(dir: &Path, name: &str) -> Result<Vec<String>, GptFailure> {
     }
 }
 
+/// How a run started: what `--resume` needs to go on exactly as it would have.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Setup {
+    size: String,
+    config: GptConfig,
+    train: GptTrainConfig,
+    limit: Option<usize>,
+    /// A fingerprint of the transcripts trained on: resuming on a changed corpus is refused.
+    corpus: String,
+}
+
+/// FNV-1a over every transcript, train then dev: cheap, and any changed byte changes it.
+fn corpus_fingerprint(train: &[String], dev: &[String]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for text in train
+        .iter()
+        .chain([&String::from("\u{0}dev\u{0}")])
+        .chain(dev)
+    {
+        for byte in text.bytes().chain(*b"\n") {
+            hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{hash:016x}")
+}
+
+fn read_setup(dir: &Path) -> Result<(Setup, Bpe), GptFailure> {
+    let path = dir.join(SETUP_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        GptFailure::Run(format!(
+            "no run to resume in {} ({}: {e}); runs started before --resume existed cannot be \
+             resumed",
+            dir.display(),
+            path.display()
+        ))
+    })?;
+    let setup = serde_json::from_str(&text)
+        .map_err(|e| GptFailure::Run(format!("{} is damaged: {e}", path.display())))?;
+    let tokenizer = Bpe::load(&dir.join(SETUP_TOKENIZER)).map_err(GptFailure::Run)?;
+    Ok((setup, tokenizer))
+}
+
 fn train(o: &Options) -> Result<(), GptFailure> {
     let start = Instant::now();
+    let resumed = if o.resume {
+        Some(read_setup(&o.model)?)
+    } else {
+        None
+    };
+    let (tc, limit) = match &resumed {
+        Some((setup, _)) => (setup.train.clone(), setup.limit),
+        None => (o.train.clone(), o.limit),
+    };
     let mut train_text = read_corpus(&o.corpus, "train")?;
     let dev_text = read_corpus(&o.corpus, "dev")?;
     let intents = data::read_intents(&o.data.join("intents.json")).map_err(GptFailure::Run)?;
-    if let Some(n) = o.limit {
-        Rng::new(o.train.seed).shuffle(&mut train_text);
+    if let Some(n) = limit {
+        Rng::new(tc.seed).shuffle(&mut train_text);
         train_text.truncate(n);
+    }
+    let fingerprint = corpus_fingerprint(&train_text, &dev_text);
+    if let Some((setup, _)) = &resumed
+        && setup.corpus != fingerprint
+    {
+        return Err(GptFailure::Run(format!(
+            "the corpus in {} changed since this run started (was `make gpt-data` run?): it \
+             cannot be resumed; start it again",
+            o.corpus.display()
+        )));
     }
     println!(
         "Corpus: {} training and {} development transcripts ({})",
@@ -244,21 +357,63 @@ fn train(o: &Options) -> Result<(), GptFailure> {
         o.corpus.display()
     );
 
-    // 1. The tokenizer learns its merges from the training transcripts only.
-    let t = Instant::now();
-    let refs: Vec<&str> = train_text.iter().map(String::as_str).collect();
-    let tokenizer = Bpe::train(&refs, o.vocab);
-    println!(
-        "Tokenizer: {} tokens ({} merges) in {:.1} s",
-        tokenizer.vocab_size(),
-        tokenizer.merges.len(),
-        t.elapsed().as_secs_f64()
-    );
+    // 1. The tokenizer learns its merges from the training transcripts only. Fine-tuning keeps
+    // the model's own tokenizer and size: its weights only make sense with them.
+    let base = match &o.from {
+        Some(dir) => Some(GptPredictor::load(dir).map_err(GptFailure::Run)?),
+        None => None,
+    };
+    let (tokenizer, size, mut config) = match (&resumed, &base) {
+        (Some((setup, tokenizer)), _) => {
+            let finished = CheckpointFiles::new(&o.model.join("checkpoint.bpk"))
+                .read_log()
+                .map_err(GptFailure::Run)?
+                .len();
+            println!(
+                "Resuming the run in {}: {finished} of {} epochs finished",
+                o.model.display(),
+                setup.train.epochs
+            );
+            (tokenizer.clone(), setup.size.clone(), setup.config.clone())
+        }
+        (None, Some(b)) => {
+            println!(
+                "Fine-tuning the GPT in {} (best epoch {}, dev loss {:.3})",
+                o.from
+                    .as_ref()
+                    .map_or(String::new(), |d| d.display().to_string()),
+                b.meta().training.best_epoch,
+                b.meta().training.dev_loss
+            );
+            (
+                b.tokenizer().clone(),
+                b.meta().training.size.clone(),
+                b.meta().config.clone(),
+            )
+        }
+        (None, None) => {
+            let t = Instant::now();
+            let refs: Vec<&str> = train_text.iter().map(String::as_str).collect();
+            let tokenizer = Bpe::train(&refs, o.vocab);
+            println!(
+                "Tokenizer: {} tokens ({} merges) in {:.1} s",
+                tokenizer.vocab_size(),
+                tokenizer.merges.len(),
+                t.elapsed().as_secs_f64()
+            );
+            let config = GptConfig::by_name(&o.size, tokenizer.vocab_size())
+                .ok_or_else(|| GptFailure::Usage(format!("unknown size {}", o.size)))?;
+            (tokenizer, o.size.clone(), config)
+        }
+    };
 
     // 2. Transcripts → rows of ids.
-    let mut config = GptConfig::by_name(&o.size, tokenizer.vocab_size())
-        .ok_or_else(|| GptFailure::Usage(format!("unknown size {}", o.size)))?;
     if let Some(context) = o.context {
+        if base.is_some() {
+            return Err(GptFailure::Usage(
+                "--context cannot change when fine-tuning (--from): the weights fix it".into(),
+            ));
+        }
         config.context = context;
     }
     let (train_rows, train_long) =
@@ -285,7 +440,7 @@ fn train(o: &Options) -> Result<(), GptFailure> {
     }
     println!(
         "Model: {} — d {}, {} heads, {} layers, context {}: {} weights",
-        o.size,
+        size,
         config.d_model,
         config.n_heads,
         config.n_layers,
@@ -297,13 +452,42 @@ fn train(o: &Options) -> Result<(), GptFailure> {
     std::fs::create_dir_all(&o.model)
         .map_err(|e| GptFailure::Run(format!("could not create {}: {e}", o.model.display())))?;
     let checkpoint = o.model.join("checkpoint.bpk");
+    let files = CheckpointFiles::new(&checkpoint);
+    let setup_files = [o.model.join(SETUP_FILE), o.model.join(SETUP_TOKENIZER)];
+    if resumed.is_none() {
+        // A new run: forget any older stopped one, and write down what a resume will need.
+        files.remove();
+        let setup = Setup {
+            size: size.clone(),
+            config: config.clone(),
+            train: tc.clone(),
+            limit,
+            corpus: fingerprint,
+        };
+        let json =
+            serde_json::to_string_pretty(&setup).map_err(|e| GptFailure::Run(e.to_string()))?;
+        std::fs::write(&setup_files[0], json).map_err(|e| {
+            GptFailure::Run(format!("could not write {}: {e}", setup_files[0].display()))
+        })?;
+        tokenizer.save(&setup_files[1]).map_err(GptFailure::Run)?;
+        println!(
+            "If this run is stopped, `intent train-gpt --resume --out {}` continues it.",
+            o.model.display()
+        );
+    }
     println!("\nepoch  step        loss    lr        tokens/s");
+    let weights = o.from.as_ref().map(|dir| dir.join(gpt::MODEL_FILE));
+    let start_from = match (&resumed, &weights) {
+        (Some(_), _) => GptStart::Resume(&config),
+        (None, Some(w)) => GptStart::From(&config, w),
+        (None, None) => GptStart::Fresh(&config),
+    };
     let trained = train_gpt(
-        &config,
+        start_from,
         &tokenizer,
         &train_rows,
         &dev_rows,
-        &o.train,
+        &tc,
         Some(&checkpoint),
         |event| match event {
             GptEvent::Progress(p) => println!(
@@ -322,14 +506,27 @@ fn train(o: &Options) -> Result<(), GptFailure> {
         },
     )
     .map_err(GptFailure::Run)?;
-    let _ = std::fs::remove_file(&checkpoint);
+    // Finished: nothing is left to resume.
+    files.remove();
+    for path in &setup_files {
+        let _ = std::fs::remove_file(path);
+    }
 
+    // Trained on conversations (add-conversation-context) when any training transcript has more
+    // than one request: only such a model is given earlier turns.
+    let turns = train_text.iter().any(|t| t.matches(bpe::USER).count() >= 2);
+    // The word list for typo correction comes from the command dataset's training requests.
+    let words = data::read_examples(&o.data.join("train.jsonl"))
+        .map(|examples| gpt::known_words(&examples, gpt::MIN_WORD_COUNT))
+        .map_err(GptFailure::Run)?;
     let meta = GptMeta {
         config,
         intents,
+        words,
+        turns,
         training: GptTrainingSummary {
-            seed: o.train.seed,
-            size: o.size.clone(),
+            seed: tc.seed,
+            size,
             best_epoch: trained.best.epoch,
             dev_loss: trained.best.dev_loss,
             train_tokens: tokens,
@@ -383,7 +580,56 @@ fn faithfulness(predictor: &GptPredictor, transcripts: &[String]) -> (usize, usi
     (ok, total, bad)
 }
 
+/// Scores on the person-written test set (dataset/human_test.txt). Report only: this prints
+/// totals and never a sentence, so nobody tuning the model learns what is in it
+/// (.agents/shared/rules/evaluation.md).
+fn eval_human(o: &Options) -> Result<(), GptFailure> {
+    let path = o.data.join("human.jsonl");
+    if !path.exists() {
+        println!(
+            "No human test sentences yet. Write them in dataset/human_test.txt, then run \
+             `make commands-data && make gpt-data && make gpt-train && make intent-eval-human`."
+        );
+        return Ok(());
+    }
+    let predictor = load(o)?;
+    let human = data::read_examples(&path).map_err(GptFailure::Run)?;
+    println!(
+        "=== Human-written test set ({} requests; report only) with the GPT in {}{} ===",
+        human.len(),
+        o.model.display(),
+        if o.q8 { " (int8)" } else { "" }
+    );
+    // Was the model trained before these sentences were added? Then some of them may have been
+    // in its training data, and the score is not clean.
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let (Some(set), Some(model)) = (modified(&path), modified(&o.model.join(gpt::META_FILE)))
+        && set > model
+    {
+        println!(
+            "  warning: the model is older than the human test set; retrain with \
+             `make gpt-data && make gpt-train` for a clean score"
+        );
+    }
+    let lower = |examples: &[data::Example]| -> std::collections::HashSet<String> {
+        examples.iter().map(|e| e.text.to_lowercase()).collect()
+    };
+    for set in ["dev", "test"] {
+        if let Ok(other) = data::read_examples(&o.data.join(format!("{set}.jsonl"))) {
+            let shared = lower(&human).intersection(&lower(&other)).count();
+            if shared > 0 {
+                println!("  note: {shared} human request(s) also appear in the {set} set");
+            }
+        }
+    }
+    print!("{}", evaluate(&human, &predictor.predict_examples(&human)));
+    Ok(())
+}
+
 fn eval(o: &Options) -> Result<(), GptFailure> {
+    if o.set == "human" {
+        return eval_human(o);
+    }
     let predictor = load(o)?;
     let path = o.data.join(format!("{}.jsonl", o.set));
     let examples = data::read_examples(&path).map_err(GptFailure::Run)?;
@@ -493,7 +739,18 @@ fn chat(o: &Options) -> Result<(), GptFailure> {
 /// Write the int8 copy and compare it with f32 on the development set: accuracy, and how many
 /// commands are exactly the same (the spec asks for at least 98%).
 fn quantize(o: &Options) -> Result<(), GptFailure> {
-    let f32_model = GptPredictor::load(&o.model).map_err(GptFailure::Run)?;
+    let mut f32_model = GptPredictor::load(&o.model).map_err(GptFailure::Run)?;
+    // A model trained before the word list existed gets it now (typo correction needs it).
+    if f32_model.words().is_empty() {
+        let examples = data::read_examples(&o.data.join("train.jsonl")).map_err(GptFailure::Run)?;
+        f32_model = f32_model.with_words(gpt::known_words(&examples, gpt::MIN_WORD_COUNT));
+        f32_model.save(&o.model).map_err(GptFailure::Run)?;
+        println!(
+            "Added {} known words to {}.",
+            f32_model.words().len(),
+            o.model.display()
+        );
+    }
     let q8 = f32_model.quantized();
     q8.save_q8(&o.model).map_err(GptFailure::Run)?;
     let size = |file: &str| {

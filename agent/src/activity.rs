@@ -21,10 +21,11 @@ use std::thread::JoinHandle;
 /// Frames of the spinner, one per 100 ms.
 const FRAMES: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 
-/// What the spinner line says after `secs` seconds (frame `tick`).
-pub fn spinner_line(tick: usize, secs: u64) -> String {
+/// What the spinner line says after `secs` seconds (frame `tick`): `Working` while a command
+/// runs, `Thinking` while the model writes its answer.
+pub fn spinner_line(label: &str, tick: usize, secs: u64) -> String {
     format!(
-        "{} Working… ({secs}s · esc to stop)",
+        "{} {label}… ({secs}s · esc to stop)",
         FRAMES[tick % FRAMES.len()]
     )
 }
@@ -36,6 +37,8 @@ struct Shared {
     drawn: Mutex<bool>,
     /// Draw on the full-screen frame's hint row instead of the current line (and never go quiet).
     pinned: bool,
+    /// The word on the line: "Working" or "Thinking".
+    label: &'static str,
 }
 
 /// The spinner and Esc watcher for one running command; stopping is dropping it.
@@ -49,20 +52,27 @@ pub struct Activity {
 impl Activity {
     /// Start drawing and watching for Esc, which sets `cancel`. `color` paints the spinner.
     pub fn start(cancel: Arc<AtomicBool>, color: bool) -> Self {
-        Self::begin(cancel, color, false)
+        Self::begin(cancel, color, false, "Working")
     }
 
     /// The same in the full-screen frame: the line sits on the hint row above the input.
     pub fn start_pinned(cancel: Arc<AtomicBool>, color: bool) -> Self {
-        Self::begin(cancel, color, true)
+        Self::begin(cancel, color, true, "Working")
     }
 
-    fn begin(cancel: Arc<AtomicBool>, color: bool, pinned: bool) -> Self {
+    /// "✻ Thinking… (2s · esc to stop)" while the model writes its answer (live.rs); Esc sets
+    /// `cancel`, which stops the generation.
+    pub fn thinking(cancel: Arc<AtomicBool>, color: bool, pinned: bool) -> Self {
+        Self::begin(cancel, color, pinned, "Thinking")
+    }
+
+    fn begin(cancel: Arc<AtomicBool>, color: bool, pinned: bool, label: &'static str) -> Self {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
             drawn: Mutex::new(false),
             pinned,
+            label,
         });
         #[cfg(unix)]
         {
@@ -138,7 +148,7 @@ fn run(shared: Arc<Shared>, cancel: Arc<AtomicBool>, color: bool) {
             return;
         }
         if !shared.quiet.load(Ordering::Relaxed) {
-            let line = spinner_line(tick, started.elapsed().as_secs());
+            let line = spinner_line(shared.label, tick, started.elapsed().as_secs());
             if color {
                 paint(shared.pinned, &format!("\x1b[2m{line}\x1b[0m"));
             } else {
@@ -190,7 +200,17 @@ mod tests {
 
     #[test]
     fn test_spinner_line() {
-        assert_eq!(spinner_line(0, 3), "· Working… (3s · esc to stop)");
-        assert_eq!(spinner_line(FRAMES.len(), 0), spinner_line(0, 0));
+        assert_eq!(
+            spinner_line("Working", 0, 3),
+            "· Working… (3s · esc to stop)"
+        );
+        assert_eq!(
+            spinner_line("Thinking", 1, 2),
+            "✢ Thinking… (2s · esc to stop)"
+        );
+        assert_eq!(
+            spinner_line("Working", FRAMES.len(), 0),
+            spinner_line("Working", 0, 0)
+        );
     }
 }

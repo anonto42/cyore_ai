@@ -134,7 +134,9 @@ pub const ARG_SPACE: char = '\u{E000}';
 /// - `whois <domain>`: the public registration record (one plain domain name).
 /// - `beewave [device]`: read a bounded snapshot of a BeeWave monitor's passive serial telemetry,
 ///   read-only (one `/dev/ttyACM*` / `/dev/ttyUSB*` path, default `/dev/ttyACM0`; add-device-tools).
-pub const BUILTINS: &[&str] = &["portscan", "netscan", "whois", "beewave"];
+pub const BUILTINS: &[&str] = &[
+    "portscan", "netscan", "whois", "beewave", "folders", "packages",
+];
 
 /// The only flags `lightpanda` may run with, in this order, followed by exactly one URL.
 /// The web tool builds its commands from this list, so the tool and the rule cannot drift apart.
@@ -608,6 +610,18 @@ fn check_beewave(args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
+/// `folders [DIR]` and `packages` (improve-research-and-basics) only read: a folder listing, or
+/// the package managers' records. `folders` takes at most one folder (not an option), `packages`
+/// nothing at all.
+fn check_reader(program: &str, args: &[&str]) -> Result<(), Refusal> {
+    match (program, args) {
+        ("packages", []) | ("folders", []) => Ok(()),
+        ("folders", [dir]) if !dir.starts_with('-') => Ok(()),
+        ("folders", _) => Err(Refusal("folders takes at most one folder".to_string())),
+        _ => Err(Refusal(format!("{program} takes no argument"))),
+    }
+}
+
 /// Folders whose contents keep the system running. cp and mv may not write there or take from
 /// there by an absolute path (`sudo` is blocked, so permissions protect the rest of them too).
 const SYSTEM_DIRS: &[&str] = &[
@@ -990,6 +1004,7 @@ pub fn check_with(
         "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
         "beewave" => check_beewave(args)?,
+        "folders" | "packages" => check_reader(program, args)?,
         "cp" | "mv" => check_copy_move(program, args)?,
         "cargo" => check_cargo(args)?,
         "env" => check_env(args)?,

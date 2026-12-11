@@ -6,6 +6,33 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Research and everyday requests that work as typed (improve-research-and-basics): a web address
+  in a request is read as a page report instead of searched for; `open 2` / `read the first
+  result` read a search result; `make a note about X after a web search` and `research X and
+  make a note` research, then save the note; misspelled verbs (`serch`, `reserch`) and filler
+  ("the tmux tool that you have to use …") no longer reach the query; `learn about X` researches
+  (or learns the tool when Cyore should operate it); comparisons, site searches (`search tmux on
+  github`) and news; two read-only built-ins, `folders` (the folder structure as a tree) and
+  `packages` (installed software per package manager and the programs on `PATH`).
+- Conversations (add-conversation-context): every turn is saved as it ends
+  (`~/.config/cyore/conversations/`, one JSON line per turn, safe across a power cut);
+  `cyore --continue` reopens the last conversation and `/resume` lists and opens any of the
+  newest 50, restoring the command memory and the last output; `/context` shows how much of the
+  conversation the model sees. The GPT is given the newest earlier turns that fit half its
+  context, and its corpus now holds 10,000 conversations (follow-ups that change one value, and
+  chains of unrelated requests) so it learns to use them; a model trained before this sees the
+  request alone.
+- Rust knowledge (add-rust-knowledge): a new `rust-kb` crate of small, verified Rust examples,
+  the language (`src/lang/`) and data structures and algorithms with their costs (`src/dsa/`).
+  Each one compiles, passes clippy and has tests (`make check` runs them all); `make gpt-data`
+  turns their questions into training transcripts answered with an explanation and the code.
+  The GPT's context grew from 512 to 1,024 tokens and a reply may be 960 tokens long, so an
+  example fits.
+- GPT training survives a power cut: it saves its progress after every epoch, and
+  `make gpt-resume` (`intent train-gpt --resume`) continues from the last finished epoch.
+- Teaching Cyore a tool reaches its model: `make gpt-data` passes your skills file, the corpus
+  accepts a learned tool in exactly its taught forms, and `make release` fine-tunes the GPT
+  (`intent train-gpt --from`) instead of retraining it from scratch when its corpus changed.
 - A third brain: a tiny GPT trained from scratch (add-tiny-gpt). `cyore --brain gpt` (or
   `/brain gpt`) uses a ≈2.3M-weight decoder-only transformer with its own byte-level BPE
   tokenizer (written from scratch, standard library only), trained on Cyore's own chat-format
@@ -24,6 +51,24 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - The `xor` crate, the first Stage 1 exercise (remove-xor). Nothing used it; its lessons live on
   in `mnist`. Releases no longer ship an `xor` binary, and `make`/Docker default to `CRATE=mnist`.
   The `cyore` binary is unchanged.
+
+### Fixed
+- Web search showed `zt — https://duck.co/user/zt` (DuckDuckGo's developer credits) when its
+  instant answer was empty; now it reads DuckDuckGo's plain results page for real results, adds
+  direct answers, definitions and the official site, and drops links back into DuckDuckGo.
+- "how many tools are installed on my system" showed Cyore's own help.
+- A page report on a site other than Wikipedia no longer says it came from Wikipedia or uses a
+  whole sentence as its title.
+- The `/` command menu can be driven with the keyboard: ↑ ↓ choose, Enter runs the highlighted
+  command, Tab fills it in. While scrolled back, clicking "newer: PgDn/click" jumps to the
+  newest output.
+- Text in the conversation can be selected and copied again: drag over it with the mouse (it is
+  highlighted, and copied when you let go), or `/copy` for the last output. Copying goes through
+  the terminal (OSC 52); no clipboard program is run.
+- While the model works, "✻ Thinking… (2s · esc to stop)" shows, and its answer appears word by
+  word as it is written instead of all at once; Esc stops it. Answers keep their line breaks and
+  indentation (code stays readable).
+- Typing while scrolled back to older replies brings the view back to the newest output.
 
 ## [0.11.0] - 2026-12-10
 

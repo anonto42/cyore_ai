@@ -4,7 +4,7 @@
 
 use intent::bpe::Bpe;
 use intent::gpt::{GptConfig, GptMeta, GptPredictor, GptTrainingSummary, Sampling};
-use intent::gpt_train::{GptTrainConfig, encode_rows, train_gpt};
+use intent::gpt_train::{GptStart, GptTrainConfig, encode_rows, train_gpt};
 
 #[test]
 fn test_same_seed_same_model() {
@@ -28,11 +28,22 @@ fn test_same_seed_same_model() {
         let tokenizer = Bpe::train(&refs, 300);
         let config = GptConfig::tiny(tokenizer.vocab_size());
         let (rows, _) = encode_rows(&tokenizer, &transcripts, config.context).unwrap();
-        let trained = train_gpt(&config, &tokenizer, &rows, &rows, &tc, None, |_| {}).unwrap();
+        let trained = train_gpt(
+            GptStart::Fresh(&config),
+            &tokenizer,
+            &rows,
+            &rows,
+            &tc,
+            None,
+            |_| {},
+        )
+        .unwrap();
         let meta = GptMeta {
             config,
             intents: Vec::new(),
             training: GptTrainingSummary::default(),
+            words: Vec::new(),
+            turns: false,
         };
         let losses: Vec<f64> = trained.log.iter().map(|e| e.dev_loss).collect();
         let predictor = GptPredictor::new(trained.model, meta, tokenizer).unwrap();

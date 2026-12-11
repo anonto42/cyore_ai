@@ -261,12 +261,20 @@ pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> 
             }
         }
     }
-    let title = title.unwrap_or_else(|| topic.to_string());
+    // Any other site (improve-research-and-basics): its bold text is not its title, and an
+    // empty page is not a missing article.
+    let wikipedia = url.contains("wikipedia.org/");
+    let title = match title {
+        Some(t) if wikipedia || t.split_whitespace().count() <= 8 => t,
+        _ => topic.to_string(),
+    };
     let mut out = format!("Report: {title}\n\n");
-    if lead.is_empty() && body.is_empty() {
+    if lead.is_empty() && body.is_empty() && wikipedia {
         out.push_str(&format!(
             "Wikipedia has no single article for \"{topic}\". Try other words, or `web {topic}` to see its search results.\n"
         ));
+    } else if lead.is_empty() && body.is_empty() {
+        out.push_str("The page has no paragraphs of text to summarise (it may need JavaScript, or be mostly links).\n");
     } else {
         out.push_str("Summary\n");
         for sentence in summary(&lead, &body, &title, n_sentences) {
@@ -288,8 +296,9 @@ pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> 
     if !more.is_empty() {
         out.push_str(&format!("\nRead more\n  {}\n", more.join(" · ")));
     }
+    let source = if wikipedia { "Wikipedia, read" } else { "Read" };
     out.push_str(&format!(
-        "\nSource: {url}\n(Wikipedia, read with Lightpanda; only the first 20 KB of the page. Made by Cyore's own summary, no AI.)\n"
+        "\nSource: {url}\n({source} with Lightpanda; only the first 20 KB of the page. Made by Cyore's own summary, no AI.)\n"
     ));
     out
 }
@@ -733,7 +742,12 @@ Rust supports multiple programming paradigms and its memory safety model is enfo
             "{summary:?}"
         );
         // A search page without an article says so.
-        let empty = make_report("| a |\n", "zzqx", "u", ReportSize::Normal);
+        let empty = make_report(
+            "| a |\n",
+            "zzqx",
+            "https://en.wikipedia.org/wiki/Special:Search?search=zzqx",
+            ReportSize::Normal,
+        );
         assert!(empty.contains("no single article for \"zzqx\""), "{empty}");
     }
 
@@ -753,7 +767,12 @@ The [Rust Foundation]({self_link}) stewards it. See the [logo]({file}) and the [
             file = w("File:Rust_logo.svg"),
             cat = w("Category:Programming_languages"),
         );
-        let report = make_report(&page, "Rust", "u", ReportSize::Normal);
+        let report = make_report(
+            &page,
+            "Rust",
+            "https://en.wikipedia.org/wiki/T",
+            ReportSize::Normal,
+        );
         // Navigation sections are not listed as content; the real one is.
         assert!(report.contains("In the article\n  Design"), "{report}");
         assert!(
@@ -789,7 +808,7 @@ The [Rust Foundation]({self_link}) stewards it. See the [logo]({file}) and the [
         let plain = make_report(
             "**Zorp** is a made-up thing with at least twelve words in its first sentence here.\n",
             "Zorp",
-            "u",
+            "https://en.wikipedia.org/wiki/T",
             ReportSize::Normal,
         );
         assert!(!plain.contains("Read more"), "{plain}");
@@ -817,7 +836,12 @@ The [Rust Foundation]({self_link}) stewards it. See the [logo]({file}) and the [
         let page = "\"300-metre tower\" and \"Tour Eiffel\" redirect here. For other uses, see Eiffel Tower disambiguation page here and there.\n\n\
 This article is about the landmark in Paris, France. For other uses, see Eiffel Tower disambiguation page here.\n\n\
 The **Eiffel Tower** (EYE-fəl; French: Tour Eiffel Play audioⓘ) is a lattice tower on the Champ de Mars in Paris, France, built from 1887 to 1889.\n";
-        let report = make_report(page, "eiffel", "u", ReportSize::Normal);
+        let report = make_report(
+            page,
+            "eiffel",
+            "https://en.wikipedia.org/wiki/T",
+            ReportSize::Normal,
+        );
         assert!(
             report.contains("Summary\n  The Eiffel Tower is a lattice tower"),
             "{report}"
@@ -835,7 +859,12 @@ The **Eiffel Tower** (EYE-fəl; French: Tour Eiffel Play audioⓘ) is a lattice 
 The major peaks above 7,500 m height in the Himalayas, ranked within the Himalayas alone, are shown on this map.\n\
 North Face of Everest as seen from the path to North Base Camp on a clear and sunny morning.\n\n\
 **Mount Everest** is the highest mountain on Earth above sea level, in the Mahalangur Himal sub-range of the Himalayas.\n";
-        let report = make_report(page, "everest", "u", ReportSize::Normal);
+        let report = make_report(
+            page,
+            "everest",
+            "https://en.wikipedia.org/wiki/T",
+            ReportSize::Normal,
+        );
         assert!(
             report.contains("Summary\n  Mount Everest is the highest mountain"),
             "{report}"
@@ -847,6 +876,33 @@ North Face of Everest as seen from the path to North Base Camp on a clear and su
         assert!(report.contains("Elevation: 8,849 m"), "{report}");
     }
 
+    /// Any site, not only Wikipedia (improve-research-and-basics): the host is the title when
+    /// the bold text is a whole sentence, and the source line does not say Wikipedia.
+    #[test]
+    fn test_report_on_any_site() {
+        let page = "**From startups to large corporations, from embedded devices to web services, Rust is a fit.** It is used widely in industry today by teams of every size and kind.\n\nRust is blazingly fast and memory-efficient, with no runtime or garbage collector at all here.\n";
+        let report = make_report(
+            page,
+            "www.rust-lang.org",
+            "https://www.rust-lang.org/",
+            ReportSize::Normal,
+        );
+        assert!(
+            report.starts_with("Report: www.rust-lang.org\n"),
+            "{report}"
+        );
+        assert!(report.contains("blazingly fast"), "{report}");
+        assert!(report.contains("(Read with Lightpanda"), "{report}");
+        let empty = make_report(
+            "- a link\n- another",
+            "x.org",
+            "https://x.org/",
+            ReportSize::Normal,
+        );
+        assert!(empty.contains("no paragraphs of text"), "{empty}");
+        assert!(!empty.contains("Wikipedia"), "{empty}");
+    }
+
     #[test]
     fn test_report_sizes() {
         let page = (1..=12)
@@ -854,7 +910,7 @@ North Face of Everest as seen from the path to North Base Camp on a clear and su
             .collect::<Vec<_>>()
             .join(" ");
         let count = |size| {
-            let r = make_report(&page, "rockets", "u", size);
+            let r = make_report(&page, "rockets", "https://en.wikipedia.org/wiki/T", size);
             r.split("Summary\n")
                 .nth(1)
                 .unwrap()

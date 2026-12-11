@@ -50,6 +50,22 @@ pub enum Key {
     PageUp,
     /// Scroll the conversation down one page (PageDown).
     PageDown,
+    /// A left click at this screen row and column (1-based, as the terminal counts): clicking
+    /// the "newer" notice jumps to the newest output; elsewhere it starts a selection.
+    Click {
+        row: usize,
+        col: usize,
+    },
+    /// The mouse moved with the left button held: the selection grows to here.
+    Drag {
+        row: usize,
+        col: usize,
+    },
+    /// The left button was let go: a dragged selection is copied.
+    Release {
+        row: usize,
+        col: usize,
+    },
 }
 
 /// Decode raw terminal bytes into keys. Returns the keys and how many bytes were used; the rest
@@ -103,17 +119,33 @@ fn escape(bytes: &[u8]) -> Option<(Option<Key>, usize)> {
         // Alt+key arrives as ESC + key: ignore the ESC, keep the key.
         return Some((None, 1));
     }
-    // SGR mouse report: `ESC [ < button ; col ; row (M|m)`. The wheel is buttons 64 (up) and 65
-    // (down); clicks and moves are ignored (add-fullscreen-viewport). Wait if it is not complete.
+    // SGR mouse report: `ESC [ < button ; col ; row (M|m)`, M = press, m = release. The wheel is
+    // buttons 64 (up) and 65 (down); button 0 pressed is a left click; anything else (other
+    // buttons, releases, moves) is ignored (add-fullscreen-viewport). Wait if it is not complete.
     if introducer == b'[' && bytes.get(2) == Some(&b'<') {
         let end = bytes[3..].iter().position(|b| *b == b'M' || *b == b'm')? + 3;
-        let button = std::str::from_utf8(&bytes[3..end])
-            .ok()
-            .and_then(|s| s.split(';').next())
-            .and_then(|n| n.parse::<u32>().ok());
-        let key = match button {
-            Some(64) => Some(Key::ScrollUp),
-            Some(65) => Some(Key::ScrollDown),
+        let numbers: Vec<usize> = std::str::from_utf8(&bytes[3..end])
+            .unwrap_or("")
+            .split(';')
+            .map(|n| n.parse().unwrap_or(usize::MAX))
+            .collect();
+        let press = bytes[end] == b'M';
+        let key = match numbers.as_slice() {
+            [64, ..] => Some(Key::ScrollUp),
+            [65, ..] => Some(Key::ScrollDown),
+            [0, col, row] if press => Some(Key::Click {
+                row: *row,
+                col: *col,
+            }),
+            // 32 = motion with the left button held (sent because main.rs turns on ?1002h).
+            [32, col, row] if press => Some(Key::Drag {
+                row: *row,
+                col: *col,
+            }),
+            [0, col, row] => Some(Key::Release {
+                row: *row,
+                col: *col,
+            }),
             _ => None,
         };
         return Some((key, end + 1));
@@ -180,6 +212,9 @@ pub struct LineEditor {
     pub hint: Option<String>,
     /// The slash-command names, for completing `/…` and the live menu (add-rich-tui).
     slash: Vec<String>,
+    /// Which entry of the live slash menu is highlighted (↑/↓ move it; Enter runs it, Tab fills
+    /// it in). Back to the first one whenever the typed text changes.
+    slash_pick: usize,
     /// Set while Ctrl-R reverse search is active (add-rich-tui).
     search: Option<Search>,
 }
@@ -206,8 +241,8 @@ impl LineEditor {
         self
     }
 
-    /// While a `/command` is being typed (no space yet), the matching commands to show below.
-    fn slash_matches(&self) -> Option<String> {
+    /// While a `/command` is being typed (no space yet), the matching command names (no `/`).
+    fn slash_list(&self) -> Option<Vec<String>> {
         let text = self.text();
         let prefix = text.strip_prefix('/')?;
         if prefix.contains(' ') {
@@ -217,9 +252,47 @@ impl LineEditor {
             .slash
             .iter()
             .filter(|c| c.starts_with(prefix))
-            .map(|c| format!("/{c}"))
+            .cloned()
             .collect();
-        (!hits.is_empty()).then(|| hits.join("  "))
+        (!hits.is_empty()).then_some(hits)
+    }
+
+    /// The live slash menu, if open: the matching names and which one is highlighted.
+    pub fn slash_menu(&self) -> Option<(Vec<String>, usize)> {
+        let hits = self.slash_list()?;
+        let pick = self.slash_pick.min(hits.len() - 1);
+        Some((hits, pick))
+    }
+
+    /// The matching commands as one line (the hint under a plain, unframed prompt).
+    fn slash_matches(&self) -> Option<String> {
+        let hits = self.slash_list()?;
+        Some(
+            hits.iter()
+                .map(|c| format!("/{c}"))
+                .collect::<Vec<_>>()
+                .join("  "),
+        )
+    }
+
+    /// Keys the open slash menu takes over: ↑/↓ move the highlight (instead of recalling
+    /// history), Enter runs the highlighted command, Tab fills it in to add words after it.
+    /// `None`: the key is not the menu's.
+    fn slash_menu_key(&mut self, key: &Key) -> Option<Action> {
+        let (hits, pick) = self.slash_menu()?;
+        let n = hits.len();
+        match key {
+            Key::Up => self.slash_pick = (pick + n - 1) % n,
+            Key::Down => self.slash_pick = (pick + 1) % n,
+            Key::Enter => return Some(Action::Submit(format!("/{}", hits[pick]))),
+            Key::Tab => {
+                let text: Vec<char> = format!("/{} ", hits[pick]).chars().collect();
+                self.set(&text);
+            }
+            _ => return None,
+        }
+        self.hint = self.slash_matches();
+        Some(Action::Edit)
     }
 
     pub fn text(&self) -> String {
@@ -237,6 +310,10 @@ impl LineEditor {
         if self.search.is_some() {
             return self.search_key(key, cwd, home);
         }
+        if let Some(action) = self.slash_menu_key(&key) {
+            return action;
+        }
+        self.slash_pick = 0; // any other key changes the text: start again at the top
         match key {
             Key::ReverseSearch => {
                 self.draft = self.buffer.clone();
@@ -295,7 +372,13 @@ impl LineEditor {
             Key::Backspace | Key::Delete | Key::Eof => {} // nothing to delete
             // Scrolling the conversation is the frame's job, not the line's: ignore it here so a
             // stray scroll key never disturbs what is being typed (add-fullscreen-viewport).
-            Key::ScrollUp | Key::ScrollDown | Key::PageUp | Key::PageDown => {}
+            Key::ScrollUp
+            | Key::ScrollDown
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Click { .. }
+            | Key::Drag { .. }
+            | Key::Release { .. } => {}
         }
         // Live slash menu: while typing a /command, list the matches under the box (unless Tab
         // already set a hint).
@@ -760,11 +843,23 @@ mod tests {
         assert_eq!(decode(b"\x1b[1;5A").0, [Key::ScrollUp]);
         assert_eq!(decode(b"\x1b[1;5B").0, [Key::ScrollDown]);
         assert_eq!(decode(b"\x1b[A").0, [Key::Up]);
-        // SGR mouse wheel: button 64 is up, 65 is down; a click (button 0) is ignored.
+        // SGR mouse wheel: button 64 is up, 65 is down; a left press is a click (column, row);
+        // its release and other buttons are ignored.
         assert_eq!(decode(b"\x1b[<64;10;20M").0, [Key::ScrollUp]);
         assert_eq!(decode(b"\x1b[<65;10;20M").0, [Key::ScrollDown]);
-        assert_eq!(decode(b"\x1b[<0;10;20M").0, []);
-        assert_eq!(decode(b"\x1b[<0;10;20m").0, []);
+        assert_eq!(
+            decode(b"\x1b[<0;10;20M").0,
+            [Key::Click { row: 20, col: 10 }]
+        );
+        assert_eq!(
+            decode(b"\x1b[<32;12;21M").0,
+            [Key::Drag { row: 21, col: 12 }]
+        );
+        assert_eq!(
+            decode(b"\x1b[<0;10;20m").0,
+            [Key::Release { row: 20, col: 10 }]
+        );
+        assert_eq!(decode(b"\x1b[<2;10;20M").0, []);
         // A wheel report arriving in pieces waits for the final byte.
         assert_eq!(decode(b"\x1b[<64;10"), (vec![], 0));
     }
@@ -907,6 +1002,47 @@ mod tests {
         assert_eq!(e.hint.as_deref(), Some("/status"));
         e.key(Key::Tab, &here(), None);
         assert_eq!(e.text(), "/status ");
+    }
+
+    /// The open slash menu takes ↑/↓ (moving its highlight, wrapping round), Enter runs the
+    /// highlighted command and Tab fills it in; without the menu ↑ recalls history as before.
+    #[test]
+    fn test_slash_menu_arrow_keys() {
+        let cmds: Vec<String> = ["help", "history", "status"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let history = ["ls -la".to_string()];
+        let mut e = LineEditor::new(&history).with_slash(&cmds);
+        e.key(Key::Char('/'), &here(), None);
+        assert_eq!(e.slash_menu(), Some((cmds.clone(), 0)));
+        e.key(Key::Up, &here(), None); // wraps to the last entry
+        assert_eq!(e.slash_menu().unwrap().1, 2);
+        e.key(Key::Down, &here(), None);
+        e.key(Key::Down, &here(), None);
+        assert_eq!(e.slash_menu().unwrap().1, 1);
+        assert_eq!(
+            e.text(),
+            "/",
+            "moving the highlight does not change the text"
+        );
+        assert_eq!(
+            e.key(Key::Enter, &here(), None),
+            Action::Submit("/history".into())
+        );
+        // Typing narrows the list and the highlight starts again at the top.
+        let mut e = LineEditor::new(&history).with_slash(&cmds);
+        for k in chars("/h") {
+            e.key(k, &here(), None);
+        }
+        e.key(Key::Down, &here(), None);
+        e.key(Key::Tab, &here(), None);
+        assert_eq!(e.text(), "/history ");
+        assert_eq!(e.slash_menu(), None, "a space closes the menu");
+        // No menu: ↑ is history.
+        let mut e = LineEditor::new(&history).with_slash(&cmds);
+        e.key(Key::Up, &here(), None);
+        assert_eq!(e.text(), "ls -la");
     }
 
     #[test]

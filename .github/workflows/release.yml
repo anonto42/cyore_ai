@@ -14,7 +14,55 @@ env:
   BINS: mnist:mnist:release agent:cyore:dist
 
 jobs:
+  # Cyore's one model, the tiny GPT (use-gpt-only), is trained once per release from the seeded
+  # corpus, and every platform build below embeds that same int8 model. Training takes a few
+  # hours on a 4-core runner; --max-minutes keeps it inside GitHub's 6-hour job limit.
+  gpt:
+    name: train the GPT
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      # `cyore upgrade` and install.sh compare `cyore --version` with the release tag, so a tag
+      # must be exactly `v` + the crate version (add-easy-install).
+      - name: Check the tag matches the version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' agent/Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the crate version $version (expected v$version)"
+            exit 1
+          fi
+
+      - name: Setup Rust
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Build the corpus
+        run: |
+          cargo run --release --locked -p dataset
+          cargo run --release --locked -p dataset --bin gpt-corpus
+
+      - name: Train and quantize the GPT
+        run: |
+          cargo run --release --locked -p intent --features fast-train -- train-gpt --max-minutes 300
+          cargo run --release --locked -p intent --features fast-train -- quantize-gpt
+          cargo run --release --locked -p intent --features fast-train -- eval-gpt --set dev --q8
+
+      - name: Upload the model
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpt
+          path: |
+            data/models/gpt/model-q8.bpk
+            data/models/gpt/meta.json
+            data/models/gpt/tokenizer.json
+          if-no-files-found: error
+
   build:
+    needs: gpt
     name: build (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -61,17 +109,12 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
-      # Stage 4: cyore embeds the int8 model at build time (agent/build.rs), so produce it first.
-      # Seeded dataset + training, so every release is reproducible from source.
-      - name: Train and quantize the model
-        shell: bash
-        run: |
-          cargo run --release --locked -p dataset
-          cargo run --release --locked -p intent -- train
-          cargo run --release --locked -p intent -- quantize
-          # The tiny seq2seq transformer, embedded for `cyore --brain transformer`.
-          cargo run --release --locked -p intent -- train-seq2seq
-          cargo run --release --locked -p intent -- quantize-seq2seq
+      # Stage 4: cyore embeds the int8 GPT at build time (agent/build.rs): the one trained above.
+      - name: Download the model
+        uses: actions/download-artifact@v4
+        with:
+          name: gpt
+          path: data/models/gpt
 
       - name: Build release binaries
         shell: bash

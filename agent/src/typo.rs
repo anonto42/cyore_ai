@@ -170,13 +170,12 @@ mod tests {
     }
 
     /// Measurement on the development set (not a check): how many sentences correction changes,
-    /// and the intent accuracy of both built-in brains with and without it. Run with
+    /// and the GPT's intent accuracy with and without it. Run with
     /// `cargo test -p agent --release typo_dev -- --ignored --nocapture` after `make release`.
     #[test]
     #[ignore]
     fn typo_dev_measurement() {
-        use crate::embedded::Brain;
-        use crate::tools::{Interpreter, ModelInterpreter, TransformerInterpreter};
+        use crate::tools::Interpreter;
         let dev =
             std::fs::read_to_string("../data/commands/dev.jsonl").expect("make commands-data");
         let rows: Vec<(String, String)> = dev
@@ -189,22 +188,10 @@ mod tests {
                 )
             })
             .collect();
-        let brains: Vec<(&str, Box<dyn Interpreter>)> = vec![
-            ("joint", {
-                let (w, m) = Brain::Joint.embedded().expect("built-in model");
-                Box::new(ModelInterpreter {
-                    predictor: intent::predict::Predictor::from_static(w, m).unwrap(),
-                    threshold: 0.7,
-                })
-            }),
-            ("transformer", {
-                let (w, m) = Brain::Transformer.embedded().expect("built-in model");
-                Box::new(TransformerInterpreter {
-                    predictor: intent::seq2seq::Seq2SeqPredictor::from_static(w, m).unwrap(),
-                    threshold: 0.7,
-                })
-            }),
-        ];
+        let brains: Vec<(&str, Box<dyn Interpreter>)> = vec![(
+            "gpt",
+            crate::tools::load_embedded(0.7).expect("built-in GPT"),
+        )];
         for (name, brain) in &brains {
             let (mut plain, mut fixed, mut changed) = (0, 0, 0);
             for (text, intent) in &rows {

@@ -30,6 +30,9 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      confirmed like every command and get at least 300 s (`timeout_for` in `agent/src/agent.rs`).
    - Web commands are shown and confirmed like every other command.
    - Do not scrape sites whose robots.txt forbids it (general search engines' `/search` pages).
+     Web search (`websearch.rs`) uses `curl` to one configured search API; the built-in default
+     is DuckDuckGo's Instant Answer API and, when it has no answer, DuckDuckGo's plain results page
+     (`lite.duckduckgo.com`, whose robots.txt says `Allow: /`), both named before the one `y`.
    - Tools that reach other people's machines or data (port scanners, OSINT lookups) need their
      own OpenSpec proposal and safety rules first.
 
@@ -39,6 +42,11 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      private IPv4 address, `netscan` one such address or CIDR /24–/32, `whois` one plain
      domain. `nmap` is not on the allowlist. No public scan targets, host names, raw packets,
      OS or version detection, or root.
+   - `folders [DIR]` and `packages` (improve-research-and-basics) are read-only built-ins:
+     `folders` lists at most one folder two levels deep (names only, no file contents, no symbolic
+     link followed); `packages` takes no argument and counts installed software from the package
+     managers' records on disk. Neither starts a program, writes, or uses the network
+     (`check_reader`).
    - `beewave` (add-device-tools) is a read-only built-in that reads a bounded snapshot of a
      BeeWave board's serial debug log (its real Wi-Fi/BLE telemetry is binary-over-Bluetooth to the
      PWA, which Cyore does not decode). Its argument rule (`check_beewave`) takes no

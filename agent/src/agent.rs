@@ -50,12 +50,20 @@ const COPY_TIMEOUT: Duration = Duration::from_secs(300);
 pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("help", "what Cyore can do (help scan, help web, …)"),
     ("status", "brain, folder, branch, files, Lightpanda"),
-    ("brain", "switch brain: transformer, joint or gpt"),
     ("explain", "the GPT explains the last output"),
     ("theme", "change the accent colour (theme to list them)"),
     ("clear", "clear the screen and start a fresh conversation"),
+    (
+        "resume",
+        "reopen a saved conversation (/resume lists them, /resume 2 opens one)",
+    ),
+    ("context", "how much of the conversation the model sees"),
     ("history", "the last commands"),
     ("output", "the last output in full"),
+    (
+        "copy",
+        "copy the last output to the clipboard (or drag to select)",
+    ),
     ("shortcuts", "your shortcuts"),
     ("update", "update Cyore to the latest release (asks y)"),
     ("exit", "leave Cyore"),
@@ -79,8 +87,11 @@ pub fn slash_names() -> Vec<String> {
 /// The keys of the input box (the fixed part of what `?` shows).
 const KEYS: &str = "Shortcuts
   ↑ ↓            earlier requests (also from earlier sessions)
+  /              the commands: ↑ ↓ choose, Enter runs, Tab fills in
   Ctrl-R         search earlier requests
   Tab            complete a file or folder name, or a /command
+  PgUp / PgDn    scroll the conversation (or the wheel); click \"newer\" to jump back
+  drag           select text in the conversation and copy it (/copy: the last output)
   Ctrl-A / E     start / end of the line;  Ctrl-U / K / W  delete before / after / a word
   Ctrl-C         clear the line;  Ctrl-D on an empty line: quit
   Ctrl-O         on an empty line: the last output in full (/output)
@@ -244,6 +255,58 @@ fn format_took(took: Duration) -> String {
 }
 
 /// The folder as the prompt shows it: the home folder becomes `~`.
+/// The saved conversations other than the one going on now, newest first.
+fn saved_conversations(store: &crate::conversation::Store) -> Vec<crate::conversation::Summary> {
+    store
+        .list()
+        .into_iter()
+        .filter(|c| Some(c.path.as_path()) != store.current())
+        .collect()
+}
+
+/// A decision as a turn records it (add-conversation-context): Cyore's reply in the model's own
+/// form (what the model is given as context; empty when it was not the model's kind of reply)
+/// and a short version of what the user saw.
+fn reply_of(decision: &Decision) -> (String, String) {
+    let cmd = |c: &str| format!("<|cmd|>{c}<|/cmd|>");
+    match decision {
+        Decision::Say(text) => (text.clone(), text.clone()),
+        Decision::Propose(p) => (cmd(&p.command), format!("`{}`", p.command)),
+        Decision::Plan { intro, steps } => {
+            let raw: String = steps
+                .iter()
+                .map(|p| format!("<|step|>{}", cmd(&p.command)))
+                .collect();
+            let shown: Vec<String> = steps.iter().map(|p| format!("`{}`", p.command)).collect();
+            (
+                format!("{intro}{raw}"),
+                format!("{intro} {}", shown.join(", ")),
+            )
+        }
+        Decision::ChangeDir(target) => (String::new(), format!("cd {target}")),
+        Decision::Save(file) => (String::new(), format!("saved the last output to {file}")),
+        Decision::WriteFile { summary, .. } => (String::new(), summary.clone()),
+        Decision::Report { topic, .. } => (String::new(), format!("a report on {topic}")),
+        Decision::WebSearch { query, .. } => (String::new(), format!("a web search for {query}")),
+        Decision::Help | Decision::Quit => (String::new(), String::new()),
+    }
+}
+
+/// One saved turn in a line or two, for a resumed conversation: what was said or proposed, and
+/// for a command how it ended.
+fn turn_summary(turn: &crate::memory::Turn) -> String {
+    // A long answer is cut: the replay is a reminder of the conversation, not a reprint.
+    const MAX: usize = 300;
+    let mut shown: String = turn.shown.chars().take(MAX).collect();
+    if turn.shown.chars().count() > MAX {
+        shown.push('\u{2026}');
+    }
+    match &turn.outcome {
+        Some(outcome) => format!("{shown} \u{2192} {outcome}"),
+        None => shown,
+    }
+}
+
 fn display_dir(dir: &Path, home: Option<&str>) -> String {
     match home
         .filter(|h| !h.is_empty())
@@ -299,12 +362,13 @@ pub struct Settings {
     /// Where typed requests are kept between sessions for ↑ and ↓ (history.rs); `None` keeps
     /// them for this session only.
     pub history_file: Option<PathBuf>,
-    /// Which brain reads requests, for `/status` (e.g. "transformer, embedded int8 (250 KB)").
+    /// The brain that reads requests, for `/status` (e.g. "GPT, embedded int8 (2239 KB)").
     pub brain_info: String,
-    /// Which brain is active at start, so `/brain` can switch and report it (add-rich-tui).
-    pub brain: crate::embedded::Brain,
-    /// The model confidence threshold, so `/brain` can rebuild the interpreter.
-    pub threshold: f32,
+    /// Where conversations are saved (conversation.rs); `None` saves nothing (one-off requests,
+    /// a dry run, tests).
+    pub conversations: Option<PathBuf>,
+    /// `--continue`: start by reopening the newest saved conversation.
+    pub continue_last: bool,
 }
 
 /// What happened to one request.
@@ -339,8 +403,6 @@ pub struct Agent<'r> {
     report_topic: Option<(String, crate::webtext::ReportSize)>,
     /// The accent colour (ANSI code); `/theme` changes it (add-rich-tui).
     accent: u8,
-    /// The brain in use now; `/brain` switches it (add-rich-tui).
-    brain: crate::embedded::Brain,
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
     #[cfg_attr(not(unix), allow(dead_code))]
     history: Vec<String>,
@@ -348,6 +410,8 @@ pub struct Agent<'r> {
     /// box) can be drawn in place of its input area. `None` everywhere else.
     #[cfg(unix)]
     frame: Option<crate::frame::Frame>,
+    /// The saved conversations, when they are saved (add-conversation-context).
+    store: Option<crate::conversation::Store>,
 }
 
 impl<'r> Agent<'r> {
@@ -379,6 +443,13 @@ impl<'r> Agent<'r> {
             Box::new(GreetingTool),
             // "now the same for docs": the last command with a new value (own memory, no AI).
             Box::new(FollowUpTool),
+            // Research and this computer (improve-research-and-basics, research.rs): a web
+            // address is read, not searched for; "open 2" reads a search result; the folder
+            // structure and installed software use read-only built-ins.
+            Box::new(crate::research::PageTool),
+            Box::new(crate::research::ResultTool),
+            Box::new(crate::research::StructureTool),
+            Box::new(crate::research::PackagesTool),
             // "give me a report about black holes": a Wikipedia article as a report.
             Box::new(ReportTool),
             // "save it to report.txt": the last output to a new file (asks y, never overwrites).
@@ -466,7 +537,10 @@ impl<'r> Agent<'r> {
             .as_deref()
             .map(crate::history::load)
             .unwrap_or_default();
-        let brain = settings.brain;
+        let store = settings
+            .conversations
+            .clone()
+            .map(crate::conversation::Store::new);
         Agent {
             tools,
             skills,
@@ -481,9 +555,9 @@ impl<'r> Agent<'r> {
             history,
             #[cfg(unix)]
             frame: None,
+            store,
             report_topic: None,
             accent: crate::ui::DEFAULT_ACCENT,
-            brain,
         }
     }
 
@@ -733,6 +807,35 @@ impl<'r> Agent<'r> {
                     ..RequestReport::default()
                 });
             }
+            "resume" => match rest.trim() {
+                "" => self.list_conversations(out)?,
+                n => match n.parse::<usize>() {
+                    Ok(n) => self.resume(n, out)?,
+                    Err(_) => writeln!(
+                        out,
+                        "{}",
+                        style.say("Usage: /resume to list, /resume 2 to open the second.")
+                    )?,
+                },
+            },
+            "context" => self.context(out)?,
+            "copy" => {
+                // Through the terminal (OSC 52, clipboard.rs): no clipboard program is run.
+                let text = self.memory.last_output();
+                let said = if text.trim().is_empty() {
+                    "No output yet: run a command first.".to_string()
+                } else if !self.settings.line_editor {
+                    "Copying needs an interactive terminal.".to_string()
+                } else {
+                    crate::clipboard::copy(text)?;
+                    format!(
+                        "Copied the last output ({} lines) to the clipboard. If nothing was \
+                         copied, your terminal does not allow it: select with Shift+drag.",
+                        text.lines().count()
+                    )
+                };
+                writeln!(out, "{}", style.say(&said))?;
+            }
             "output" => {
                 let text = self.memory.last_output();
                 if text.trim().is_empty() {
@@ -748,11 +851,14 @@ impl<'r> Agent<'r> {
                     write!(out, "\x1b[2J\x1b[H")?;
                 }
                 self.memory = Memory::default();
+                // The old conversation stays saved (/resume); the next turn starts a new one.
+                if let Some(store) = &mut self.store {
+                    store.start_new();
+                }
                 writeln!(out, "{}", style.say("Cleared: a fresh conversation."))?;
             }
             "status" => writeln!(out, "{}", style.say(&self.status_text()))?,
             "theme" => writeln!(out, "{}", style.say(&self.set_theme(rest.trim())))?,
-            "brain" => writeln!(out, "{}", style.say(&self.set_brain(rest.trim())))?,
             // `/explain`: the GPT explains the last output (add-tiny-gpt), as "what does this
             // mean?" does; the model tool answers, or says which brain is needed.
             "explain" => {
@@ -810,38 +916,6 @@ impl<'r> Agent<'r> {
         }
     }
 
-    /// `/brain [joint|transformer]`: switch the model without restarting, or (no name) show the
-    /// current one and the choices. Only the brains built into the binary can be switched to.
-    fn set_brain(&mut self, name: &str) -> String {
-        use crate::embedded::Brain;
-        if name.is_empty() {
-            return format!(
-                "Brain: {}. Choices: transformer, joint, gpt. Use \"/brain <name>\".",
-                self.brain.name()
-            );
-        }
-        let Some(brain) = Brain::parse(name) else {
-            return format!("No brain \"{name}\". Choices: transformer, joint, gpt.");
-        };
-        if brain == self.brain {
-            return format!("Already using the {}.", brain.name());
-        }
-        match crate::tools::embedded_interpreter(brain, self.settings.threshold) {
-            Ok(interpreter) => {
-                // Replace the model tool (it claims everything no other tool did) with one over
-                // the new interpreter; every other tool and all state stay as they were.
-                if let Some(slot) = self.tools.iter_mut().find(|t| t.name() == "model") {
-                    *slot = Box::new(crate::tools::ModelTool { interpreter });
-                    self.brain = brain;
-                    format!("Brain switched to the {}.", brain.name())
-                } else {
-                    "Could not find the model to switch.".to_string()
-                }
-            }
-            Err(e) => format!("Could not switch brain: {e}"),
-        }
-    }
-
     /// What `/status` shows: Cyore's own setup.
     fn status_text(&self) -> String {
         let on_path = |program: &str| {
@@ -860,10 +934,7 @@ impl<'r> Agent<'r> {
             format!("Cyore v{}", env!("CARGO_PKG_VERSION")),
             format!(
                 "  brain:      {}",
-                if self.brain != self.settings.brain {
-                    // Switched this session with /brain, so the startup detail is stale.
-                    format!("{} (switched this session)", self.brain.name())
-                } else if self.settings.brain_info.is_empty() {
+                if self.settings.brain_info.is_empty() {
                     "(not given)".to_string()
                 } else {
                     self.settings.brain_info.clone()
@@ -1264,6 +1335,9 @@ impl<'r> Agent<'r> {
         out: &mut dyn Write,
         prompt: bool,
     ) -> io::Result<()> {
+        if self.settings.continue_last {
+            self.resume(1, out)?;
+        }
         loop {
             let line = if prompt {
                 match self.read_boxed(input, out)? {
@@ -1316,6 +1390,9 @@ impl<'r> Agent<'r> {
                 writeln!(w, "{}", style.error(&format!("warning: {warning}")))?;
             }
             write!(w, "{banner}")?;
+        }
+        if self.settings.continue_last {
+            self.resume(1, &mut frame.writer())?;
         }
         loop {
             let home = self.settings.home.clone();
@@ -1376,11 +1453,15 @@ impl<'r> Agent<'r> {
         let style = self.style();
         // Always have a backend: the env one if set, else the built-in DuckDuckGo default.
         let config = crate::websearch::Config::resolve();
-        let host = config.host();
+        let mut host = config.host();
         writeln!(
             out,
             "{}",
-            style.tool_call("Search", query, &format!("the web · via {host}"))
+            style.tool_call(
+                "Search",
+                query,
+                &format!("the web · via {}", config.hosts_shown())
+            )
         )?;
         if self.settings.dry_run {
             writeln!(
@@ -1392,7 +1473,8 @@ impl<'r> Agent<'r> {
         }
         if !web_confirm(&style, input, out)? {
             writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
-            return Ok(true);
+            // Later steps (a note of the results) must not act on an older answer.
+            return Ok(false);
         }
         // Web requests get more time than a local command (a page can be slow), like the web tool.
         let timeout = Duration::from_secs(self.settings.timeout.as_secs().max(30));
@@ -1403,7 +1485,23 @@ impl<'r> Agent<'r> {
                 return Ok(false);
             }
         };
-        let results = crate::websearch::parse_results(&body, 8);
+        let mut results = crate::websearch::parse_results(&body, 8);
+        // No instant answer: the default backend reads DuckDuckGo's plain results page (named
+        // before the `y`, so no second question).
+        if results.is_empty()
+            && let Some(lite) = config.fallback()
+        {
+            match crate::websearch::fetch(&lite, query, timeout) {
+                Ok(page) => {
+                    results = crate::websearch::parse_lite(&page, 8);
+                    host = lite.host();
+                }
+                Err(why) => writeln!(out, "{}", style.dim(&why))?,
+            }
+        }
+        // Kept so `open 2` reads that result's page.
+        self.memory
+            .set_links(results.iter().map(|r| r.url.clone()).collect());
         let text = if report {
             crate::websearch::format_report(query, &host, &results)
         } else {
@@ -1446,13 +1544,20 @@ impl<'r> Agent<'r> {
         if crate::tools::is_word(request.trim(), &["update"]) {
             return self.run_update(input, out);
         }
-        let steps = split_steps(request);
+        // "make a note about X after a web search": research X, then `remember X` (research.rs).
+        let steps = crate::research::expand_notes(split_steps(request), self.memory.last_output());
         for (i, step) in steps.iter().enumerate() {
             if steps.len() > 1 {
                 let header = format!("▸ Step {}/{}: {step}", i + 1, steps.len());
                 writeln!(out, "{}", self.style().dim(&header))?;
             }
-            let ok = match self.decide(step) {
+            // The conversation (add-conversation-context): the turn starts with the request,
+            // records the reply, and is saved when it ends (with its command, outcome, output).
+            self.memory.begin_turn(step);
+            let decision = self.decide(step);
+            let (reply, shown) = reply_of(&decision);
+            self.memory.set_reply(reply, shown);
+            let ok = match decision {
                 Decision::Say(text) => {
                     writeln!(out, "{}", self.style().say(&text))?;
                     true
@@ -1497,6 +1602,7 @@ impl<'r> Agent<'r> {
                     size,
                 } => self.web_search(&query, report, size, input, out)?,
             };
+            self.finish_turn();
             if !ok {
                 report.failed = true;
                 let remaining = steps.len() - i - 1;
@@ -1560,13 +1666,155 @@ impl<'r> Agent<'r> {
         }
     }
 
-    /// Decide: the first tool that claims the step. (The model tool claims everything.)
-    fn decide(&self, step: &str) -> Decision {
-        self.tools
+    /// The turn in progress is over: save it (add-conversation-context). Saving is a
+    /// convenience, like the request history: a full disk must not stop Cyore.
+    fn finish_turn(&mut self) {
+        if let Some(turn) = self.memory.end_turn().cloned()
+            && let Some(store) = &mut self.store
+        {
+            let _ = store.append(&turn);
+        }
+    }
+
+    /// `/resume`: the saved conversations, newest first (not the one going on now), numbered
+    /// for `/resume N`.
+    fn list_conversations(&self, out: &mut dyn Write) -> io::Result<()> {
+        let style = self.style();
+        let Some(store) = &self.store else {
+            let why = if self.settings.dry_run {
+                "Conversations are not saved in a dry run."
+            } else {
+                "Conversations are saved only in an interactive session."
+            };
+            return writeln!(out, "{}", style.say(why));
+        };
+        let saved = saved_conversations(store);
+        if saved.is_empty() {
+            return writeln!(out, "{}", style.say("No saved conversations yet."));
+        }
+        let mut lines = vec!["Saved conversations (/resume N opens one):".to_string()];
+        for (i, c) in saved.iter().take(10).enumerate() {
+            let first: String = c.first.chars().take(50).collect();
+            lines.push(format!(
+                "  {}. {} · {} turn(s) · {first}",
+                i + 1,
+                crate::conversation::age(c.started),
+                c.turns
+            ));
+        }
+        writeln!(out, "{}", style.say(&lines.join("\n")))
+    }
+
+    /// `/resume N`, `--continue` (N = 1): reopen the N-th newest saved conversation. Its turns
+    /// are shown again, the memory (commands, outcomes, last output, the model's context) comes
+    /// back, and new turns are added to it.
+    fn resume(&mut self, n: usize, out: &mut dyn Write) -> io::Result<()> {
+        let style = self.style();
+        let Some(store) = &self.store else {
+            return self.list_conversations(out);
+        };
+        let saved = saved_conversations(store);
+        let Some(chosen) = n.checked_sub(1).and_then(|i| saved.get(i)).cloned() else {
+            let said = if saved.is_empty() {
+                "No saved conversations yet.".to_string()
+            } else {
+                format!("There is no conversation {n}: /resume lists them.")
+            };
+            return writeln!(out, "{}", style.say(&said));
+        };
+        let turns = match crate::conversation::load(&chosen.path) {
+            Ok(turns) => turns,
+            Err(e) => {
+                let said = format!("Could not read {}: {e}", chosen.path.display());
+                return writeln!(out, "{}", style.error(&said));
+            }
+        };
+        let header = format!(
+            "Resumed the conversation from {} ({} turn(s)):",
+            crate::conversation::age(chosen.started),
+            turns.len()
+        );
+        writeln!(out, "{}", style.dim(&header))?;
+        for turn in &turns {
+            writeln!(
+                out,
+                "{} {}",
+                style.dim("\u{276f}"),
+                style.bold(&turn.request)
+            )?;
+            if !turn.shown.is_empty() {
+                writeln!(out, "{}", style.say(&turn_summary(turn)))?;
+            }
+        }
+        writeln!(out, "{}", style.dim("(the conversation goes on from here)"))?;
+        self.memory.restore(turns);
+        if let Some(store) = &mut self.store {
+            store.continue_in(&chosen.path);
+        }
+        Ok(())
+    }
+
+    /// `/context`: how long the conversation is, where it is saved, and what the model sees.
+    fn context(&self, out: &mut dyn Write) -> io::Result<()> {
+        let turns = self.memory.turns().len();
+        let mut lines = vec![format!("This conversation has {turns} turn(s).")];
+        match self.store.as_ref().and_then(|s| s.current()) {
+            Some(path) => lines.push(format!("Saved in {}.", path.display())),
+            None if self.store.is_some() => {
+                lines.push("It is saved from its first turn on.".to_string())
+            }
+            None => lines.push("It is not saved (a dry run or a one-off request).".to_string()),
+        }
+        if let Some(report) = self
+            .tools
             .iter()
-            .find(|t| t.claims(step))
-            .map(|t| t.decide(step, &self.memory))
-            .unwrap_or_else(|| Decision::Say("I don't know how to do that.".to_string()))
+            .find_map(|t| t.context_report(&self.memory))
+        {
+            lines.push(report);
+        }
+        writeln!(out, "{}", self.style().say(&lines.join("\n")))
+    }
+
+    /// Decide: the first tool that claims the step. (The model tool claims everything.)
+    ///
+    /// At a terminal, while the model works, "✻ Thinking… (2s · esc to stop)" shows (activity.rs)
+    /// and, in the full-screen frame, the words appear as the model writes them (live.rs); Esc
+    /// stops it. The finished answer then replaces the live one as an ordinary message.
+    fn decide(&self, step: &str) -> Decision {
+        // "serch …", "learn about X", "compare X and Y": read as meant (research.rs).
+        let rewritten = crate::research::rewrite(step, &self.cwd);
+        let step = rewritten.as_str();
+        let Some(tool) = self.tools.iter().find(|t| t.claims(step)) else {
+            return Decision::Say("I don't know how to do that.".to_string());
+        };
+        if tool.name() != "model" || !self.settings.line_editor {
+            return tool.decide(step, &self.memory);
+        }
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _spinner = crate::activity::Activity::thinking(
+            cancel.clone(),
+            self.settings.color,
+            self.settings.fullscreen,
+        );
+        let sink: Box<dyn FnMut(&str)> = match &self.frame {
+            Some(frame) => {
+                let (frame, style) = (frame.clone(), self.style());
+                Box::new(move |text: &str| {
+                    let shown = if text.is_empty() {
+                        String::new()
+                    } else {
+                        style.say(text)
+                    };
+                    frame.set_live(&shown);
+                })
+            }
+            None => Box::new(|_: &str| {}),
+        };
+        let decision = crate::live::stream(sink, cancel, || tool.decide(step, &self.memory));
+        if let Some(frame) = &self.frame {
+            frame.set_live("");
+        }
+        decision
     }
 
     /// A plan (add-tiny-gpt): show every step first, so the user knows where it is going, then
@@ -2141,8 +2389,8 @@ mod tests {
             fullscreen: false,
             history_file: None,
             brain_info: String::new(),
-            brain: crate::embedded::Brain::Transformer,
-            threshold: 0.7,
+            conversations: None,
+            continue_last: false,
         }
     }
 
@@ -2183,16 +2431,23 @@ mod tests {
         fn interpret(&self, text: &str) -> Prediction {
             model().interpret(text)
         }
-        fn answer(&self, text: &str) -> (crate::tools::Answer, Option<&'static str>) {
+        fn answer(&self, text: &str) -> crate::tools::Answer {
             use crate::tools::Answer;
             let plan = |commands: &[&str]| Answer::Plan {
                 intro: "Three steps:".to_string(),
                 commands: commands.iter().map(|c| c.to_string()).collect(),
             };
-            let answer = match text {
+            match text {
                 "check my network" => plan(&["ip addr", "ip route", "ss -tuln"]),
                 "clean up" => plan(&["ip addr", "rm -rf /", "ss -tuln"]),
                 "what is grep" => Answer::Words("grep searches for text inside files.".into()),
+                "show the files in src" => Answer::Command(prediction(
+                    "list_files",
+                    0.95,
+                    Some("ls -la src"),
+                    &[("dir", "src")],
+                    None,
+                )),
                 "wipe the disk" => Answer::Command(prediction(
                     "<new: rm -rf />",
                     0.99,
@@ -2200,9 +2455,54 @@ mod tests {
                     &[],
                     None,
                 )),
+                // After `make release` fine-tunes the GPT on a learned tool (use-gpt-only), it
+                // writes that tool's commands itself: in a taught form, and in one never taught.
+                "draw the tree of src" => Answer::Command(prediction(
+                    "learned_tree",
+                    0.95,
+                    Some("tree src"),
+                    &[("dir", "src")],
+                    None,
+                )),
+                "draw every hidden file too" => Answer::Command(prediction(
+                    "learned_tree",
+                    0.95,
+                    Some("tree -a src"),
+                    &[("dir", "src")],
+                    None,
+                )),
                 other => Answer::Command(self.interpret(other)),
-            };
-            (answer, None)
+            }
+        }
+        // A follow-up only the conversation explains (add-conversation-context): it repeats
+        // the last listing it was shown for the new folder.
+        fn answer_with(&self, text: &str, turns: &[intent::gpt::Turn]) -> crate::tools::Answer {
+            let listed = turns.iter().any(|t| t.reply == "<|cmd|>ls -la src<|/cmd|>");
+            match text {
+                "repeat it for docs please" if listed => crate::tools::Answer::Command(prediction(
+                    "list_files",
+                    0.95,
+                    Some("ls -la docs"),
+                    &[("dir", "docs")],
+                    None,
+                )),
+                "repeat it for docs please" => {
+                    crate::tools::Answer::Words("Repeat what? Nothing has run yet.".into())
+                }
+                _ => self.answer(text),
+            }
+        }
+        fn context_use(
+            &self,
+            turns: &[intent::gpt::Turn],
+            _request: &str,
+        ) -> Option<crate::tools::ContextUse> {
+            Some(crate::tools::ContextUse {
+                turns: turns.len(),
+                tokens: 40 * turns.len(),
+                context: 1024,
+                trained: true,
+            })
         }
         fn can_explain(&self) -> bool {
             true
@@ -2212,6 +2512,90 @@ mod tests {
         }
     }
 
+    /// A session of the fake GPT that saves its conversations in `dir`.
+    fn saved_session(runner: &RecordingRunner, dir: &Path, input: &str) -> String {
+        let mut s = settings(false);
+        s.conversations = Some(dir.to_path_buf());
+        let mut agent = Agent::new(Box::new(FakeGpt), runner, s);
+        let mut out = Vec::new();
+        agent
+            .run_interactive(&mut input.as_bytes(), &mut out, false)
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn test_conversation_is_context_saved_and_resumed() {
+        let dir = crate::conversation::tests::temp_dir("agent");
+        // The model is given the earlier turns: the follow-up means the listing it was shown.
+        let runner = RecordingRunner::default();
+        let out = saved_session(
+            &runner,
+            &dir,
+            "show the files in src\ny\nrepeat it for docs please\ny\n/context\nquit\n",
+        );
+        assert_eq!(*runner.ran.borrow(), ["ls -la src", "ls -la docs"], "{out}");
+        assert!(out.contains("This conversation has 2 turn(s)."), "{out}");
+        assert!(
+            out.contains("The model sees the last 2 of 2 turn(s)"),
+            "{out}"
+        );
+        // Both turns were saved as they ended (`quit` was not: nothing came of it).
+        let saved = crate::conversation::Store::new(dir.clone()).list();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            (saved[0].turns, saved[0].first.as_str()),
+            (2, "show the files in src")
+        );
+        // A new session knows nothing of it...
+        let runner = RecordingRunner::default();
+        let out = saved_session(&runner, &dir, "repeat it for docs please\nquit\n");
+        assert!(out.contains("Repeat what?"), "{out}");
+        assert!(runner.ran.borrow().is_empty());
+        // ...until it is resumed: shown again, and the model has the earlier turns once more.
+        let runner = RecordingRunner::default();
+        let out = saved_session(
+            &runner,
+            &dir,
+            "/resume\n/resume 2\nrepeat it for docs please\ny\nagain\ny\nquit\n",
+        );
+        assert!(out.contains("Saved conversations"), "{out}");
+        assert!(
+            out.contains("2. just now · 2 turn(s) · show the files in src"),
+            "{out}"
+        );
+        assert!(out.contains("Resumed the conversation"), "{out}");
+        assert!(out.contains("`ls -la src` → ok"), "{out}");
+        // `again` works from the restored command memory too.
+        assert_eq!(
+            *runner.ran.borrow(),
+            ["ls -la docs", "ls -la docs"],
+            "{out}"
+        );
+        let resumed = crate::conversation::Store::new(dir.clone())
+            .list()
+            .into_iter()
+            .find(|c| c.first == "show the files in src")
+            .unwrap();
+        assert_eq!(resumed.turns, 4, "new turns go on in the same file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_dry_run_and_clear_conversations() {
+        let runner = RecordingRunner::default();
+        let (out, _) = session(&runner, true, "/resume\n/context\n");
+        assert!(out.contains("not saved in a dry run"), "{out}");
+        assert!(out.contains("It is not saved"), "{out}");
+        // `/clear`: the next turn starts a new saved conversation.
+        let dir = crate::conversation::tests::temp_dir("clear");
+        let runner = RecordingRunner::default();
+        saved_session(&runner, &dir, "what is grep\n/clear\nwhat is grep\nquit\n");
+        let saved = crate::conversation::Store::new(dir.clone()).list();
+        assert_eq!(saved.iter().map(|c| c.turns).collect::<Vec<_>>(), [1, 1]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn gpt_session(runner: &RecordingRunner, input: &str) -> String {
         let mut agent = Agent::new(Box::new(FakeGpt), runner, settings(false));
         let mut out = Vec::new();
@@ -2219,6 +2603,19 @@ mod tests {
             .run_interactive(&mut input.as_bytes(), &mut out, false)
             .unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn test_gpt_writes_learned_tools_only_in_taught_forms() {
+        let runner = RecordingRunner::default();
+        let out = gpt_session(
+            &runner,
+            "learn tree\nn\nteach tree of {dir} = tree {dir}\n\
+             draw the tree of src\ny\ndraw every hidden file too\ny\n",
+        );
+        // The taught form runs after y; another form of the same program is refused.
+        assert_eq!(runner.ran.borrow().as_slice(), ["tree src"], "{out}");
+        assert!(out.contains("Refused `tree -a src`"), "{out}");
     }
 
     #[test]
@@ -2333,7 +2730,7 @@ mod tests {
     }
 
     #[test]
-    fn test_explain_needs_the_gpt_brain() {
+    fn test_explain_needs_a_brain_that_can() {
         let runner = RecordingRunner::default();
         let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
         let mut out = Vec::new();
@@ -2341,10 +2738,7 @@ mod tests {
             .run_interactive(&mut "disk space\ny\n/explain\n".as_bytes(), &mut out, false)
             .unwrap();
         let out = String::from_utf8(out).unwrap();
-        assert!(
-            out.contains("Explaining output needs the GPT brain"),
-            "{out}"
-        );
+        assert!(out.contains("This model cannot explain output"), "{out}");
     }
 
     #[test]
@@ -3035,6 +3429,20 @@ mod tests {
         assert_eq!(ran, ["ssh -V"]);
         assert!(text.contains("not on the allowlist"), "{text}");
         assert!(text.contains("ssh version  →  ssh -V"), "{text}");
+    }
+
+    /// `/copy` explains itself when there is nothing to copy or no terminal to copy through
+    /// (it never writes the clipboard escape into piped output).
+    #[test]
+    fn test_copy_needs_output_and_a_terminal() {
+        let runner = RecordingRunner::default();
+        let (text, _) = session(&runner, false, "/copy\nshow files\ny\n/copy\n");
+        assert!(text.contains("No output yet"), "{text}");
+        assert!(
+            text.contains("Copying needs an interactive terminal"),
+            "{text}"
+        );
+        assert!(!text.contains("\x1b]52"), "{text}");
     }
 
     /// A hand-edited skills file gets nothing past the safety check.

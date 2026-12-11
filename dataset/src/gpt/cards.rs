@@ -390,7 +390,7 @@ pub const CYORE_CARDS: &[Card] = &[
     },
     Card {
         name: "/explain",
-        answer: "/explain asks the GPT brain what the last command's output means, for example which disk is nearly full. You can also ask what does this mean after a command ran. The answer is the model's reading, so check it against the output. Nothing runs and the output never leaves your computer.",
+        answer: "/explain asks my model what the last command's output means, for example which disk is nearly full. You can also ask what does this mean after a command ran. The answer is the model's reading, so check it against the output. Nothing runs and the output never leaves your computer.",
         questions: &[
             "how do i understand the output",
             "can you explain the output",
@@ -428,11 +428,6 @@ pub const CYORE_CARDS: &[Card] = &[
         questions: &[],
     },
     // ----- Options and settings -----
-    Card {
-        name: "/brain",
-        answer: "/brain switches the model that reads your requests without restarting: /brain transformer, /brain joint or /brain gpt. The transformer reads first by default, and the next brain answers when the first cannot make a command. Only the GPT can also explain output, plan and answer questions.",
-        questions: &[],
-    },
     Card {
         name: "/status",
         answer: "/status shows Cyore's current state: the brain in use, the folder and its git branch, and whether Lightpanda is installed and web search is set up. It runs nothing.",
@@ -588,11 +583,11 @@ pub const ABOUT_CYORE_QA: &[(&str, &str)] = &[
     ),
     (
         "which brains do you have",
-        "Three small models of my own: a tiny transformer, which reads first by default, a joint model, and a tiny GPT that can also explain output, plan and answer questions. If the first cannot make a command, the next one tries. All are built into the one cyore file and run on the CPU.",
+        "One: a tiny GPT of my own, trained from scratch on Cyore's examples. It writes commands, answers questions, plans several steps and explains output. It is built into the one cyore file and runs on your CPU, offline.",
     ),
     (
         "how do i switch brain",
-        "Type /brain transformer, /brain joint or /brain gpt to switch without restarting, or start Cyore with cyore --brain gpt.",
+        "There is nothing to switch: Cyore has one model, a tiny GPT. To use a GPT you trained yourself, start Cyore with cyore --model and its folder.",
     ),
     (
         "how do i get help",
@@ -636,7 +631,7 @@ pub const ABOUT_CYORE_QA: &[(&str, &str)] = &[
     ),
     (
         "how big is cyore",
-        "Cyore is one small file of a few megabytes with all its brains built in, and it needs well under 100 MB of memory. It also runs on small ARM64 Linux machines.",
+        "Cyore is one small file of a few megabytes with its model built in, and it needs well under 100 MB of memory. It also runs on small ARM64 Linux machines.",
     ),
     (
         "does cyore work on windows",

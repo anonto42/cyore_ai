@@ -41,8 +41,8 @@ Every command is shown first and runs only after you answer y. help safety",
         text: "Asking in plain English
 What it does: turns a sentence into one of 79 kinds of commands (files, disk, memory, processes,
   network settings, git, inspection, security checks, exploit search) and fills in the names you mention.
-How it works: a small model built into Cyore reads the sentence (the transformer by default,
-  --brain joint, or --brain gpt). It never runs anything itself: it only proposes a command.
+How it works: Cyore's own small model, a tiny GPT built into the binary, reads the sentence.
+  It never runs anything itself: it only proposes a command.
 Examples:
   show the files in Downloads          → ls -la Downloads
   how much disk space is left          → df -h
@@ -52,7 +52,7 @@ Examples:
 Typos: a misspelled word of 6+ letters is read as the known word one letter away
   (\"comands\" → \"commands\"); the reason line says so. Names are never changed.
 If it doesn't work: it says \"not sure\" and lists its best guesses: rephrase, type the command
-  yourself, or try --brain transformer. It cannot do what is not in its 79 kinds (copy, move,
+  yourself, or name the file or folder exactly. It cannot do what is not in its 79 kinds (copy, move,
   delete, install): those are refused. Say \"what can you do\" for the full list.",
     },
     Topic {
@@ -314,22 +314,19 @@ History lasts until you quit.",
     },
     Topic {
         name: "brains",
-        keywords: &["brain", "brains", "transformer", "gpt"],
-        summary: "the three models that read your requests",
-        text: "Brains: the three models that read plain English
-  cyore                        the tiny transformer reads first (default)
-  cyore --brain joint          the joint model reads first
-  cyore --brain gpt            the tiny GPT reads first (/brain gpt switches live)
-Whichever reads first, the next one answers when it cannot make a command (the reason then
-says \"answered by the joint model\"); a clear \"not supported\" is never overruled.
-The GPT can do more than write a command:
+        keywords: &["brain", "brains", "model", "gpt"],
+        summary: "the model that reads your requests",
+        text: "Brain: the tiny GPT that reads plain English
+Cyore has one model, a small GPT (about 2-5 million weights) trained from scratch on Cyore's own
+examples. It is built into the one cyore file, runs on the CPU, and needs no internet or outside AI.
+It can do more than write a command:
+  show the files in src        a command, shown first and run only after your y
   what is grep                 an answer in words (shown, never run)
   check my network setup       a plan: every step shown first, then each one checked and
                                confirmed on its own; a no, a refusal or a failure ends the plan
   what does this mean?         after a command ran: its reading of the output (also /explain);
                                check it against the output, a tiny model can be wrong
-All are built into the one cyore file, run on the CPU, and need no internet or outside AI.
-None can run anything: they propose, the safety check decides, you answer y.",
+It cannot run anything: it proposes, the safety check decides, you answer y.",
     },
     Topic {
         name: "safety",
@@ -394,11 +391,14 @@ pub fn asked_topic(step: &str) -> Option<&'static Topic> {
     let question = QUESTION_STARTS
         .iter()
         .any(|q| lower == *q || lower.starts_with(&format!("{q} ")));
-    if question {
-        keyword_topic(&lower)
-    } else {
-        None
+    if !question {
+        return None;
     }
+    // "how many tools are installed on my system": about the user's computer, not Cyore's
+    // tools (improve-research-and-basics); the broad topics give way, specific ones stay.
+    let topic = keyword_topic(&lower)?;
+    let broad = ["tools", "commands", "requests"].contains(&topic.name);
+    (!(broad && crate::research::packages_request(&lower))).then_some(topic)
 }
 
 /// The first topic one of whose keywords is a whole word of `text`.

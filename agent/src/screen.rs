@@ -49,6 +49,59 @@ pub fn visible_width(s: &str) -> usize {
     width
 }
 
+/// `s` without its ANSI escape sequences: the text as it reads on screen (for copying).
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for n in chars.by_ref() {
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A mouse selection over the conversation, in screen cells (0-based row and column): where the
+/// button went down and where the pointer is now (fix-tui-navigation).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Selection {
+    anchor: (usize, usize),
+    head: (usize, usize),
+    dragged: bool,
+}
+
+impl Selection {
+    /// Start and end in reading order.
+    fn ordered(&self) -> ((usize, usize), (usize, usize)) {
+        if self.head < self.anchor {
+            (self.head, self.anchor)
+        } else {
+            (self.anchor, self.head)
+        }
+    }
+
+    /// The selected columns of `row` (start, end exclusive), if the row is part of it. Rows in
+    /// the middle are selected whole.
+    fn columns(&self, row: usize, len: usize) -> Option<(usize, usize)> {
+        let ((r1, c1), (r2, c2)) = self.ordered();
+        if row < r1 || row > r2 {
+            return None;
+        }
+        let from = if row == r1 { c1.min(len) } else { 0 };
+        let to = if row == r2 { (c2 + 1).min(len) } else { len };
+        Some((from, to.max(from)))
+    }
+}
+
 /// Split `s` into pieces no wider than `width` visible columns, carrying ANSI escape sequences
 /// through (they are copied but do not count toward the width). A single very wide `char` past an
 /// empty line is still emitted so nothing is lost. Used only as a safety net: the agent's output is
@@ -110,6 +163,13 @@ pub struct Screen {
     below: Vec<String>,
     /// Rows shown instead of the whole input area (the permission menu), when not empty.
     panel: Vec<String>,
+    /// The text being selected with the mouse, if any (drawn in reverse video).
+    selection: Option<Selection>,
+    /// A short notice for the row above the input, e.g. "Copied 42 characters".
+    notice: Option<String>,
+    /// The model's answer while it is being written (live.rs): drawn after the conversation and
+    /// replaced as it grows, then cleared when the finished answer is added as ordinary lines.
+    live: Vec<String>,
 }
 
 impl Screen {
@@ -125,6 +185,111 @@ impl Screen {
             input: vec![String::new()],
             below: Vec::new(),
             panel: Vec::new(),
+            selection: None,
+            notice: None,
+            live: Vec::new(),
+        }
+    }
+
+    /// Show `text` (already formatted, may be several lines) as the answer being written,
+    /// replacing what was shown before; an empty text removes it.
+    pub fn set_live(&mut self, text: &str) {
+        // Like new output, the answer being written brings the view back to the newest line.
+        self.selection = None;
+        self.scroll = 0;
+        self.live = if text.is_empty() {
+            Vec::new()
+        } else {
+            text.lines().map(str::to_string).collect()
+        };
+    }
+
+    /// The mouse went down at this screen cell: start a selection there, if it is on the
+    /// conversation (not on the hint row, rules, input or status line).
+    pub fn start_selection(&mut self, row: usize, col: usize) {
+        self.notice = None;
+        self.selection = self
+            .hint_row_index()
+            .filter(|&hint| row < hint)
+            .map(|_| Selection {
+                anchor: (row, col),
+                head: (row, col),
+                dragged: false,
+            });
+    }
+
+    /// The mouse moved with the button down: the selection now ends here (kept on the
+    /// conversation rows).
+    pub fn extend_selection(&mut self, row: usize, col: usize) {
+        let last = self.hint_row_index().unwrap_or(0).saturating_sub(1);
+        if let Some(sel) = &mut self.selection {
+            sel.head = (row.min(last), col);
+            sel.dragged = true;
+        }
+    }
+
+    /// The button went up: the selected text (lines joined with newlines, trailing spaces and
+    /// the left margin dropped), or `None` for a plain click (which clears the selection). The
+    /// highlight stays until the next key, click or output.
+    pub fn finish_selection(&mut self) -> Option<String> {
+        let sel = self.selection.filter(|s| s.dragged);
+        let Some(sel) = sel else {
+            self.selection = None;
+            return None;
+        };
+        let rows = self.rows_plain();
+        let ((r1, _), (r2, _)) = sel.ordered();
+        let mut lines = Vec::new();
+        for (row, text) in rows.iter().enumerate().take(r2 + 1).skip(r1) {
+            let chars: Vec<char> = text.chars().collect();
+            let (from, to) = sel.columns(row, chars.len()).unwrap_or((0, 0));
+            // Column 0 is the conversation's one-column margin, not text.
+            let from = from.max(1).min(to.max(1));
+            let piece: String = chars[from.min(chars.len())..to.max(from).min(chars.len())]
+                .iter()
+                .collect();
+            lines.push(piece.trim_end().to_string());
+        }
+        let text = lines.join("\n");
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// Drop the selection highlight (and the notice): a key was pressed.
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+        self.notice = None;
+    }
+
+    /// Show `text` on the row above the input until the next key, click or output.
+    pub fn set_notice(&mut self, text: &str) {
+        self.notice = Some(text.to_string());
+    }
+
+    /// Every screen row as it reads (no colours), for copying a selection.
+    fn rows_plain(&self) -> Vec<String> {
+        self.clone_layout()
+            .rows(None)
+            .iter()
+            .map(|r| strip_ansi(r))
+            .collect()
+    }
+
+    /// A copy of everything that decides the layout (lines, scroll, size, input, menus).
+    fn clone_layout(&self) -> Screen {
+        Screen {
+            lines: self.lines.clone(),
+            partial: self.partial.clone(),
+            scroll: self.scroll,
+            width: self.width,
+            height: self.height,
+            color: false,
+            status: self.status.clone(),
+            input: self.input.clone(),
+            below: self.below.clone(),
+            panel: self.panel.clone(),
+            selection: None,
+            notice: None,
+            live: self.live.clone(),
         }
     }
 
@@ -225,6 +390,9 @@ impl Screen {
     /// so a flushed prompt shows before its answer. Appending always returns the view to the newest
     /// line.
     pub fn push(&mut self, text: &str) {
+        // The conversation moves: a selection would now cover other text.
+        self.selection = None;
+        self.notice = None;
         self.partial.push_str(text);
         while let Some(i) = self.partial.find('\n') {
             let line: String = self.partial.drain(..=i).collect();
@@ -277,6 +445,8 @@ impl Screen {
         if !self.partial.is_empty() {
             rows.extend(wrap_visible(&self.partial, inner));
         }
+        // The answer being written comes last, so the view (at the newest line) follows it.
+        rows.extend(self.live.iter().flat_map(|l| wrap_visible(l, inner)));
         rows
     }
 
@@ -291,6 +461,7 @@ impl Screen {
 
     /// Scroll up (toward older lines) by `n` rows; returns whether the view moved.
     pub fn scroll_up(&mut self, n: usize) -> bool {
+        self.selection = None;
         let before = self.scroll;
         self.scroll = (self.scroll + n).min(self.max_scroll());
         self.scroll != before
@@ -298,9 +469,22 @@ impl Screen {
 
     /// Scroll down (toward newer lines) by `n` rows; returns whether the view moved.
     pub fn scroll_down(&mut self, n: usize) -> bool {
+        self.selection = None;
         let before = self.scroll;
         self.scroll = self.scroll.saturating_sub(n);
         self.scroll != before
+    }
+
+    /// Jump back to the newest line (a click on the "PgDn for newer" notice).
+    pub fn scroll_to_newest(&mut self) {
+        self.selection = None;
+        self.scroll = 0;
+    }
+
+    /// Which screen row (0-based) holds the hint row, if it is on screen: it follows the content
+    /// rows, less any rows pushed off the top when the bottom part is tall.
+    pub fn hint_row_index(&self) -> Option<usize> {
+        self.content_height().checked_sub(self.overflow())
     }
 
     /// True when the view is not at the newest line (so a "more below" hint is worth showing).
@@ -342,6 +526,22 @@ impl Screen {
         rows.extend(self.bottom());
         let over = self.overflow().min(rows.len());
         rows.drain(..over);
+        // The selected cells in reverse video (the row loses its colours while selected).
+        if let Some(sel) = &self.selection {
+            let hint = self.hint_row_index().unwrap_or(0);
+            for (i, row) in rows.iter_mut().enumerate().take(hint) {
+                let plain: Vec<char> = strip_ansi(row).chars().collect();
+                if let Some((from, to)) = sel.columns(i, plain.len()) {
+                    let part = |a: usize, b: usize| plain[a..b].iter().collect::<String>();
+                    *row = format!(
+                        "{}\x1b[7m{}\x1b[27m{}",
+                        part(0, from),
+                        part(from, to),
+                        part(to, plain.len())
+                    );
+                }
+            }
+        }
         rows
     }
 
@@ -375,8 +575,15 @@ impl Screen {
     fn hint_row(&self, indicator: Option<&str>) -> String {
         let mut parts: Vec<String> = Vec::new();
         let mut width = 0;
+        if let Some(notice) = &self.notice {
+            width += visible_width(notice);
+            parts.push(self.paint("1", notice));
+        }
         if self.scrolled_back() {
-            let more = "\u{2193} PgDn for newer";
+            if !parts.is_empty() {
+                width += 3;
+            }
+            let more = "\u{2193} newer: PgDn/click";
             width += visible_width(more);
             parts.push(self.paint("2", more));
         }
@@ -617,6 +824,84 @@ mod tests {
         assert!(s.frame(None).contains("newest"));
     }
 
+    /// Dragging over the conversation selects text: the copy reads as the screen does (no
+    /// colours, no margin, no trailing spaces), a plain click copies nothing, and new output
+    /// drops the selection.
+    #[test]
+    fn test_mouse_selection_copies_text() {
+        let mut s = Screen::new(40, 10);
+        s.push("\x1b[1mfirst line\x1b[0m\nsecond line\nthird\n");
+        let rows = s.rows(None);
+        let row_of = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap();
+        let (first, third) = (row_of("first"), row_of("third"));
+        // From "line" on the first row (column 7: margin + "first ") to "th" on the third.
+        s.start_selection(first, 7);
+        s.extend_selection(third, 2);
+        assert!(s.rows(None)[first].contains("\x1b[7mline"), "highlighted");
+        assert_eq!(
+            s.finish_selection().as_deref(),
+            Some("line\nsecond line\nth")
+        );
+        // Dragging backwards selects the same way.
+        s.start_selection(third, 2);
+        s.extend_selection(first, 7);
+        assert_eq!(
+            s.finish_selection().as_deref(),
+            Some("line\nsecond line\nth")
+        );
+        // A click without a drag copies nothing and clears the highlight.
+        s.start_selection(first, 3);
+        assert_eq!(s.finish_selection(), None);
+        assert!(!s.rows(None)[first].contains("\x1b[7m"));
+        // Not on the conversation (the input row): no selection.
+        let input = s.input_row() - 1;
+        s.start_selection(input, 3);
+        s.extend_selection(input, 9);
+        assert_eq!(s.finish_selection(), None);
+        // New output drops a selection; the notice shows until then.
+        s.start_selection(first, 1);
+        s.extend_selection(first, 5);
+        assert_eq!(s.finish_selection().as_deref(), Some("first"));
+        s.set_notice("Copied 5 characters");
+        assert!(s.rows(None)[s.hint_row_index().unwrap()].contains("Copied 5 characters"));
+        s.push("more\n");
+        assert!(
+            !s.rows(None)
+                .iter()
+                .any(|r| r.contains("\x1b[7m") || r.contains("Copied"))
+        );
+    }
+
+    /// The answer being written shows under the conversation, each update replacing the last,
+    /// and goes away when cleared (the finished answer is then pushed as ordinary lines).
+    #[test]
+    fn test_live_answer_replaces_itself() {
+        let mut s = Screen::new(40, 10);
+        s.push("earlier\n");
+        s.set_live("\u{25cf} grep");
+        s.set_live("\u{25cf} grep finds\n  text");
+        let rows = s.rows(None).join("\n");
+        assert!(
+            rows.contains("grep finds") && rows.contains("  text"),
+            "{rows}"
+        );
+        assert_eq!(
+            rows.matches("grep").count(),
+            1,
+            "replaced, not appended: {rows}"
+        );
+        s.set_live("");
+        assert!(!s.rows(None).join("\n").contains("grep"));
+        assert!(s.rows(None).join("\n").contains("earlier"));
+        // Scrolled back to read: the answer being written brings the view down again.
+        for i in 0..20 {
+            s.push(&format!("line {i}\n"));
+        }
+        s.scroll_up(5);
+        s.set_live("\u{25cf} grep finds text");
+        assert!(!s.scrolled_back());
+    }
+
     #[test]
     fn test_hint_row_shows_indicator_and_scroll_hint() {
         let mut s = Screen::new(40, 8); // content_height = 3
@@ -634,9 +919,14 @@ mod tests {
         s.scroll_up(2);
         let row = hint(&s, Some("v1.2.3 ⬆"));
         assert!(
-            row.contains("PgDn for newer") && row.contains("/update"),
+            row.contains("newer: PgDn/click") && row.contains("/update"),
             "{row:?}"
         );
+        // The row a click must land on to jump back is the one showing the notice.
+        let at = s.hint_row_index().unwrap();
+        assert!(s.rows(None)[at].contains("newer: PgDn/click"));
+        s.scroll_to_newest();
+        assert!(!s.scrolled_back());
         // No room → nothing rather than a broken row.
         let narrow = Screen::new(10, 8);
         assert_eq!(hint(&narrow, Some("v1.2.3 ⬆")), "");

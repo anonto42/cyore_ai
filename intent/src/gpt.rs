@@ -45,7 +45,7 @@ pub const META_FILE: &str = "meta.json";
 pub const TOKENIZER_FILE: &str = "tokenizer.json";
 
 /// A reply stops at `<|end|>` or after this many new tokens.
-pub const MAX_NEW_TOKENS: usize = 128;
+pub const MAX_NEW_TOKENS: usize = 960;
 
 // ---------------------------------------------------------------------------------------------
 // The network.
@@ -86,16 +86,18 @@ impl GptConfig {
         }
     }
 
-    /// The default (design.md, decision 3): ≈2.3M weights with a 2,048-token vocabulary. The
-    /// context is 512 tokens because command output is long (every digit is a token): at 256,
-    /// 11% of the development transcripts did not fit, at 512 about 3%.
+    /// The default (design.md, decision 3): ≈2.4M weights with a 2,048-token vocabulary. The
+    /// context was 512 tokens because command output is long (every digit is a token): at 256,
+    /// 11% of the development transcripts did not fit, at 512 about 3%. It is 1,024 since
+    /// add-rust-knowledge: a Rust example (explanation + code) is 500–650 tokens, code being
+    /// about 2 bytes per token.
     pub fn small(vocab_size: usize) -> Self {
-        Self::sized(vocab_size, 192, 4, 512)
+        Self::sized(vocab_size, 192, 4, 1024)
     }
 
     /// ≈5.3M weights; used only if it earns its extra 3 MB on dev.
     pub fn base(vocab_size: usize) -> Self {
-        Self::sized(vocab_size, 256, 6, 512)
+        Self::sized(vocab_size, 256, 6, 1024)
     }
 
     pub fn by_name(name: &str, vocab_size: usize) -> Option<Self> {
@@ -300,6 +302,48 @@ pub fn request_prompt(request: &str) -> String {
     format!("{}{}{}", bpe::USER, request.trim(), bpe::CYORE)
 }
 
+/// One earlier turn of a conversation: the request and Cyore's reply in the model's own form
+/// (words, `<|cmd|>…<|/cmd|>`, a plan's `<|step|>`s), as in a training transcript.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turn {
+    pub request: String,
+    pub reply: String,
+}
+
+/// The prompt for `request` with as many of the newest earlier `turns` (oldest first) as fit in
+/// `budget` tokens, whole turns only, the oldest dropped first (add-conversation-context).
+/// Returns the prompt and how many turns it holds.
+pub fn conversation_prompt(
+    tokenizer: &Bpe,
+    turns: &[Turn],
+    request: &str,
+    budget: usize,
+) -> (String, usize) {
+    let current = request_prompt(request);
+    let mut used = tokenizer.encode(&current).len();
+    let mut kept: Vec<String> = Vec::new();
+    for turn in turns.iter().rev() {
+        let text = format!(
+            "{}{}{}{}{}",
+            bpe::USER,
+            turn.request.trim(),
+            bpe::CYORE,
+            turn.reply.trim(),
+            bpe::END
+        );
+        let cost = tokenizer.encode(&text).len();
+        if used + cost > budget {
+            break;
+        }
+        used += cost;
+        kept.push(text);
+    }
+    let count = kept.len();
+    kept.reverse();
+    kept.push(current);
+    (kept.concat(), count)
+}
+
 /// The prompt for "what does this mean?" after `command` printed `output`. The output is cut to
 /// its first lines so the whole prompt fits in `budget` tokens (the start of an output (headers,
 /// the first rows) is what explanations need most).
@@ -376,8 +420,29 @@ pub fn parse_reply(generated: &str) -> Reply {
     for s in bpe::SPECIALS {
         clean = clean.replace(s, " ");
     }
+    // Spaces inside a line are evened out (special tokens leave gaps), but line breaks and the
+    // indentation that starts a line are kept: an answer with code (add-rust-knowledge) must
+    // keep its shape. Blank lines at either end go.
+    let lines: Vec<String> = clean
+        .lines()
+        .map(|line| {
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            if words.is_empty() {
+                String::new()
+            } else {
+                format!("{}{words}", " ".repeat(indent))
+            }
+        })
+        .collect();
+    let text = lines.join("\n");
+    let text = text.trim_matches('\n');
+    // The first line's indent is a gap left by a special token, not code.
+    let text = text
+        .strip_prefix(' ')
+        .map_or(text, |t| t.trim_start_matches(' '));
     Reply {
-        text: clean.split_whitespace().collect::<Vec<_>>().join(" "),
+        text: text.to_string(),
         commands,
         plan,
         finished,
@@ -456,6 +521,23 @@ pub fn generate(
     max_new: usize,
     sampling: &Sampling,
 ) -> Generated {
+    generate_with(model, config, prompt, stop, max_new, sampling, &mut |_| {
+        true
+    })
+}
+
+/// `generate`, calling `on_token` with everything generated so far after every new token, so a
+/// caller can show the reply as it is written (streaming). Returning `false` stops generation
+/// there (the user pressed Esc); the tokens so far are returned.
+pub fn generate_with(
+    model: &Gpt,
+    config: &GptConfig,
+    prompt: &[u32],
+    stop: u32,
+    max_new: usize,
+    sampling: &Sampling,
+    on_token: &mut dyn FnMut(&Generated) -> bool,
+) -> Generated {
     let device = Device::flex();
     let keep = config.context.saturating_sub(1).max(1);
     let mut ids: Vec<u32> = prompt[prompt.len().saturating_sub(keep)..].to_vec();
@@ -491,7 +573,7 @@ pub fn generate(
         let next = choose(&p, sampling, &mut rng);
         out.ids.push(next as u32);
         out.probs.push(p[next]);
-        if next as u32 == stop || ids.len() + 1 >= config.context {
+        if next as u32 == stop || ids.len() + 1 >= config.context || !on_token(&out) {
             break;
         }
         ids.push(next as u32);
@@ -509,6 +591,37 @@ pub struct GptMeta {
     /// The command templates, to tell which intent a generated command belongs to.
     pub intents: Vec<IntentInfo>,
     pub training: GptTrainingSummary,
+    /// The plain words of the training requests (lowercase, sorted; names left out), for the
+    /// agent's typo correction (use-gpt-only). The GPT itself reads bytes and needs no word list.
+    /// Empty in models written before it existed: then no typo is corrected.
+    #[serde(default)]
+    pub words: Vec<String>,
+    /// Trained on multi-turn conversations (add-conversation-context): only then is it given
+    /// earlier turns before the request. False in older models, which see the request alone.
+    #[serde(default)]
+    pub turns: bool,
+}
+
+/// How often a word must occur in the training requests to count as known.
+pub const MIN_WORD_COUNT: usize = 2;
+
+/// The known words for typo correction: every word of the requests that is not part of a name
+/// (slot tag `O`), lowercase, seen at least `min_count` times, sorted. From the command dataset,
+/// not the GPT corpus, so the made-up names of names.rs never count as words.
+pub fn known_words(examples: &[Example], min_count: usize) -> Vec<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for e in examples {
+        for (token, tag) in e.tokens.iter().zip(&e.tags) {
+            if tag == "O" {
+                *counts.entry(token.to_lowercase()).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, c)| *c >= min_count)
+        .map(|(w, _)| w)
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -664,6 +777,17 @@ impl GptPredictor {
         self.save_weights(&dir.join(MODEL_Q8_FILE))
     }
 
+    /// The same model with this word list in its meta (see `GptMeta::words`).
+    pub fn with_words(mut self, words: Vec<String>) -> Self {
+        self.meta.words = words;
+        self
+    }
+
+    /// The known words for typo correction.
+    pub fn words(&self) -> &[String] {
+        &self.meta.words
+    }
+
     pub fn meta(&self) -> &GptMeta {
         &self.meta
     }
@@ -678,15 +802,31 @@ impl GptPredictor {
 
     /// Continue any prompt; returns the generated text (with special tokens) and its tokens.
     pub fn continue_prompt(&self, prompt: &str, sampling: &Sampling) -> (String, Generated) {
+        self.continue_prompt_with(prompt, sampling, &mut |_| true)
+    }
+
+    /// `continue_prompt`, calling `on_text` with the text generated so far after every token
+    /// (`false` stops). Byte-level tokens can end inside a multi-byte character: such a step is
+    /// skipped until the character is complete, so `on_text` never sees a broken character.
+    pub fn continue_prompt_with(
+        &self,
+        prompt: &str,
+        sampling: &Sampling,
+        on_text: &mut dyn FnMut(&str) -> bool,
+    ) -> (String, Generated) {
         let ids = self.tokenizer.encode(prompt);
         let stop = self.tokenizer.special_id(bpe::END).unwrap_or(0);
-        let generated = generate(
+        let generated = generate_with(
             &self.model,
             &self.meta.config,
             &ids,
             stop,
             MAX_NEW_TOKENS,
             sampling,
+            &mut |so_far| {
+                let text = self.tokenizer.decode(&so_far.ids);
+                text.ends_with('\u{fffd}') || on_text(&text)
+            },
         );
         (self.tokenizer.decode(&generated.ids), generated)
     }
@@ -701,16 +841,89 @@ impl GptPredictor {
 
     /// Like `reply`, also returning the raw generated text (special tokens included).
     pub fn reply_with_text(&self, request: &str, sampling: &Sampling) -> (String, Reply, f32) {
-        let (text, generated) = self.continue_prompt(&request_prompt(request), sampling);
+        self.reply_streaming(request, sampling, &mut |_| true)
+    }
+
+    /// `reply_with_text`, calling `on_reply` with the reply as parsed so far after every token
+    /// (`false` stops: the reply comes back unfinished). Shows words as they are written.
+    pub fn reply_streaming(
+        &self,
+        request: &str,
+        sampling: &Sampling,
+        on_reply: &mut dyn FnMut(&Reply) -> bool,
+    ) -> (String, Reply, f32) {
+        self.reply_to_prompt(&request_prompt(request), sampling, on_reply)
+    }
+
+    /// The prompt this model gets for `request` after the earlier `turns`, and how many turns
+    /// it holds: the newest turns that fit in half the context (the other half is room for the
+    /// answer), or the request alone for a model trained without conversations.
+    pub fn context_prompt(&self, turns: &[Turn], request: &str) -> (String, usize) {
+        if !self.meta.turns || turns.is_empty() {
+            return (request_prompt(request), 0);
+        }
+        conversation_prompt(
+            &self.tokenizer,
+            turns,
+            request,
+            self.meta.config.context / 2,
+        )
+    }
+
+    /// How many tokens of the model's context `prompt` takes, and the context size.
+    pub fn context_use(&self, prompt: &str) -> (usize, usize) {
+        (
+            self.tokenizer.encode(prompt).len(),
+            self.meta.config.context,
+        )
+    }
+
+    /// `reply_streaming` in a conversation: the earlier `turns` go before the request
+    /// (`context_prompt`).
+    pub fn reply_in_context_streaming(
+        &self,
+        turns: &[Turn],
+        request: &str,
+        sampling: &Sampling,
+        on_reply: &mut dyn FnMut(&Reply) -> bool,
+    ) -> (String, Reply, f32) {
+        let (prompt, _) = self.context_prompt(turns, request);
+        self.reply_to_prompt(&prompt, sampling, on_reply)
+    }
+
+    fn reply_to_prompt(
+        &self,
+        prompt: &str,
+        sampling: &Sampling,
+        on_reply: &mut dyn FnMut(&Reply) -> bool,
+    ) -> (String, Reply, f32) {
+        let (text, generated) = self.continue_prompt_with(prompt, sampling, &mut |so_far| {
+            on_reply(&parse_reply(so_far))
+        });
         let reply = parse_reply(&text);
         (text, reply, self.command_confidence(&generated))
     }
 
     /// Explain `output` (what `command` printed) in answer to `question`.
     pub fn explain(&self, command: &str, output: &str, question: &str) -> Reply {
+        self.explain_streaming(command, output, question, &mut |_| true)
+    }
+
+    /// `explain`, calling `on_reply` with the explanation so far after every token (`false`
+    /// stops).
+    pub fn explain_streaming(
+        &self,
+        command: &str,
+        output: &str,
+        question: &str,
+        on_reply: &mut dyn FnMut(&Reply) -> bool,
+    ) -> Reply {
         let budget = self.meta.config.context.saturating_sub(MAX_NEW_TOKENS / 2);
         let prompt = explain_prompt(&self.tokenizer, command, output, question, budget);
-        parse_reply(&self.continue_prompt(&prompt, &Sampling::default()).0)
+        let (text, _) = self.continue_prompt_with(&prompt, &Sampling::default(), &mut |so_far| {
+            on_reply(&parse_reply(so_far))
+        });
+        parse_reply(&text)
     }
 
     fn command_confidence(&self, generated: &Generated) -> f32 {
@@ -803,6 +1016,28 @@ impl GptPredictor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_known_words_skip_names_and_rare_words() {
+        let ex = |tokens: &[&str], tags: &[&str]| Example {
+            text: tokens.join(" "),
+            tokens: tokens.iter().map(|t| t.to_string()).collect(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            intent: "list_files".into(),
+            slots: BTreeMap::new(),
+            command: None,
+        };
+        let examples = [
+            ex(
+                &["Show", "the", "files", "in", "src"],
+                &["O", "O", "O", "O", "B-dir"],
+            ),
+            ex(&["show", "files", "in", "docs"], &["O", "O", "O", "B-dir"]),
+        ];
+        // "src" and "docs" are names; "the" occurs once; the rest twice (case ignored).
+        assert_eq!(known_words(&examples, 2), ["files", "in", "show"]);
+        assert_eq!(known_words(&examples, 1), ["files", "in", "show", "the"]);
+    }
 
     fn ints(values: &[i64], shape: [usize; 2], device: &Device) -> Tensor<2, Int> {
         Tensor::from_data(TensorData::new(values.to_vec(), shape), device)
@@ -934,6 +1169,50 @@ mod tests {
             .map(|(i, _)| bpe.decode(&[*i]))
             .collect();
         assert_eq!(spoken, "ok<|end|>z<|end|>");
+    }
+
+    #[test]
+    fn test_conversation_prompt_keeps_newest_whole_turns() {
+        let tokenizer = Bpe::train(
+            &["<|user|>show files<|cyore|><|cmd|>ls<|/cmd|><|end|>"],
+            300,
+        );
+        let turn = |r: &str, c: &str| Turn {
+            request: r.into(),
+            reply: format!("<|cmd|>{c}<|/cmd|>"),
+        };
+        let turns = [
+            turn("one", "ls"),
+            turn("two", "df -h"),
+            turn("three", "pwd"),
+        ];
+        // Room for everything: oldest first, then the request.
+        let (prompt, n) = conversation_prompt(&tokenizer, &turns, "four", 10_000);
+        assert_eq!(n, 3);
+        assert!(prompt.starts_with("<|user|>one<|cyore|><|cmd|>ls<|/cmd|><|end|><|user|>two"));
+        assert!(prompt.ends_with("<|user|>four<|cyore|>"));
+        // A tight budget keeps only the newest turns that fit, whole.
+        let alone = tokenizer.encode(&request_prompt("four")).len();
+        let last = tokenizer
+            .encode("<|user|>three<|cyore|><|cmd|>pwd<|/cmd|><|end|>")
+            .len();
+        let (prompt, n) = conversation_prompt(&tokenizer, &turns, "four", alone + last);
+        assert_eq!(n, 1);
+        assert_eq!(
+            prompt,
+            "<|user|>three<|cyore|><|cmd|>pwd<|/cmd|><|end|><|user|>four<|cyore|>"
+        );
+        let (prompt, n) = conversation_prompt(&tokenizer, &turns, "four", alone);
+        assert_eq!((prompt.as_str(), n), ("<|user|>four<|cyore|>", 0));
+    }
+
+    #[test]
+    fn test_parse_reply_keeps_code_shape() {
+        let r = parse_reply("Use a loop.\n\nfn main() {\n    let x  = 1;\n}\n<|end|>");
+        assert_eq!(r.text, "Use a loop.\n\nfn main() {\n    let x = 1;\n}");
+        assert!(r.finished);
+        // A gap left by a marker at the start is not indentation.
+        assert_eq!(parse_reply("<|step|> First:<|end|>").text, "First:");
     }
 
     #[test]

@@ -26,19 +26,14 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 79 safe
   command intents (14 Kali-style inspection/recon tools: add-inspection-tools, add-searchsploit) + `about_cyore` (questions about Cyore, answered with its help) + `web_research` ("research X", "how do I use X …", answered with a Wikipedia report: add-web-research) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
-- **`intent/`** (Stage 2; the 70% test target was met at v0.8.0, missed again after
-  add-brain-fallback: default pair 67.5%): the joint intent + slot model on Burn 0.22.1 (`flex` CPU
-  backend): embedding → BiGRU → intent and slot-tag heads, plus a bag-of-words baseline.
-  Library (`Predictor`) for the agent, and `intent train|eval|predict`. Optional character
-  n-gram features (`--ngram-buckets`, off by default: no reliable gain). Test intent accuracy
-  68.7%, command 66.3%; see intent/README.md. Also a tiny seq2seq
-  transformer (`seq2seq.rs`; `intent train-seq2seq|eval-seq2seq|predict-seq2seq|quantize-seq2seq`,
-  model in `data/models/seq2seq/`): writes the command template, slots filled by its encoder's
-  tag head; test intent 65.7% / command 66.9% (seed 42); `cyore --brain transformer`
-  uses it (embedded by `agent/build.rs` from `data/models/seq2seq/`); it is the default brain, and the
-  joint model answers when it cannot (`FallbackInterpreter`; `--brain joint` swaps the order).
+- **`intent/`** (Stage 2): Cyore's one model (use-gpt-only), a tiny decoder-only GPT trained
+  from scratch on Burn 0.22.1 (`flex` CPU backend) with its own byte-level BPE tokenizer
+  (`bpe.rs`, `gpt.rs`, `gpt_train.rs`; `intent train-gpt|eval-gpt|predict-gpt|chat-gpt|quantize-gpt`,
+  model in `data/models/gpt/`, corpus from `make gpt-data`). It writes commands, answers in
+  words, plans several steps and explains output. The joint BiGRU model and the seq2seq
+  transformer it replaced are history in intent/README.md (test intent 68.7% / 65.7%).
 - **`agent/`** (Stage 3, done): the `cyore` binary. Perceive → decide → act → observe loop over
-  the `intent` model; `safety.rs` is the single choke point (allowlist, blocklist, option
+  the GPT; `safety.rs` is the single choke point (allowlist, blocklist, option
   injection, no shell); every command is shown and needs `y`. Tool trait, 20-entry memory,
   multi-step requests, dry run. `web` tool: Wikipedia search and page reading through the
   optional Lightpanda browser (`lightpanda` allowed only with `WEB_FLAGS` + one http(s) URL).
@@ -47,9 +42,9 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   Shell mode: agent-style screen (`ui.rs`), `cd`, typed commands run as typed (`CommandTool`, still checked
   and confirmed). User shortcuts (`teach`/`forget`/`shortcuts`, re-checked on use), learned tools (`learn <tool>` then `teach`: `skills.rs`, `skills.txt`; a learned program runs only in its taught forms, `safety::check_with`, `NEVER_LEARN`; `make release` trains on them), quoted values with spaces
   (`quoting.rs`, `ARG_SPACE`), Windows translation (`windows.rs`, read-only argument rules).
-- **Stage 4** (done, in `intent/` + `agent/`): `intent quantize` → int8 `model-q8.bpk`;
-  `agent/build.rs` embeds it in `cyore` (empty placeholder if absent, so fresh clones build);
-  `make release` → one-file `target/dist/cyore` (3.43 MiB with both brains, `dist` profile = `opt-level "z"`);
+- **Stage 4** (done, in `intent/` + `agent/`): `intent quantize-gpt` → int8 `model-q8.bpk`;
+  `agent/build.rs` embeds the int8 GPT in `cyore` (empty placeholder if absent, so fresh clones
+  build); `make release` → one-file `target/dist/cyore` (`dist` profile = `opt-level "z"`);
   `make cross-arm64` → static ARM64 via `rust-lld`. Install/update (add-easy-install): `install.sh` /
   `install.ps1` (release assets, version stamped by release.yml, SHA-256 checked, `~/.cyore/bin`),
   `cyore upgrade` / `--version` (`agent/src/upgrade.rs`), `make install`, `make test-install`.

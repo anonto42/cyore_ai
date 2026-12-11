@@ -10,20 +10,28 @@
 //
 // After every epoch the model is scored on dev (the same masked loss) and the best epoch is
 // kept: dev decides, test is never looked at here.
+//
+// A long run survives a power cut: after every epoch the best and the latest weights and the
+// epoch log are written next to `checkpoint` (each file written whole, then renamed into place),
+// and `GptStart::Resume` continues from them with the next epoch. The data order and learning
+// rate continue exactly; AdamW's running averages start again from zero (Burn cannot save them
+// here), so a resumed run is close to, not equal to, an uninterrupted one, and resuming the
+// same files twice gives the same model.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use burn::grad_clipping::GradientClippingConfig;
 use burn::optim::{AdamWConfig, GradientsParams};
 use burn::prelude::*;
 use burn::store::{BurnpackStore, ModuleSnapshot};
+use serde::{Deserialize, Serialize};
 
 use crate::bpe::{self, Bpe};
 use crate::gpt::{Gpt, GptConfig, Row, encode_row};
 use crate::random::Rng;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GptTrainConfig {
     pub epochs: usize,
     /// Each batch holds at most this many (padded) tokens.
@@ -36,6 +44,10 @@ pub struct GptTrainConfig {
     pub seed: u64,
     /// Stop after the epoch that passes this many minutes (0 = no limit).
     pub max_minutes: f64,
+    /// Stop after this epoch even if more are planned (0 = no limit). The learning-rate schedule
+    /// still spans `epochs`, so a later resume carries on as if never stopped.
+    #[serde(default)]
+    pub stop_after_epoch: usize,
 }
 
 impl Default for GptTrainConfig {
@@ -49,6 +61,7 @@ impl Default for GptTrainConfig {
             grad_clip: 1.0,
             seed: 42,
             max_minutes: 0.0,
+            stop_after_epoch: 0,
         }
     }
 }
@@ -175,7 +188,7 @@ pub fn mean_loss(model: &Gpt, rows: &[Row], pad: u32, batch_tokens: usize) -> f6
 }
 
 /// What happened in one epoch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GptEpochLog {
     pub epoch: usize,
     pub train_loss: f64,
@@ -213,11 +226,91 @@ pub struct GptTrained {
     pub log: Vec<GptEpochLog>,
 }
 
-/// Train a GPT of size `config` on `train`, keeping the epoch with the lowest loss on `dev`.
-/// The best weights so far are also written to `checkpoint` (if given) after every epoch, so a
-/// long run that is stopped keeps its progress.
+/// The files a run keeps next to its checkpoint (`checkpoint.bpk` holds the best weights).
+pub struct CheckpointFiles {
+    pub best: PathBuf,
+    /// The weights after the last finished epoch.
+    pub last: PathBuf,
+    /// The epoch log (JSON): which epochs finished and how they scored.
+    pub log: PathBuf,
+}
+
+impl CheckpointFiles {
+    pub fn new(best: &Path) -> Self {
+        let sibling = |name: &str| best.with_file_name(name);
+        CheckpointFiles {
+            best: best.to_path_buf(),
+            last: sibling("checkpoint-last.bpk"),
+            log: sibling("checkpoint-log.json"),
+        }
+    }
+
+    /// The epochs that finished, as written after the last one (empty if none did).
+    pub fn read_log(&self) -> Result<Vec<GptEpochLog>, String> {
+        match std::fs::read_to_string(&self.log) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|e| format!("{} is damaged: {e}", self.log.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(format!("could not read {}: {e}", self.log.display())),
+        }
+    }
+
+    pub fn remove(&self) {
+        for path in [&self.best, &self.last, &self.log] {
+            let _ = std::fs::remove_file(path); // already gone is fine
+        }
+    }
+}
+
+/// Write `path` whole or not at all: write a sibling file, then rename it into place, so a power
+/// cut leaves either the old file or the new one, never half of one.
+fn replace_file(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let partial = path.with_file_name(format!("partial-{name}"));
+    write(&partial)?;
+    std::fs::rename(&partial, path).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+fn save_weights(model: &Gpt, path: &Path) -> Result<(), String> {
+    replace_file(path, |partial| {
+        let mut store = BurnpackStore::from_file(partial).overwrite(true);
+        model
+            .clone()
+            .save_into(&mut store)
+            .map_err(|e| format!("could not save {}: {e:?}", path.display()))
+    })
+}
+
+fn load_weights(config: &GptConfig, path: &Path, device: &Device) -> Result<Gpt, String> {
+    let mut model = Gpt::new(config, device);
+    model
+        .load_from(&mut BurnpackStore::from_file(path))
+        .map_err(|e| format!("could not load {}: {e:?}", path.display()))?;
+    Ok(model)
+}
+
+/// Where training starts.
+pub enum GptStart<'a> {
+    /// Seeded random weights for a GPT of this size: training from scratch.
+    Fresh(&'a GptConfig),
+    /// Fine-tuning: a GPT of this size starting from the weights saved in this file (an earlier
+    /// `model.bpk`). It keeps what it knew and learns what is new in the corpus (for example the
+    /// tools its owner taught Cyore) in minutes instead of hours. Its tokenizer must be the one
+    /// the weights were trained with.
+    From(&'a GptConfig, &'a Path),
+    /// Continuing a stopped run of this size from the files next to `checkpoint` (see
+    /// `CheckpointFiles`), with the same corpus, tokenizer and training settings.
+    Resume(&'a GptConfig),
+}
+
+/// Train a GPT on `train` from `start`, keeping the epoch with the lowest loss on `dev`.
+/// With a `checkpoint` path, the best weights, the latest weights and the epoch log are written
+/// after every epoch (`CheckpointFiles`), so a stopped run can be resumed.
 pub fn train_gpt(
-    config: &GptConfig,
+    start: GptStart,
     tokenizer: &Bpe,
     train: &[Row],
     dev: &[Row],
@@ -230,7 +323,30 @@ pub fn train_gpt(
         .ok_or("tokenizer has no padding token")?;
     let device = Device::flex().autodiff();
     device.seed(tc.seed);
-    let mut model = Gpt::new(config, &device);
+    let files = checkpoint.map(CheckpointFiles::new);
+    // What a resumed run already did: its epochs and its best weights so far.
+    let mut log: Vec<GptEpochLog> = Vec::new();
+    let mut best: Option<(Gpt, GptEpochLog)> = None;
+    let mut model = match start {
+        GptStart::Fresh(config) => Gpt::new(config, &device),
+        GptStart::From(config, weights) => load_weights(config, weights, &device)?,
+        GptStart::Resume(config) => {
+            let files = files.as_ref().ok_or("resuming needs the checkpoint path")?;
+            log = files.read_log()?;
+            match log.iter().min_by(|a, b| a.dev_loss.total_cmp(&b.dev_loss)) {
+                Some(entry) => {
+                    let weights = load_weights(config, &files.best, &Device::flex())?;
+                    best = Some((weights, entry.clone()));
+                    load_weights(config, &files.last, &device)?
+                }
+                None => Gpt::new(config, &device), // stopped before its first epoch ended
+            }
+        }
+    };
+    let done = log.len();
+    if done >= tc.epochs {
+        return Err(format!("all {} epochs already finished", tc.epochs));
+    }
     let mut optimizer = AdamWConfig::new()
         .with_weight_decay(tc.weight_decay)
         .with_grad_clipping(Some(GradientClippingConfig::Norm(tc.grad_clip)))
@@ -238,12 +354,17 @@ pub fn train_gpt(
     let mut rng = Rng::new(tc.seed);
     let steps_per_epoch = token_batches(train, tc.batch_tokens, None).len();
     let total_steps = steps_per_epoch * tc.epochs;
+    // A resumed run replays the shuffles of the finished epochs (cheap: no training), so the
+    // next epoch sees the same batch order it would have, and the learning rate goes on from
+    // the same step.
+    for _ in 0..done {
+        token_batches(train, tc.batch_tokens, Some(&mut rng));
+    }
+    let mut step = steps_per_epoch * done;
     let started = Instant::now();
-    let mut best: Option<(Gpt, GptEpochLog)> = None;
-    let mut log = Vec::new();
-    let mut step = 0;
+    let minutes_before = log.last().map_or(0.0, |e| e.minutes);
 
-    for epoch in 1..=tc.epochs {
+    for epoch in done + 1..=tc.epochs {
         let epoch_start = Instant::now();
         let (mut loss_sum, mut spoken_sum, mut tokens) = (0.0, 0usize, 0usize);
         let (mut window_loss, mut window_spoken) = (0.0, 0usize);
@@ -282,24 +403,31 @@ pub fn train_gpt(
             train_loss: loss_sum / spoken_sum.max(1) as f64,
             dev_loss: mean_loss(&inference, dev, pad, tc.batch_tokens),
             tokens_per_second: tokens as f64 / epoch_start.elapsed().as_secs_f64(),
-            minutes: started.elapsed().as_secs_f64() / 60.0,
+            minutes: minutes_before + started.elapsed().as_secs_f64() / 60.0,
         };
         on_event(&GptEvent::Epoch(entry.clone()));
         log.push(entry.clone());
-        if best
+        let improved = best
             .as_ref()
-            .is_none_or(|(_, b)| entry.dev_loss < b.dev_loss)
-        {
-            if let Some(path) = checkpoint {
-                let mut store = BurnpackStore::from_file(path).overwrite(true);
-                inference
-                    .clone()
-                    .save_into(&mut store)
-                    .map_err(|e| format!("could not save {}: {e:?}", path.display()))?;
+            .is_none_or(|(_, b)| entry.dev_loss < b.dev_loss);
+        // Weights first, the log last: the log only ever names epochs whose weights are saved.
+        if let Some(files) = &files {
+            if improved {
+                save_weights(&inference, &files.best)?;
             }
+            save_weights(&inference, &files.last)?;
+            let json = serde_json::to_string_pretty(&log).map_err(|e| e.to_string())?;
+            replace_file(&files.log, |partial| {
+                std::fs::write(partial, json).map_err(|e| e.to_string())
+            })?;
+        }
+        if improved {
             best = Some((inference, entry.clone()));
         }
         if tc.max_minutes > 0.0 && entry.minutes >= tc.max_minutes {
+            break;
+        }
+        if tc.stop_after_epoch == epoch {
             break;
         }
     }
@@ -311,6 +439,121 @@ pub fn train_gpt(
 mod tests {
     use super::*;
     use crate::gpt::{GptMeta, GptPredictor, GptTrainingSummary, Sampling};
+
+    /// A run stopped after epoch 2 of 4 (as by a power cut) resumes with epoch 3, keeps the
+    /// finished epochs, goes on learning, and resuming the same files twice gives the same run.
+    #[test]
+    fn test_stopped_run_resumes() {
+        let transcripts = [
+            "<|user|>disk space<|cyore|><|cmd|>df -h<|/cmd|><|end|>",
+            "<|user|>show files<|cyore|><|cmd|>ls -la<|/cmd|><|end|>",
+        ]
+        .map(String::from)
+        .to_vec();
+        let refs: Vec<&str> = transcripts.iter().map(String::as_str).collect();
+        let tokenizer = Bpe::train(&refs, 300);
+        let config = GptConfig {
+            d_model: 32,
+            d_ff: 64,
+            ..GptConfig::tiny(tokenizer.vocab_size())
+        };
+        let (rows, _) = encode_rows(&tokenizer, &transcripts, config.context).unwrap();
+        let tc = GptTrainConfig {
+            epochs: 4,
+            batch_tokens: 256,
+            learning_rate: 1e-2,
+            warmup_steps: 2,
+            seed: 9,
+            ..GptTrainConfig::default()
+        };
+        let dir = std::env::temp_dir().join(format!("cyore-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let checkpoint = dir.join("checkpoint.bpk");
+        let stopped = GptTrainConfig {
+            stop_after_epoch: 2,
+            ..tc.clone()
+        };
+        let first = train_gpt(
+            GptStart::Fresh(&config),
+            &tokenizer,
+            &rows,
+            &rows,
+            &stopped,
+            Some(&checkpoint),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(first.log.len(), 2);
+        // Epochs and losses survive the JSON round trip (timings may lose a last digit).
+        let losses = |log: &[GptEpochLog]| {
+            log.iter()
+                .map(|e| (e.epoch, e.dev_loss))
+                .collect::<Vec<_>>()
+        };
+        let files = CheckpointFiles::new(&checkpoint);
+        assert_eq!(losses(&files.read_log().unwrap()), losses(&first.log));
+        // No half-written file is left behind.
+        assert!(std::fs::read_dir(&dir).unwrap().all(|e| {
+            !e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("partial-")
+        }));
+
+        // Copy the stopped run, so it can be resumed twice.
+        let copy = std::env::temp_dir().join(format!("cyore-resume-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&copy).unwrap();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            std::fs::copy(&path, copy.join(path.file_name().unwrap())).unwrap();
+        }
+        let resume = |checkpoint: &Path| {
+            let mut epochs = Vec::new();
+            let run = train_gpt(
+                GptStart::Resume(&config),
+                &tokenizer,
+                &rows,
+                &rows,
+                &tc,
+                Some(checkpoint),
+                |event| {
+                    if let GptEvent::Epoch(e) = event {
+                        epochs.push(e.epoch);
+                    }
+                },
+            )
+            .unwrap();
+            (run, epochs)
+        };
+        let (resumed, epochs) = resume(&checkpoint);
+        assert_eq!(epochs, [3, 4], "only the missing epochs run");
+        assert_eq!(resumed.log.len(), 4);
+        assert_eq!(losses(&resumed.log[..2]), losses(&first.log));
+        assert!(
+            resumed.best.dev_loss <= first.best.dev_loss,
+            "{:?}",
+            resumed.log
+        );
+
+        let (again, _) = resume(&copy.join("checkpoint.bpk"));
+        assert_eq!(losses(&again.log), losses(&resumed.log));
+
+        // A finished run has nothing left to do.
+        assert!(
+            train_gpt(
+                GptStart::Resume(&config),
+                &tokenizer,
+                &rows,
+                &rows,
+                &tc,
+                Some(&checkpoint),
+                |_| {},
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&copy);
+    }
 
     #[test]
     fn test_learning_rate_schedule() {
@@ -398,23 +641,57 @@ mod tests {
             seed: 5,
             ..GptTrainConfig::default()
         };
-        let run = || train_gpt(&config, &tokenizer, &rows, &rows, &tc, None, |_| {}).unwrap();
+        let run = || {
+            train_gpt(
+                GptStart::Fresh(&config),
+                &tokenizer,
+                &rows,
+                &rows,
+                &tc,
+                None,
+                |_| {},
+            )
+            .unwrap()
+        };
         let trained = run();
         assert!(trained.best.dev_loss < 0.1, "{:?}", trained.best);
         // Same seed, same model: tests/gpt_reproducible.rs (Burn's weight-init RNG is shared by
         // the whole process, so it cannot be checked while other tests run).
 
         let meta = GptMeta {
-            config,
+            config: config.clone(),
             intents: Vec::new(),
             training: GptTrainingSummary::default(),
+            words: Vec::new(),
+            turns: false,
         };
-        let predictor = GptPredictor::new(trained.model, meta, tokenizer).unwrap();
+        let predictor = GptPredictor::new(trained.model, meta, tokenizer.clone()).unwrap();
         let (reply, confidence) = predictor.reply("disk space", &Sampling::default());
         assert_eq!(reply.commands, ["df -h"]);
         assert!(confidence > 0.5, "{confidence}");
         let (reply, _) = predictor.reply("what is grep", &Sampling::default());
         assert_eq!(reply.text, "grep finds text.");
+        // Streaming: the words arrive as they are written, each step a longer prefix of the
+        // finished answer; returning false stops generation early.
+        let mut seen: Vec<String> = Vec::new();
+        let (_, streamed, _) =
+            predictor.reply_streaming("what is grep", &Sampling::default(), &mut |r| {
+                seen.push(r.text.clone());
+                true
+            });
+        assert_eq!(streamed.text, "grep finds text.");
+        assert!(seen.len() > 1, "{seen:?}");
+        assert!(
+            seen.iter()
+                .all(|t| "grep finds text.".starts_with(t.as_str()))
+        );
+        let mut calls = 0;
+        let (_, stopped, _) =
+            predictor.reply_streaming("what is grep", &Sampling::default(), &mut |_| {
+                calls += 1;
+                calls < 2
+            });
+        assert!(!stopped.finished, "stopped before <|end|>: {stopped:?}");
 
         // Save, load, and int8 round trips.
         let dir = std::env::temp_dir().join(format!("cyore-gpt-{}", std::process::id()));
@@ -429,6 +706,40 @@ mod tests {
         assert_eq!(
             q8.reply("show files", &Sampling::default()).0.commands,
             ["ls -la"]
+        );
+
+        // Fine-tuning from the saved weights: a newly taught request is learned in a few
+        // epochs, and what the model knew stays (the old transcripts are trained on again).
+        let mut more = transcripts.clone();
+        more.push("<|user|>folder tree<|cyore|><|cmd|>tree<|/cmd|><|end|>".to_string());
+        let (rows, _) = encode_rows(&tokenizer, &more, config.context).unwrap();
+        let fine = GptTrainConfig {
+            epochs: 60,
+            learning_rate: 3e-3,
+            ..tc.clone()
+        };
+        let weights = dir.join(crate::gpt::MODEL_FILE);
+        let tuned = train_gpt(
+            GptStart::From(&config, &weights),
+            &tokenizer,
+            &rows,
+            &rows,
+            &fine,
+            None,
+            |_| {},
+        )
+        .unwrap();
+        // It starts where the saved model was: low loss from the first epoch on.
+        assert!(tuned.log[0].dev_loss < 2.0, "{:?}", tuned.log[0]);
+        let meta = predictor.meta().clone();
+        let tuned = GptPredictor::new(tuned.model, meta, tokenizer).unwrap();
+        assert_eq!(
+            tuned.reply("folder tree", &Sampling::default()).0.commands,
+            ["tree"]
+        );
+        assert_eq!(
+            tuned.reply("disk space", &Sampling::default()).0.commands,
+            ["df -h"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

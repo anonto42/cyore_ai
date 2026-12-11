@@ -7,14 +7,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use agent::agent::{Agent, Settings};
-use agent::embedded::{self, Brain, ModelSource};
+use agent::embedded::{self, ModelSource};
 use agent::runner::ProcessRunner;
-use agent::tools::{
-    GptInterpreter, Interpreter, ModelInterpreter, TransformerInterpreter, chain, load_embedded,
-};
+use agent::tools::{GptInterpreter, Interpreter, load_embedded};
 use intent::gpt::GptPredictor;
-use intent::predict::{DEFAULT_THRESHOLD, Predictor};
-use intent::seq2seq::Seq2SeqPredictor;
+use intent::predict::DEFAULT_THRESHOLD;
 
 const USAGE: &str = "\
 Cyore: plain English in, terminal commands out. Nothing runs until you answer \"y\".
@@ -26,15 +23,12 @@ Usage:
   cyore --version              print the version
 
 Options:
-  --brain NAME       Which of Cyore's own models reads requests: transformer (default, the
-                     tiny seq2seq transformer), joint (the BiGRU model, refuses more) or gpt
-                     (the tiny GPT: also explains output, plans and answers questions)
-  --model DIR        Load the brain's model from this directory instead of the one built in
-                     (without a built-in model: data/models/intent, data/models/seq2seq or
-                     data/models/gpt)
+  --model DIR        Load Cyore's brain, the tiny GPT, from this directory instead of the one
+                     built in (without a built-in model: data/models/gpt)
   --threshold P      Minimum model confidence, 0..1        [default: 0.7]
   --timeout SECS     Kill a command after this many seconds [default: 10]
   --dry-run          Show commands but never run them (shortcuts and learned tools are not saved)
+  --continue, -c     Reopen the last saved conversation (/resume inside Cyore picks another)
   --suggest          Print the checked command for your own shell and exit; runs nothing
   --shell-init SHELL Print the Ctrl+G key binding for zsh or bash:
                      eval \"$(cyore --shell-init zsh)\" in ~/.zshrc
@@ -47,7 +41,6 @@ Options:
   --help             Show this message";
 
 struct Options {
-    brain: Brain,
     model: Option<PathBuf>,
     threshold: f32,
     timeout: u64,
@@ -59,6 +52,8 @@ struct Options {
     notes: Option<PathBuf>,
     /// `--suggest`: print the checked command for the user's own shell, run nothing.
     suggest: bool,
+    /// `--continue`: reopen the last saved conversation.
+    continue_last: bool,
     /// `--shell-init zsh|bash`: print the Ctrl+G key binding.
     shell_init: Option<String>,
     request: Vec<String>,
@@ -121,7 +116,6 @@ fn default_notes_dir() -> Option<PathBuf> {
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut o = Options {
-        brain: Brain::Transformer,
         model: None,
         threshold: DEFAULT_THRESHOLD,
         timeout: 10,
@@ -130,6 +124,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         skills: None,
         notes: None,
         suggest: false,
+        continue_last: false,
         shell_init: None,
         request: Vec::new(),
     };
@@ -144,6 +139,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--help" | "-h" => return Ok(None),
             "--dry-run" => o.dry_run = true,
+            "--continue" | "-c" => o.continue_last = true,
             "--suggest" => o.suggest = true,
             "--shell-init" => {
                 o.shell_init = Some(
@@ -158,12 +154,13 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                 let bad = || format!("{arg}: invalid value '{value}'");
                 match arg.as_str() {
                     "--model" => o.model = Some(PathBuf::from(value)),
+                    // Cyore has one brain now (use-gpt-only); `--brain gpt` keeps old scripts
+                    // working and changes nothing.
+                    "--brain" if value == "gpt" => {}
                     "--brain" => {
-                        o.brain = Brain::parse(value).ok_or_else(|| {
-                            format!(
-                                "--brain: unknown brain '{value}' (use transformer, joint or gpt)"
-                            )
-                        })?
+                        return Err(format!(
+                            "--brain: Cyore has one brain now, the GPT ('{value}' was removed)"
+                        ));
                     }
                     "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
                     "--skills" => o.skills = Some(PathBuf::from(value)),
@@ -185,39 +182,22 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     Ok(Some(o))
 }
 
-/// Load one brain from the model built into cyore or from a directory.
-fn load(
-    brain: Brain,
-    source: &ModelSource,
-    threshold: f32,
-) -> Result<Box<dyn Interpreter>, String> {
+/// Load the GPT from the copy built into cyore or from a directory.
+fn load(source: &ModelSource, threshold: f32) -> Result<Box<dyn Interpreter>, String> {
     let dir = match source {
-        ModelSource::Embedded => return load_embedded(brain, threshold),
+        ModelSource::Embedded => return load_embedded(threshold),
         ModelSource::Dir(dir) => dir,
     };
-    match brain {
-        Brain::Joint => Predictor::load(dir).map(|predictor| {
-            Box::new(ModelInterpreter {
+    // The f32 model if there is one (just trained), else the int8 copy.
+    GptPredictor::load(dir)
+        .or_else(|_| GptPredictor::load_q8(dir))
+        .map(|predictor| {
+            Box::new(GptInterpreter {
                 predictor,
                 threshold,
             }) as Box<dyn Interpreter>
-        }),
-        Brain::Transformer => Seq2SeqPredictor::load(dir).map(|predictor| {
-            Box::new(TransformerInterpreter {
-                predictor,
-                threshold,
-            }) as Box<dyn Interpreter>
-        }),
-        // The f32 model if there is one (just trained), else the int8 copy.
-        Brain::Gpt => GptPredictor::load(dir)
-            .or_else(|_| GptPredictor::load_q8(dir))
-            .map(|predictor| {
-                Box::new(GptInterpreter {
-                    predictor,
-                    threshold,
-                }) as Box<dyn Interpreter>
-            }),
-    }
+        })
+        .map_err(|e| format!("{e} (train it with `make gpt-train`)"))
 }
 
 /// Switch the terminal to the alternate screen (a clean fixed page that is thrown away on exit, so
@@ -230,9 +210,10 @@ struct AltScreen;
 #[cfg(unix)]
 impl AltScreen {
     fn enter() -> Self {
-        // ?1049h: alternate screen. ?1000h + ?1006h: mouse reporting (SGR) for the wheel. Then
-        // clear and home so the frame starts from a blank page.
-        print!("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[H");
+        // ?1049h: alternate screen. ?1000h + ?1006h: mouse reporting (SGR) for the wheel and
+        // clicks; ?1002h adds moves while a button is held, so Cyore can select text itself (the
+        // terminal no longer can) and copy it. Then clear and home for a blank page.
+        print!("\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[2J\x1b[H");
         let _ = io::stdout().flush();
         AltScreen
     }
@@ -242,7 +223,7 @@ impl AltScreen {
 impl Drop for AltScreen {
     fn drop(&mut self) {
         // Mouse off, leave the alternate screen (restoring the real one), show the cursor.
-        print!("\x1b[?1006l\x1b[?1000l\x1b[?1049l\x1b[?25h");
+        print!("\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l\x1b[?25h");
         let _ = io::stdout().flush();
     }
 }
@@ -302,19 +283,14 @@ fn main() -> ExitCode {
     let options = match parse(&args) {
         Ok(Some(o)) => o,
         Ok(None) => {
-            let describe = |brain: Brain| {
-                let source = embedded::choose(
-                    None,
-                    brain.embedded().is_some(),
-                    Path::new(brain.default_dir()),
-                );
-                embedded::describe(&source, brain)
-            };
+            let source = embedded::choose(
+                None,
+                embedded::embedded().is_some(),
+                Path::new(embedded::DEFAULT_DIR),
+            );
             println!(
-                "{USAGE}\n\nThis build uses: {}; --brain joint: {}; --brain gpt: {}",
-                describe(Brain::Transformer),
-                describe(Brain::Joint),
-                describe(Brain::Gpt)
+                "{USAGE}\n\nThis build uses: {}",
+                embedded::describe(&source)
             );
             return ExitCode::SUCCESS;
         }
@@ -340,32 +316,13 @@ fn main() -> ExitCode {
             }
         };
     }
-    // Stage 4: --model DIR, else the brain's int8 model built into this binary, else its
-    // default directory on disk.
-    let brain = options.brain;
+    // Stage 4: --model DIR, else the int8 GPT built into this binary, else data/models/gpt.
     let source = embedded::choose(
         options.model.as_deref(),
-        brain.embedded().is_some(),
-        Path::new(brain.default_dir()),
+        embedded::embedded().is_some(),
+        Path::new(embedded::DEFAULT_DIR),
     );
-    let threshold = options.threshold;
-    // With the brains built in (and no --model), the next brain in the chain answers when all
-    // before it made no command (FallbackInterpreter, add-brain-fallback, add-tiny-gpt).
-    let loaded = load(brain, &source, threshold).and_then(|primary| {
-        let mut brains = vec![(primary, brain.name())];
-        if source == ModelSource::Embedded {
-            for other in &brain.fallback_order()[1..] {
-                if other.embedded().is_some() {
-                    brains.push((
-                        load(*other, &ModelSource::Embedded, threshold)?,
-                        other.name(),
-                    ));
-                }
-            }
-        }
-        Ok(chain(brains))
-    });
-    let interpreter = match loaded {
+    let interpreter = match load(&source, options.threshold) {
         Ok(interpreter) => interpreter,
         Err(message) => {
             eprintln!("error: {message}");
@@ -400,9 +357,15 @@ fn main() -> ExitCode {
         fullscreen: cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal(),
         // ↑ and ↓ reach requests from earlier sessions (~/.config/cyore/history).
         history_file: agent::history::default_file(),
-        brain_info: embedded::describe(&source, brain),
-        brain,
-        threshold,
+        brain_info: embedded::describe(&source),
+        // Conversations are saved for an interactive session (add-conversation-context), never
+        // for a one-off request or a dry run (which saves nothing).
+        conversations: (options.request.is_empty()
+            && io::stdin().is_terminal()
+            && !options.dry_run)
+            .then(agent::conversation::default_dir)
+            .flatten(),
+        continue_last: options.continue_last,
     };
     let mut agent = Agent::new(interpreter, &runner, settings);
     // `--suggest` (the Ctrl+G key): only the command line, or the reason, on stdout; nothing
@@ -427,7 +390,7 @@ fn main() -> ExitCode {
     let mut input = stdin.lock();
     let mut out = io::stdout().lock();
     let result = if options.request.is_empty() {
-        let banner = agent.banner(&embedded::describe(&source, brain));
+        let banner = agent.banner(&embedded::describe(&source));
         // The full-screen frame runs on the alternate screen on Unix at a terminal (same test as
         // the line editor); otherwise fall back to the plain streamed-line interactive loop.
         if agent.settings_fullscreen() {
@@ -452,6 +415,29 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn test_brain_flag_after_use_gpt_only() {
+        // `--brain gpt` still works and changes nothing; the removed brains are a usage error.
+        let o = parse(&args(&["--brain", "gpt", "--dry-run", "uptime"]))
+            .unwrap()
+            .unwrap();
+        assert!(o.dry_run);
+        assert_eq!(o.request, ["uptime"]);
+        for old in ["joint", "transformer"] {
+            let err = parse(&args(&["--brain", old])).err().unwrap();
+            assert!(err.contains("one brain now, the GPT"), "{err}");
         }
     }
 }
