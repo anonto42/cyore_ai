@@ -12,7 +12,7 @@ Provide a concise explanation of the changes introduced in this pull request and
 - [ ] Build / CI improvement
 
 ## Architecture & Safety Checklist
-- [ ] **From Scratch**: Stage 1 crates (`xor`, `mnist`) still depend only on the Rust standard library.
+- [ ] **From Scratch**: Stage 1 crates (`mnist`) still depend only on the Rust standard library.
 - [ ] **Correct Gradients**: Any forward/backward math change has a unit test or numerical gradient check.
 - [ ] **Reproducibility**: Training still uses the seeded in-repo `Rng`, so the same seed gives the same result.
 - [ ] **Human-in-the-Loop**: Agent code (Stage 3+) never runs a command without confirmation and enforces the allowlist/blocklist.

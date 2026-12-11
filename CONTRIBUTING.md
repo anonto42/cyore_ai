@@ -16,7 +16,7 @@ All contributors and participants agree to follow our [Code of Conduct](CODE_OF_
 
 Every contribution must keep Cyore's core rules. The full list is in [AGENTS.md](AGENTS.md):
 
-1. **From Scratch in Stage 1**: The Stage 1 crates (`xor/`, `mnist/`) use only the Rust standard library. We do not accept ML, linear-algebra, or RNG crates there. Third-party crates such as Burn begin in Stage 2.
+1. **From Scratch in Stage 1**: The Stage 1 crate (`mnist/`) uses only the Rust standard library. We do not accept ML, linear-algebra, or RNG crates there. Third-party crates such as Burn begin in Stage 2.
 2. **Correct Gradients**: Any change to forward or backward math keeps or adds a test proving it: a unit test or a numerical gradient check (finite differences with ε ≈ 1e-5).
 3. **Reproducibility**: Training uses the seeded in-repo `Rng`, so the same seed gives the same result.
 4. **Human-in-the-Loop Execution**: From Stage 3 on, the agent never runs a command without showing it and getting explicit confirmation, and it always enforces the [safety rules](.agents/shared/rules/safety.md). We do not accept PRs that add an auto-run mode or weaken the blocklist.
@@ -90,8 +90,8 @@ We keep a clean, structured git history (see [Git Rules](.agents/shared/rules/gi
 
 1. **Conventional Commits**: Format commit messages as `type(scope): imperative summary`.
    - Types: `feat`, `fix`, `refactor`, `test`, `docs`, `style`, `build`, `ci`, `chore`.
-   - Scopes: a crate (`xor`, `mnist`), `openspec`, `agents`, `docs`, `ci`.
-   - Example: `test(xor): add numerical gradient check for the output layer`
+   - Scopes: a crate (`mnist`, `intent`, `agent`), `openspec`, `agents`, `docs`, `ci`.
+   - Example: `test(mnist): add numerical gradient check for the output layer`
 2. **One Logical Change per Commit**: Keep crate code, specs, docs, and tooling in separate commits.
 3. **No AI Attribution**: No `Co-Authored-By:` lines naming AI assistants, no "Generated with" footers, and no bot emojis in commits, PRs, issues, or comments.
 4. **Author Identity**: Commit with your own git name and email.

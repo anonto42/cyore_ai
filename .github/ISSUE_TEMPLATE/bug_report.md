@@ -10,7 +10,7 @@ assignees: ''
 A clear and concise description of what the bug is.
 
 **Crate / Stage**
-- Crate: [e.g. `xor`, `mnist`]
+- Crate: [e.g. `agent`, `intent`, `mnist`]
 - Learning-plan stage: [e.g. Stage 1]
 
 **Environment**
@@ -20,7 +20,7 @@ A clear and concise description of what the bug is.
 - Git SHA: [output of `git rev-parse --short HEAD`]
 
 **Steps to Reproduce**
-1. Run command: [e.g. `make run CRATE=xor`, `make mnist ARGS="--epochs 2"`]
+1. Run command: [e.g. `cyore "show my files"`, `make mnist ARGS="--epochs 2"`]
 2. With seed / hyperparameters: [...]
 3. See error or unexpected behavior
 

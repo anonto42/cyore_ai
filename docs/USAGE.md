@@ -12,34 +12,14 @@ nix develop          # or: direnv allow, or install rustup (it reads rust-toolch
 make help            # list every target
 ```
 
-Most targets act on one crate, chosen with `CRATE` (default `xor`):
+Most targets act on one crate, chosen with `CRATE` (default `mnist`):
 ```bash
-make run CRATE=xor
+make run CRATE=mnist
 ```
 
 ---
 
-## 2. XOR (`xor/`)
-```bash
-make run             # optimised release build, then run
-make dev             # debug build (compiles faster)
-make size            # print the release binary size
-```
-
-The 2 → 4 → 1 network trains for 20,000 epochs with learning rate 1.0 and seed 42. It logs the average MSE every 2,000 epochs, then prints the truth table:
-
-| Column | Meaning |
-|---|---|
-| `Input [A, B]` | The two inputs |
-| `Target` | `A XOR B` |
-| `Predicted` | The raw sigmoid output, between 0 and 1 |
-| `Rounded` | The prediction rounded at 0.5 |
-
-It reports success only if all four rounded predictions are correct. Otherwise it suggests another seed or more epochs. To experiment, change the seed, hidden size, epochs or learning rate in `xor/src/main.rs`.
-
----
-
-## 3. MNIST (`mnist/`)
+## 2. MNIST (`mnist/`)
 ### Download the dataset (once)
 ```bash
 make mnist-data      # needs curl and gunzip; writes data/mnist/ (git-ignored)
@@ -67,7 +47,7 @@ Each epoch prints the training loss and test accuracy. The run ends with a confu
 
 ---
 
-## 4. Command dataset (`dataset/`)
+## 3. Command dataset (`dataset/`)
 ```bash
 make commands-data                          # writes data/commands/ (git-ignored)
 make commands-data ARGS="--per-intent 120"  # more training examples per intent
@@ -84,16 +64,16 @@ With the defaults it writes 81 intents (79 commands, `about_cyore` and `unknown`
 
 ---
 
-## 5. Containers
+## 4. Containers
 ```bash
 make docker-run              # builds a static musl binary into an empty FROM scratch image
-make docker-run CRATE=xor
+make docker-run CRATE=mnist
 ```
 The `mnist` binary needs the dataset at runtime, so run it directly with `make mnist` rather than in the container.
 
 ---
 
-## 6. Prebuilt binaries
+## 5. Prebuilt binaries
 Install or update with one command (it downloads the latest release, checks its SHA-256, and installs `cyore` in `~/.cyore/bin`):
 
 ```bash

@@ -3,7 +3,6 @@
 One Cargo workspace with one crate per learning milestone. Each crate stands alone, so the project reads in order: every stage reuses the *ideas* of the stage before it, not its code.
 
 ```
-xor/      Stage 1   2 → 4 → 1 sigmoid network, MSE, per-example SGD     (std only, done)
 mnist/    Stage 1   784 → 128 → 10 dense classifier, softmax + CE      (std only, done)
 dataset/  Stage 2   command catalog → train/test JSONL with intents + BIO slot tags (done)
 intent/   Stage 2   Burn embedding → BiGRU → intent + slot heads        (done)
@@ -14,23 +13,11 @@ agent/    Stage 3   `cyore`: confirm-before-run agent with a safety layer (done)
 The root `Cargo.toml` lists the members and holds the shared release profile (`opt-level = 3`, `lto = true`, `codegen-units = 1`, `strip = true`, `panic = "abort"`).
 
 ## Dependency rule
-Stage 1 crates depend on **nothing but `std`**, including their own random number generator. There is deliberately no shared `nn` library crate: `mnist` re-implements what it needs from `xor`, written again at a larger scale. Third-party crates start in Stage 2, and each new dependency must be justified against the 5–30 MB binary target. The first ones are `serde` and `serde_json`, used only by the `dataset` generator, which is a build-time tool and never ships in the agent binary.
+Stage 1 crates depend on **nothing but `std`**, including their own random number generator. There is deliberately no shared `nn` library crate: each crate writes what it needs. (The first Stage 1 exercise, a 2 → 4 → 1 `xor` network, was removed once its lessons lived on in `mnist`: remove-xor.) Third-party crates start in Stage 2, and each new dependency must be justified against the 5–30 MB binary target. The first ones are `serde` and `serde_json`, used only by the `dataset` generator, which is a build-time tool and never ships in the agent binary.
 
 ---
 
-## `xor`: the smallest network that learns
-```
-xor/src/
-  activation.rs   sigmoid and its derivative (takes the OUTPUT s, not x)
-  loss.rs         mse and mse_derivative
-  layer.rs        dense Layer: forward (caches inputs/outputs), backward (updates, returns input grads)
-  network.rs      hidden + output Layer, predict, train_step
-  random.rs       xorshift64 Rng (seed 0 is remapped to a non-zero constant)
-  data.rs         the four XOR examples
-  main.rs         training loop and truth-table evaluation
-```
-
-### One training step
+## One training step (the math every network here uses)
 ```
  x ──► hidden.forward ──► h ──► output.forward ──► ŷ ──► L = mse(ŷ, t)
                                                          │
@@ -47,7 +34,7 @@ For each neuron `j` of a layer:
 | Gradient for previous layer | `∂L/∂x_i = Σ_j δ_j · w_ji` (using the weights **before** the update) |
 | Update | `w_ji −= η · δ_j · x_i`, `b_j −= η · δ_j` |
 
-`Layer::backward` accumulates the previous layer's gradient *before* it changes a weight. Swapping that order is a classic bug, and `test_backward_uses_pre_update_weights` exists to catch it.
+The previous layer's gradient must be computed *before* any weight changes: swapping that order is a classic bug. `mnist` rules it out by design: `backward` only accumulates gradients, and `apply` updates the weights afterwards.
 
 ---
 
@@ -65,11 +52,11 @@ mnist/src/
   main.rs         load → train (mini-batches, per-epoch shuffle) → evaluate
 ```
 
-New ideas compared with `xor`:
+New ideas compared with a first 2 → 4 → 1 network:
 - **Softmax + cross-entropy**: The output-layer gradient simplifies to `ŷ − t`.
 - **Mini-batch SGD** (B = 10, η = 0.5): `backward` *adds* into `Gradients`, then `apply` takes one averaged step and zeroes them.
 - **Separated state**: `Network` holds only parameters, `Activations` hold one example's forward pass, and `predict(&self)` has no side effects.
-- **Scaled initialisation**: Weights are uniform in ±1/√fan_in and biases start at 0. XOR's ±1 range would saturate 784-input sigmoids.
+- **Scaled initialisation**: Weights are uniform in ±1/√fan_in and biases start at 0. A ±1 range would saturate 784-input sigmoids.
 - **Honest evaluation**: Accuracy and a confusion matrix on the 10,000-image test set, which is never used for training.
 
 Result with the defaults and seed 42: **97.96% test accuracy after 10 epochs**.

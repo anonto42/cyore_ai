@@ -61,8 +61,8 @@ On Windows `cyore` runs its built-ins (port scan, device scan, whois), `git` and
 The `Dockerfile` builds a fully static musl binary for one crate and copies it into an empty `FROM scratch` image that runs as an unprivileged user:
 
 ```bash
-make docker-build CRATE=xor
-make docker-run CRATE=xor
+make docker-build CRATE=mnist
+make docker-run CRATE=mnist
 ```
 
 ---
@@ -78,7 +78,7 @@ Stage 4 targets a **5–30 MB** binary that uses **under 100 MB of RAM**. The sh
 | `cyore`, `dist`, static musl ARM64, both brains | 2.63 MiB | not measured (no ARM machine) | not measured |
 | int8 model inside it (one scale per row) | 101 KB (f32: 348 KB) | | |
 
-The release profile in the root `Cargo.toml` uses `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. The `dist` profile inherits it with `opt-level = "z"`: 41% smaller with the same speed, so it is used for `cyore`. Training crates keep `opt-level = 3`. Check any build with `make size CRATE=xor`.
+The release profile in the root `Cargo.toml` uses `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. The `dist` profile inherits it with `opt-level = "z"`: 41% smaller with the same speed, so it is used for `cyore`. Training crates keep `opt-level = 3`. Check any build with `make size CRATE=mnist`.
 
 ---
 

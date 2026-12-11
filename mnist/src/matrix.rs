@@ -1,5 +1,5 @@
 // A dense matrix stored flat in row-major order: element (r, c) lives at data[r * cols + c].
-// One contiguous Vec is cache-friendly, unlike XOR's Vec<Vec<f64>> (see design.md, decision 3).
+// One contiguous Vec is cache-friendly, unlike a Vec<Vec<f64>> (see design.md, decision 3).
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matrix {

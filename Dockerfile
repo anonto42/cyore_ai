@@ -4,7 +4,7 @@ ARG RUST_VERSION=1.99.1
 FROM rust:${RUST_VERSION}-alpine AS builder
 
 # Workspace member to build (one crate per learning milestone)
-ARG CRATE=xor
+ARG CRATE=mnist
 
 RUN apk add --no-cache musl-dev
 

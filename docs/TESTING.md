@@ -29,13 +29,13 @@ analytic = what backprop computed
 rel_err  = |analytic − numeric| / max(|analytic| + |numeric|, 1e-8)   must be < 1e-4
 ```
 
-`xor`'s `test_gradients_match_finite_differences` nudges **every** weight and bias in the network one at a time. With learning rate 1, one `train_step` moves each parameter by exactly its gradient, so `analytic = before − after`. `mnist` checks its `backward` the same way.
+`mnist`'s `test_gradients_match_finite_differences` nudges the weights and biases of a small network one at a time and compares each with what `backward` computed. The tiny GPT (`intent/tests/gpt_gradient_check.rs`) does the same for Burn's autodiff, in f64.
 
 ### 2. Known values
-Small hand-computed cases: `sigmoid(0) = 0.5`, `sigmoid'(0.5) = 0.25`, `mse([0], [1]) = 1`, `mse'([0.5], [1]) = −1`.
+Small hand-computed cases: `sigmoid(0) = 0.5`, `sigmoid'(0.5) = 0.25`, a softmax of equal scores is uniform, and the cross-entropy of a perfect prediction is 0.
 
 ### 3. Ordering bugs
-`test_backward_uses_pre_update_weights` uses a large learning rate, so any use of the *updated* weights in the returned gradient shows up immediately.
+`mnist` keeps gradients and updates apart: `backward` only *adds* into `Gradients`, and `apply` steps and zeroes them (`test_apply_updates_and_zeroes`), so a gradient can never be computed from already-updated weights.
 
 ### 4. Reproducibility
 - The same seed gives the same `Rng` sequence and identical initial weights.
@@ -43,7 +43,7 @@ Small hand-computed cases: `sigmoid(0) = 0.5`, `sigmoid'(0.5) = 0.25`, `mse([0],
 - `mnist` also tests that the same seed gives the same per-epoch shuffle. Two full runs with the same seed were checked by hand to print byte-identical loss and accuracy.
 
 ### 5. Convergence
-`test_learns_xor` trains with exactly the settings in `main` (2-4-1, seed 42, lr 1.0, 20,000 epochs) and requires all four truth-table rows to be correct after rounding.
+`mnist`'s `test_overfits_tiny_set` requires a small network to learn a handful of examples by heart; the intent models and the GPT have the same kind of test.
 
 ### 6. Input validation (`mnist`)
 The IDX loader rejects a wrong magic number, a truncated header or body, trailing bytes, a non-28×28 shape, mismatched image and label counts, and labels above 9, each with a clear error message. The CLI parser rejects unknown flags, missing values and non-positive numbers.

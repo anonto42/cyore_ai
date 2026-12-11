@@ -1,13 +1,13 @@
 # Model Survey
 
-Stage 1's last item: the main neural-network families, what each one is good at, and which one fits each Cyore model in Stage 2. These are study notes, not a spec. Every family below is built from the same parts you already wrote in `xor` and `mnist`: weighted sums, a non-linearity, a loss, and backpropagation.
+Stage 1's last item: the main neural-network families, what each one is good at, and which one fits each Cyore model in Stage 2. These are study notes, not a spec. Every family below is built from the same parts you already wrote in `mnist` (and, before it, the first `xor` exercise): weighted sums, a non-linearity, a loss, and backpropagation.
 
 **What changes from one family to the next is how the weights are wired to the input.** The wiring is a built-in assumption about the data (an *inductive bias*). A good assumption means fewer weights and less data are needed to learn the same thing.
 
 ---
 
 ## 1. Dense networks (MLPs)
-*What you built in `xor` and `mnist`.*
+*What you built in `mnist`.*
 
 Every input connects to every neuron: `a = σ(W·x + b)`.
 

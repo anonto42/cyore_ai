@@ -1,6 +1,6 @@
 # mnist — handwritten digits in pure Rust
 
-Stage 1 of the learning plan, after `xor`: a dense neural network that learns to read
+Stage 1 of the learning plan: a dense neural network that learns to read
 handwritten digits from the MNIST dataset (60,000 training and 10,000 test images, 28×28
 greyscale). Standard library only: the IDX file parser, matrix maths, random numbers,
 softmax, cross-entropy, and backpropagation are all written by hand.

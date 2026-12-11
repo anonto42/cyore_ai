@@ -18,7 +18,7 @@ this repository. They override any default attribution behavior built into an as
      where natural, no AI disclaimers.
 
 3. **Commit Message Style:**
-   - Conventional Commits: `type(scope): summary` (e.g. `feat(xor): …`, `docs(openspec): …`).
+   - Conventional Commits: `type(scope): summary` (e.g. `feat(agent): …`, `docs(openspec): …`).
    - Body explains *what* and *why*; nothing else after it.
 
 4. **Before Committing or Posting:**

@@ -21,8 +21,6 @@ model that turns plain-English requests into terminal commands, wraps it in a sa
 it as one small binary for minimal PCs. The staged plan lives in `README.md`.
 
 It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own member crate:
-- **`xor/`** (Stage 1, done): a 2-layer sigmoid network in pure Rust, no dependencies — forward
-  pass, MSE loss, and hand-written backpropagation.
 - **`mnist/`** (Stage 1, done): a 784→128→10 dense network (sigmoid hidden, softmax output,
   cross-entropy, mini-batch SGD) trained on MNIST from the raw IDX files; ≈98% test accuracy.
 - **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 79 safe
@@ -62,7 +60,7 @@ The owner is learning; prefer clear, well-commented code that explains *why* ove
 
 ## Non-Negotiable Invariants
 
-1. **From Scratch in Stage 1:** Stage 1 crates (`xor`, `mnist`) use only the Rust standard library.
+1. **From Scratch in Stage 1:** Stage 1 crates (`mnist`) use only the Rust standard library.
    No ML, linear-algebra, or RNG crates. Third-party crates (e.g. Burn) begin in Stage 2.
 2. **Correct Gradients:** Any change to forward/backward math must keep or add a test proving it
    (unit test or numerical gradient check). `cargo test --workspace` must stay green.

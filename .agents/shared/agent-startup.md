@@ -17,9 +17,6 @@ When starting any new task, bug fix, or feature in this repository, follow these
    (what is done, what is next). Keep the status memory current when a milestone lands.
 4. **Understand Architectural Boundaries:**
    - Workspace root: `Cargo.toml` (members + shared release profile). One crate per milestone.
-   - `xor/src/`: `activation.rs`, `loss.rs`, `layer.rs` (dense layer, forward/backward),
-     `network.rs` (hidden + output layers, `train_step`), `random.rs` (xorshift RNG),
-     `data.rs` (dataset), `main.rs` (training loop and evaluation).
    - `mnist/src/`: `random.rs` (Rng + shuffle), `matrix.rs` (flat matrix), `activation.rs`
      (sigmoid, softmax), `loss.rs` (cross-entropy), `network.rs` (params, forward, backward into
      `Gradients`, `apply`), `data.rs` (IDX loader), `metrics.rs`, `config.rs` (CLI), `main.rs`.

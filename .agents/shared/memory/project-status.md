@@ -20,7 +20,7 @@ Last updated: 2026-12-07
 
 | Stage | Milestone | Status |
 |---|---|---|
-| 1 | XOR network in pure Rust (`xor/`) | Done — converges to MSE ≈ 3e-5 in 20k epochs, seed 42 |
+| 1 | XOR network in pure Rust (`xor/`) | Removed 2026-12-11 (remove-xor): its lessons live on in `mnist`; nothing depended on it |
 | 1 | MNIST digit recogniser (`mnist/`) | Done — 97.96% test accuracy after 10 epochs (defaults, seed 42), ≈6 s/epoch release on a 12-thread laptop, peak RAM ≈430 MB |
 | 1 | Survey architectures (dense, CNN, RNN, transformer) | Next (study, no code) |
 | 2 | Command dataset generator (`dataset/`) | Done — 52 intents (50 commands + `about_cyore` + `unknown`), 7,950 train / 377 dev / 166 test examples (hand-written held-out sets), seed 42 |
@@ -31,23 +31,12 @@ Last updated: 2026-12-07
 | 3 | Web tool (`add-web-tool`) | Done — `web <words>` (Wikipedia) and `web open <url>` via Lightpanda 1.0.3; +7 KB to `dist` cyore (2,583,576 → 2,590,920 bytes); Wikipedia search ~1.3 s |
 | 4 | int8 quantisation, `include_bytes!` weights, cross-compile | Done — int8 97 KB (28% of f32, identical dev/test metrics); one-file `cyore` 2.46 MiB (`dist`, opt-level z), 10.2 MiB peak RSS, ~6 ms per request; static musl x86_64 4.31 MiB (release) and ARM64 1.98 MiB (dist) |
 
-## `xor` design
-
-- Architecture 2 → 4 → 1, sigmoid everywhere, MSE loss, per-example SGD, learning rate 1.0.
-- `Layer::forward` caches inputs and outputs for backprop, so `Network::predict` takes `&mut self`.
-- `Layer::backward` accumulates the previous layer's gradient using the weights *before* updating
-  them (correct ordering — keep it that way).
-- RNG: xorshift64 in `random.rs`; seed 0 is remapped to a non-zero constant.
-
-- Tests cover every spec scenario: RNG seeding, layer init, pre-update-weight backprop, a numerical
-  gradient check of the whole network, and a 20k-epoch convergence test.
-
 ## `mnist` design
 
 - 784 → 128 (sigmoid) → 10 (softmax), cross-entropy, mini-batch SGD (B = 10, η = 0.5), 10 epochs.
 - `Network` holds only parameters; `forward_into` fills `Activations`, `backward` *adds* into
   `Gradients`, `apply` steps and zeroes them. `predict(&self)` has no side effects.
-- Weights uniform in ±1/√fan_in, biases 0 (XOR's ±1 would saturate 784-input sigmoids).
+- Weights uniform in ±1/√fan_in, biases 0 (a ±1 range would saturate 784-input sigmoids).
 - Flat row-major `Matrix` (`matvec`, `matvec_transposed`, `add_outer`).
 - Same seed → byte-identical per-epoch loss and accuracy (verified with two `--epochs 2` runs).
 - Dataset: `make mnist-data` downloads from `storage.googleapis.com/cvdf-datasets/mnist` into

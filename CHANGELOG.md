@@ -20,6 +20,11 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   multi-threaded kernels through the opt-in `intent` feature `fast-train` (the shipped binary
   leaves them off). `make release` trains the GPT only when it has no model yet, or with `GPT=1`.
 
+### Removed
+- The `xor` crate, the first Stage 1 exercise (remove-xor). Nothing used it; its lessons live on
+  in `mnist`. Releases no longer ship an `xor` binary, and `make`/Docker default to `CRATE=mnist`.
+  The `cyore` binary is unchanged.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added

@@ -73,8 +73,7 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 
 ### Stage 1: How Models Are Actually Built
 - **Core Ideas**: Tensors, layers, weights, activation functions, loss, gradient descent and backpropagation (3Blue1Brown neural network series).
-- **XOR From Scratch** (`xor/`, done): A 2-layer network that learns XOR in plain Rust with no libraries. The forward pass, loss and backpropagation are all written by hand.
-- **MNIST Digit Recogniser** (`mnist/`, done): Extend the network to recognise handwritten digits and see training on real data: softmax with cross-entropy, mini-batches, shuffling, and test-set accuracy with a confusion matrix. It reaches **97.96% test accuracy**.
+- **MNIST Digit Recogniser** (`mnist/`, done): A dense network in plain Rust with no libraries (the forward pass, loss and backpropagation all written by hand) that learns to recognise handwritten digits and see training on real data: softmax with cross-entropy, mini-batches, shuffling, and test-set accuracy with a confusion matrix. It reaches **97.96% test accuracy**.
 - **Architecture Survey** (next): The main architectures and what each is for: dense networks, CNNs (images), RNNs, and transformers (text). Andrej Karpathy's "Zero to Hero" series covers transformers.
 
 ### Stage 2: Build Your Own Model in Rust
@@ -114,7 +113,6 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 
 | Stage | Milestone | Crate | Status |
 |---|---|---|---|
-| 1 | XOR network in pure Rust | `xor/` | ✅ Done: converges to MSE ≈ 3e-5 in 20k epochs (seed 42) |
 | 1 | MNIST digit recogniser | `mnist/` | ✅ Done: 97.96% test accuracy after 10 epochs (784 → 128 → 10, seed 42) |
 | 1 | Architecture survey (dense, CNN, RNN, transformer) | — | 📖 Study notes in [docs/MODEL_SURVEY.md](docs/MODEL_SURVEY.md) |
 | 2 | Command dataset generator | `dataset/` | ✅ Done: 82 intents (79 commands incl. 14 Kali-style inspection/recon tools, `about_cyore`, `web_research`, `unknown`), 24,900 train / 480 dev / 266 test examples (seed 42) |
@@ -156,7 +154,7 @@ The target pipeline for the finished agent (Stages 2–4):
                   +----------------------------------------------+
 ```
 
-1. **From Scratch First**: Stage 1 crates (`xor`, `mnist`) use only the Rust standard library: no ML, linear-algebra or RNG crates. Third-party crates such as Burn start in Stage 2.
+1. **From Scratch First**: Stage 1 crates (`mnist`) use only the Rust standard library: no ML, linear-algebra or RNG crates. Third-party crates such as Burn start in Stage 2.
 2. **Provably Correct Gradients**: Any change to forward or backward math keeps or adds a test proving it (a unit test or a numerical gradient check). `cargo test --workspace` stays green.
 3. **Reproducible Training**: Training uses the seeded in-repo `Rng` (xorshift64), so the same seed gives the same result.
 4. **Human-in-the-Loop Execution**: The agent never runs a command without showing it and getting explicit confirmation. Model output never goes through `sh -c` unless the template came from the allowlist.
@@ -205,22 +203,7 @@ make test
 make check
 ```
 
-### 3. Train the XOR Network
-
-```bash
-# Build the optimised binary and run it (CRATE defaults to xor)
-make run
-
-# Or run with the debug profile for fast compiles
-make dev
-
-# Check the release binary size (Stage 4 target: 5-30 MB)
-make size
-```
-
-The network (2 → 4 → 1, sigmoid, MSE, learning rate 1.0) trains for 20,000 epochs, logs the loss every 2,000 epochs, and then prints its predictions for the XOR truth table.
-
-### 4. Train the MNIST Digit Classifier
+### 3. Train the MNIST Digit Classifier
 
 ```bash
 # Download the four MNIST IDX files into data/mnist/ (once, git-ignored)
@@ -235,7 +218,7 @@ make mnist ARGS="--epochs 2 --hidden 64 --seed 7"
 
 Every option is listed in the [Usage Guide](docs/USAGE.md#3-mnist-mnist).
 
-### 5. Generate the Command Dataset
+### 4. Generate the Command Dataset
 
 ```bash
 # Write train.jsonl, test.jsonl and intents.json into data/commands/ (git-ignored)
@@ -244,7 +227,7 @@ make commands-data
 
 See the [Dataset Crate Guide](dataset/README.md) for the file format and how to add an intent.
 
-### 6. Train the Model and Run the Agent
+### 5. Train the Model and Run the Agent
 
 ```bash
 make intent-train                          # ~20 s on a laptop; saves data/models/intent/
@@ -255,7 +238,7 @@ make agent                                 # builds ./target/release/cyore
 
 See the [Model Guide](intent/README.md) and the [Agent Guide](agent/README.md).
 
-### 7. Build the Single-File Binary (Stage 4)
+### 6. Build the Single-File Binary (Stage 4)
 
 ```bash
 make release        # dataset → train → int8 → ./target/dist/cyore with the model built in (~1.5 min)
@@ -264,7 +247,7 @@ make cross-arm64    # static Linux ARM64 build (Raspberry Pi); needs: rustup tar
 
 `./target/dist/cyore` needs no other files: copy it to another Linux machine and run it.
 
-### 8. Run in a Container
+### 7. Run in a Container
 
 ```bash
 # Build a static musl binary into an empty FROM scratch image, then run it
@@ -292,9 +275,7 @@ Any workspace member can be targeted with `CRATE=<member>`, for example `make bu
 │   └── src/                    # config, data (IDX), matrix, activation, loss, network, metrics
 ├── openspec/                   # Spec-driven change management & capability specs
 │   ├── changes/                # Active proposals; archive/ keeps finished ones
-│   └── specs/                  # Accepted specs: xor-network, mnist-*, command-dataset
-├── xor/                        # Stage 1: 2-layer XOR network in pure Rust
-│   └── src/                    # activation, loss, layer, network, random, data, main
+│   └── specs/                  # Accepted specs: mnist-*, command-dataset, …
 ├── Cargo.toml                  # Workspace members + shared release profile
 ├── CONTRIBUTING.md             # How to develop, test, and submit changes
 ├── CODE_OF_CONDUCT.md          # Community standards
@@ -310,7 +291,7 @@ Any workspace member can be targeted with `CRATE=<member>`, for example `make bu
 
 ## Makefile Reference
 
-All targets act on `CRATE` (default: `xor`). Override it with `make <target> CRATE=<member>`.
+All targets act on `CRATE` (default: `mnist`). Override it with `make <target> CRATE=<member>`.
 
 | Target | Description |
 |---|---|
@@ -365,7 +346,6 @@ All targets act on `CRATE` (default: `xor`). Override it with `make <target> CRA
 - [Rust Standards](.agents/shared/rules/rust-standards.md): Coding conventions for every crate.
 - [Safety Rules](.agents/shared/rules/safety.md): Confirmation, allowlist/blocklist, confidence and timeout rules for the agent.
 - [Git Rules](.agents/shared/rules/git.md): Commit style and authorship rules.
-- [XOR Network Spec](openspec/specs/xor-network/spec.md): The accepted capability spec for the `xor` crate.
 - [MNIST Classifier Spec](openspec/specs/mnist-classifier/spec.md) and [MNIST Dataset Spec](openspec/specs/mnist-dataset/spec.md): The accepted capability specs for the `mnist` crate.
 - [MNIST Change Archive](openspec/changes/archive/2026-11-28-add-mnist-classifier/proposal.md): The proposal, design, and tasks that added the `mnist` crate.
 - [Command Dataset Spec](openspec/specs/command-dataset/spec.md): The accepted capability spec for the `dataset` crate.

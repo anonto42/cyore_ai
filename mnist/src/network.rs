@@ -2,8 +2,8 @@
 //
 //   x (784) ──W₁,b₁──> z₁ ──σ──> a₁ (H) ──W₂,b₂──> z₂ ──softmax──> p (10)
 //
-// Unlike `xor`, the network only *holds parameters*. `forward` returns the intermediate values
-// (`Activations`) instead of caching them, and `backward` adds into a separate `Gradients`
+// Unlike the first `xor` exercise (since removed), the network only *holds parameters*.
+// `forward` returns the intermediate values (`Activations`) instead of caching them, and `backward` adds into a separate `Gradients`
 // buffer. That keeps `predict` free of side effects and makes mini-batches simple: sum the
 // gradients of B examples, then `apply` them once (see design.md, decision 2).
 
@@ -49,7 +49,7 @@ pub fn argmax(values: &[f64]) -> usize {
 
 /// A matrix with every entry uniform in [−1/√fan_in, 1/√fan_in].
 ///
-/// Why the 1/√fan_in scale: z = Σ wᵢxᵢ adds up fan_in terms. With XOR's [−1, 1] weights and
+/// Why the 1/√fan_in scale: z = Σ wᵢxᵢ adds up fan_in terms. With plain [−1, 1] weights and
 /// 784 inputs, z would be so large that every sigmoid saturates (σ′ ≈ 0) and nothing learns.
 fn scaled_uniform(rows: usize, cols: usize, rng: &mut Rng) -> Matrix {
     let limit = 1.0 / (cols as f64).sqrt();

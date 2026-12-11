@@ -11,7 +11,7 @@ permissions:
 env:
   # Binaries shipped in every archive, as package:binary:profile. The agent package builds
   # `cyore` with the size-optimised `dist` profile (root Cargo.toml). Add an entry per milestone.
-  BINS: xor:xor:release mnist:mnist:release agent:cyore:dist
+  BINS: mnist:mnist:release agent:cyore:dist
 
 jobs:
   build:

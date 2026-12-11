@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 
 # Crate whose binary `run`/`dev` launch (one workspace member per learning milestone)
-CRATE ?= xor
+CRATE ?= mnist
 IMAGE := cyore-$(CRATE)
 CARGO := $(shell which cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
 OPENSPEC := $(shell which openspec 2>/dev/null || echo npx --yes @fission-ai/openspec@1.14.2)
