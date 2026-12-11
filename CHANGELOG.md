@@ -53,6 +53,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   The `cyore` binary is unchanged.
 
 ### Fixed
+- The GPT no longer rambles in loops ("… -n -n -n -n 1000000…"): generation stops when the
+  reply repeats one short piece, and the answer is cut back to its last whole sentence. Answers
+  in words the model is unsure of (sureness below 0.65, the geometric mean of their token
+  probabilities) are not shown; a question about the world goes to the web lookup instead.
 - Web search showed `zt — https://duck.co/user/zt` (DuckDuckGo's developer credits) when its
   instant answer was empty; now it reads DuckDuckGo's plain results page for real results, adds
   direct answers, definitions and the official site, and drops links back into DuckDuckGo.

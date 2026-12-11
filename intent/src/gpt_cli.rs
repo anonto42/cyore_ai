@@ -685,6 +685,7 @@ fn show_reply(predictor: &GptPredictor, request: &str, o: &Options) {
     if !reply.text.is_empty() {
         println!("says:        {}", reply.text);
     }
+    println!("sureness:    {:.2}", reply.sureness);
     for (i, c) in reply.commands.iter().enumerate() {
         let belongs = predictor
             .match_command(c)

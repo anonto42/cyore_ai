@@ -385,6 +385,24 @@ pub struct Reply {
     pub plan: bool,
     /// True when `<|end|>` was reached (else the reply was cut at `MAX_NEW_TOKENS`).
     pub finished: bool,
+    /// How sure the model was of the whole reply: the geometric mean of the probabilities of
+    /// its tokens (0 until a reply is generated). A tiny model writing words it does not know
+    /// drifts into unlikely tokens, so a low value marks an answer not worth showing.
+    pub sureness: f32,
+}
+
+/// The geometric mean of the probabilities of the generated tokens (0 for none).
+pub fn sureness(generated: &Generated) -> f32 {
+    if generated.probs.is_empty() {
+        return 0.0;
+    }
+    let mean_log = generated
+        .probs
+        .iter()
+        .map(|p| p.max(1e-9).ln())
+        .sum::<f32>()
+        / generated.probs.len() as f32;
+    mean_log.exp()
 }
 
 /// Parse generated text (everything after `<|cyore|>`).
@@ -446,6 +464,7 @@ pub fn parse_reply(generated: &str) -> Reply {
         commands,
         plan,
         finished,
+        sureness: 0.0,
     }
 }
 
@@ -477,6 +496,60 @@ impl Default for Sampling {
 pub struct Generated {
     pub ids: Vec<u32>,
     pub probs: Vec<f32>,
+    /// Generation stopped because it fell into a loop (`loop_start`); the loop is not in `ids`.
+    pub looped: bool,
+}
+
+/// Where a loop at the end of `ids` starts, if there is one: the last tokens are one short piece
+/// repeated over and over ("-n -n -n -n -n -n", "the folder and the folder and the folder and").
+/// A tiny model with greedy decoding falls into such loops and never reaches `<|end|>`; real
+/// text almost never repeats a piece of 1–12 tokens this often in a row (a piece of 1 token six
+/// times, of 2 four times, of 3–12 three times).
+pub fn loop_start(ids: &[u32]) -> Option<usize> {
+    for piece in 1..=12 {
+        let needed = match piece {
+            1 => 6,
+            2 => 4,
+            _ => 3,
+        };
+        if ids.len() < piece * needed {
+            continue;
+        }
+        let unit = &ids[ids.len() - piece..];
+        let mut times = 1;
+        while ids.len() >= piece * (times + 1)
+            && &ids[ids.len() - piece * (times + 1)..ids.len() - piece * times] == unit
+        {
+            times += 1;
+        }
+        if times >= needed {
+            return Some(ids.len() - piece * times);
+        }
+    }
+    None
+}
+
+/// A reply whose generation looped, cut back to its last complete sentence (or line, for code):
+/// what came just before the loop is usually already drifting ("… followed by the folder and
+/// the folder and"). It counts as finished: what is left was said in full.
+pub fn cut_loop(mut reply: Reply) -> Reply {
+    let text = reply.text.trim_end();
+    let end = text
+        .char_indices()
+        .rev()
+        .find(|&(i, c)| {
+            let next = text[i + c.len_utf8()..].chars().next();
+            matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace)
+                || (c == '\n' && i > 0)
+        })
+        .map(|(i, c)| i + c.len_utf8());
+    reply.text = match end {
+        Some(end) => text[..end].trim_end().to_string(),
+        None if text.is_empty() => String::new(),
+        None => format!("{text}…"),
+    };
+    reply.finished = true;
+    reply
 }
 
 fn argmax(p: &[f32]) -> usize {
@@ -544,6 +617,7 @@ pub fn generate_with(
     let mut out = Generated {
         ids: Vec::new(),
         probs: Vec::new(),
+        looped: false,
     };
     if ids.is_empty() {
         return out;
@@ -573,6 +647,13 @@ pub fn generate_with(
         let next = choose(&p, sampling, &mut rng);
         out.ids.push(next as u32);
         out.probs.push(p[next]);
+        // A loop never ends by itself: stop, and leave the loop out.
+        if let Some(start) = loop_start(&out.ids) {
+            out.ids.truncate(start);
+            out.probs.truncate(start);
+            out.looped = true;
+            break;
+        }
         if next as u32 == stop || ids.len() + 1 >= config.context || !on_token(&out) {
             break;
         }
@@ -900,7 +981,11 @@ impl GptPredictor {
         let (text, generated) = self.continue_prompt_with(prompt, sampling, &mut |so_far| {
             on_reply(&parse_reply(so_far))
         });
-        let reply = parse_reply(&text);
+        let mut reply = parse_reply(&text);
+        if generated.looped {
+            reply = cut_loop(reply);
+        }
+        reply.sureness = sureness(&generated);
         (text, reply, self.command_confidence(&generated))
     }
 
@@ -920,10 +1005,16 @@ impl GptPredictor {
     ) -> Reply {
         let budget = self.meta.config.context.saturating_sub(MAX_NEW_TOKENS / 2);
         let prompt = explain_prompt(&self.tokenizer, command, output, question, budget);
-        let (text, _) = self.continue_prompt_with(&prompt, &Sampling::default(), &mut |so_far| {
-            on_reply(&parse_reply(so_far))
-        });
-        parse_reply(&text)
+        let (text, generated) =
+            self.continue_prompt_with(&prompt, &Sampling::default(), &mut |so_far| {
+                on_reply(&parse_reply(so_far))
+            });
+        let mut reply = parse_reply(&text);
+        if generated.looped {
+            reply = cut_loop(reply);
+        }
+        reply.sureness = sureness(&generated);
+        reply
     }
 
     fn command_confidence(&self, generated: &Generated) -> f32 {
@@ -1254,5 +1345,61 @@ mod tests {
     fn test_unescape_line() {
         assert_eq!(unescape_line(r"a\nb\\n c\x"), "a\nb\\n c\\x");
         assert_eq!(read_transcripts("x\n\ny\\nz\n"), ["x", "y\nz"]);
+    }
+
+    #[test]
+    fn test_sureness_is_the_geometric_mean() {
+        let g = |probs: &[f32]| Generated {
+            ids: vec![0; probs.len()],
+            probs: probs.to_vec(),
+            looped: false,
+        };
+        assert_eq!(sureness(&g(&[])), 0.0);
+        assert!((sureness(&g(&[0.5, 0.5])) - 0.5).abs() < 1e-6);
+        // One very unlikely token pulls it down far more than an average would.
+        assert!((sureness(&g(&[1.0, 0.01])) - 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_loop_start_finds_only_real_loops() {
+        // One token six times; two tokens four times; a longer piece three times.
+        assert_eq!(loop_start(&[1, 2, 3, 9, 9, 9, 9, 9, 9]), Some(3));
+        assert_eq!(
+            loop_start(&[1, 9, 9, 9, 9, 9]),
+            None,
+            "five is not yet a loop"
+        );
+        assert_eq!(loop_start(&[5, 7, 8, 7, 8, 7, 8, 7, 8]), Some(1));
+        assert_eq!(loop_start(&[1, 2, 3, 4, 2, 3, 4, 2, 3, 4]), Some(1));
+        assert_eq!(loop_start(&[1, 2, 3, 4, 5, 6, 7, 8]), None);
+        // Ordinary repetition ("ls -la src ... ls -la docs") is not a loop.
+        assert_eq!(loop_start(&[10, 11, 12, 13, 10, 11, 14]), None);
+        assert_eq!(loop_start(&[]), None);
+    }
+
+    #[test]
+    fn test_cut_loop_keeps_whole_sentences() {
+        let reply = |text: &str| Reply {
+            text: text.to_string(),
+            ..Reply::default()
+        };
+        let cut = cut_loop(reply(
+            "grep searches for text inside files and prints the matching lines. Cyore runs it as grep -rn followed by the folder and the folder and",
+        ));
+        assert_eq!(
+            cut.text,
+            "grep searches for text inside files and prints the matching lines."
+        );
+        assert!(cut.finished);
+        // Code: cut at the last whole line. No sentence or line: an ellipsis says it stopped.
+        assert_eq!(
+            cut_loop(reply("fn main() {\n    let x = x.x.x")).text,
+            "fn main() {"
+        );
+        assert_eq!(
+            cut_loop(reply("version 1.2 of the the")).text,
+            "version 1.2 of the the…"
+        );
+        assert_eq!(cut_loop(reply("")).text, "");
     }
 }

@@ -1617,6 +1617,19 @@ pub fn knowledge_topic(step: &str) -> Option<String> {
         .trim()
         .trim_end_matches(['?', '!', '.'])
         .trim();
+    // "explain what a firewall is", "tell me about what ssh does" → "a firewall", "ssh".
+    let lower_topic = topic.to_ascii_lowercase();
+    let topic = ["what ", "what's ", "how "]
+        .iter()
+        .find(|w| lower_topic.starts_with(**w))
+        .and_then(|w| {
+            let rest = &topic[w.len()..];
+            [" is", " are", " does", " do", " works", " work"]
+                .iter()
+                .find_map(|e| rest.strip_suffix(e))
+        })
+        .unwrap_or(topic)
+        .trim();
     let personal = topic
         .split_whitespace()
         .any(|w| PERSONAL_WORDS.contains(&w.to_ascii_lowercase().as_str()));
@@ -2144,6 +2157,11 @@ pub struct ContextUse {
     pub trained: bool,
 }
 
+/// The least sureness (the geometric mean of its token probabilities) at which the GPT's words
+/// are shown. Measured on the int8 model: real answers 0.73–0.85, nonsense 0.30–0.53 ("what is
+/// ssh" → "pgrep finds running, and for that, for that …").
+pub const WORDS_SURENESS: f32 = 0.65;
+
 /// What a brain made of a request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
@@ -2214,8 +2232,23 @@ impl Interpreter for GptInterpreter {
                 intro: reply.text.clone(),
                 commands: reply.commands.clone(),
             }
-        } else if reply.commands.is_empty() && reply.finished && !reply.text.is_empty() {
+        } else if reply.commands.is_empty()
+            && reply.finished
+            && !reply.text.is_empty()
+            && reply.sureness >= WORDS_SURENESS
+        {
             Answer::Words(reply.text.clone())
+        } else if reply.commands.is_empty() && !reply.text.is_empty() {
+            // Words the model was unsure of are usually nonsense: not shown. A question about
+            // the world then goes to the web lookup (ModelTool, `knowledge_topic`).
+            let mut p = self
+                .predictor
+                .to_prediction(text, &reply, confidence, self.threshold);
+            p.reason = Some(format!(
+                "I don't know that well enough to answer in words (sureness {:.2}); try `research <topic>`",
+                reply.sureness
+            ));
+            Answer::Command(p)
         } else {
             Answer::Command(
                 self.predictor
@@ -2242,7 +2275,8 @@ impl Interpreter for GptInterpreter {
             .explain_streaming(command, output, question, &mut |so_far| {
                 crate::live::emit(&so_far.text)
             });
-        (!reply.text.is_empty()).then_some(reply.text)
+        // Like an answer: an explanation the model was unsure of is not shown.
+        (!reply.text.is_empty() && reply.sureness >= WORDS_SURENESS).then_some(reply.text)
     }
 }
 
@@ -3809,6 +3843,14 @@ mod tests {
         assert_eq!(
             knowledge_topic("tell me about black holes").as_deref(),
             Some("black holes")
+        );
+        assert_eq!(
+            knowledge_topic("explain what a firewall is").as_deref(),
+            Some("a firewall")
+        );
+        assert_eq!(
+            knowledge_topic("tell me about how ping works").as_deref(),
+            Some("ping")
         );
         for step in [
             "what is my ip",
