@@ -23,7 +23,7 @@ it as one small binary for minimal PCs. The staged plan lives in `README.md`.
 It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own member crate:
 - **`mnist/`** (Stage 1, done): a 784→128→10 dense network (sigmoid hidden, softmax output,
   cross-entropy, mini-batch SGD) trained on MNIST from the raw IDX files; ≈98% test accuracy.
-- **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 79 safe
+- **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 80 safe
   command intents (14 Kali-style inspection/recon tools: add-inspection-tools, add-searchsploit) + `about_cyore` (questions about Cyore, answered with its help) + `web_research` ("research X", "how do I use X …", answered with a Wikipedia report: add-web-research) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
 - **`intent/`** (Stage 2): Cyore's one model (use-gpt-only), a tiny decoder-only GPT trained

@@ -24,9 +24,9 @@ becomes an intent `learned_<tool>_<n>` with training sentences only, made from i
 usual wrappers. The Makefile passes `~/.config/cyore/skills.txt` when it exists (`SKILLS=` turns
 it off). Forms whose `{name}` is not a pool name are skipped, with a warning.
 
-With the defaults: 82 intents (79 commands, `about_cyore`, `web_research` and `unknown`), 24,900
+With the defaults: 83 intents (80 commands, `about_cyore`, `web_research` and `unknown`), 25,200
 training examples (300 per intent, 600 for `unknown`, which is a catch-all with far more variety),
-480 hand-written development examples, and 266 hand-written test examples. `web_research` covers
+483 hand-written development examples, and 269 hand-written test examples. `web_research` covers
 "research about astronomy" and "how can I use canva to get good captions"; its command
 `cyore research {topic}` is a label the agent turns into a Wikipedia report (add-web-research). The
 `{topic}` training vocabulary is deliberately broad — brands, sciences, places, history, hobbies and

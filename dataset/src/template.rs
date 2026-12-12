@@ -3,6 +3,8 @@
 //   {dir}       required: the request must supply it
 //   {dir?}      optional: the word disappears when no value is given
 //   {dir=.}     optional with a default: `.` is used when no value is given
+//   *.{ext}     a required slot after fixed text in the same word: `pdf` fills in as `*.pdf`
+//               (add-find-by-type: people say "pdf files", the command needs `*.pdf`)
 //
 // `ls -la {dir?}` → `ls -la` or `ls -la Downloads`.
 // Each word becomes one argument for std::process::Command in the Stage 3 agent, which is why
@@ -20,7 +22,13 @@ pub enum SlotKind {
 #[derive(Debug, Clone, PartialEq)]
 enum Word {
     Literal(String),
-    Slot { name: String, kind: SlotKind },
+    /// `prefix` is fixed text before the value in the same word (`*.` in `*.{ext}`), usually
+    /// empty.
+    Slot {
+        name: String,
+        kind: SlotKind,
+        prefix: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +41,12 @@ impl Template {
     pub fn parse(source: &str) -> Result<Self, String> {
         let mut words = Vec::new();
         for word in source.split_whitespace() {
-            let parsed = match word.strip_prefix('{').and_then(|w| w.strip_suffix('}')) {
+            // `*.{ext}`: fixed text, then a slot that ends the word.
+            let (prefix, slot) = match word.find('{') {
+                Some(at) if at > 0 && word.ends_with('}') => (&word[..at], &word[at..]),
+                _ => ("", word),
+            };
+            let parsed = match slot.strip_prefix('{').and_then(|w| w.strip_suffix('}')) {
                 Some(inner) => {
                     let (name, kind) = if let Some(name) = inner.strip_suffix('?') {
                         (name, SlotKind::Optional)
@@ -45,13 +58,21 @@ impl Template {
                     } else {
                         (inner, SlotKind::Required)
                     };
-                    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    if name.is_empty()
+                        || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                        || prefix.contains(['{', '}'])
                     {
                         return Err(format!("template \"{source}\": bad slot name in {word}"));
+                    }
+                    if !prefix.is_empty() && kind != SlotKind::Required {
+                        return Err(format!(
+                            "template \"{source}\": a slot after fixed text must be required, got {word}"
+                        ));
                     }
                     Word::Slot {
                         name: name.to_string(),
                         kind,
+                        prefix: prefix.to_string(),
                     }
                 }
                 None if word.contains('{') || word.contains('}') => {
@@ -97,7 +118,7 @@ impl Template {
                             Some(text.clone())
                         }
                         Word::Literal(_) => None,
-                        Word::Slot { name, kind } => (all_slots || *kind == SlotKind::Required)
+                        Word::Slot { name, kind, .. } => (all_slots || *kind == SlotKind::Required)
                             .then(|| format!("{{{name}}}")),
                     })
                     .collect();
@@ -114,7 +135,7 @@ impl Template {
         self.words
             .iter()
             .filter_map(|w| match w {
-                Word::Slot { name, kind } => Some((name.as_str(), kind)),
+                Word::Slot { name, kind, .. } => Some((name.as_str(), kind)),
                 Word::Literal(_) => None,
             })
             .collect()
@@ -127,13 +148,13 @@ impl Template {
                 return Err(format!("template \"{}\" has no slot '{key}'", self.source));
             }
         }
-        let mut out: Vec<&str> = Vec::new();
+        let mut out: Vec<String> = Vec::new();
         for word in &self.words {
             match word {
-                Word::Literal(text) => out.push(text),
-                Word::Slot { name, kind } => match (values.get(name), kind) {
-                    (Some(value), _) => out.push(value),
-                    (None, SlotKind::Default(default)) => out.push(default),
+                Word::Literal(text) => out.push(text.clone()),
+                Word::Slot { name, kind, prefix } => match (values.get(name), kind) {
+                    (Some(value), _) => out.push(format!("{prefix}{value}")),
+                    (None, SlotKind::Default(default)) => out.push(default.clone()),
                     (None, SlotKind::Optional) => {}
                     (None, SlotKind::Required) => {
                         return Err(format!(
@@ -167,7 +188,21 @@ impl Template {
             Word::Literal(text) => {
                 rest.first() == Some(&text.as_str()) && self.match_from(at + 1, &rest[1..], values)
             }
-            Word::Slot { name, kind } => {
+            Word::Slot { name, kind, prefix } if !prefix.is_empty() => {
+                // `*.{ext}` takes one word that starts with the fixed text: `*.pdf` → pdf.
+                match rest.first().and_then(|w| w.strip_prefix(prefix.as_str())) {
+                    Some(value) if !value.is_empty() => {
+                        values.insert(name.clone(), value.to_string());
+                        if self.match_from(at + 1, &rest[1..], values) {
+                            return true;
+                        }
+                        values.remove(name);
+                        false
+                    }
+                    _ => false,
+                }
+            }
+            Word::Slot { name, kind, .. } => {
                 // Try taking one word first, then (if allowed) none.
                 if let Some(first) = rest.first() {
                     let is_default = matches!(kind, SlotKind::Default(d) if d == first);
@@ -194,6 +229,31 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn test_slot_after_fixed_text() {
+        let t = Template::parse("find {dir=.} -name *.{ext}").unwrap();
+        assert_eq!(
+            t.fill(&values(&[("ext", "pdf")])).unwrap(),
+            "find . -name *.pdf"
+        );
+        assert_eq!(
+            t.matches("find Downloads -name *.pdf"),
+            Some(values(&[("dir", "Downloads"), ("ext", "pdf")]))
+        );
+        assert_eq!(t.matches("find . -name report.pdf"), None);
+        assert_eq!(t.matches("find . -name *."), None);
+        assert_eq!(
+            t.slots(),
+            [
+                ("dir", &SlotKind::Default(".".into())),
+                ("ext", &SlotKind::Required)
+            ]
+        );
+        // Only a required slot may follow fixed text, and a slot still ends its word.
+        assert!(Template::parse("find -name *.{ext?}").is_err());
+        assert!(Template::parse("find -name {ext}.txt").is_err());
     }
 
     #[test]
@@ -284,7 +344,9 @@ mod tests {
     fn test_bad_templates() {
         assert!(Template::parse("{dir} ls").is_err());
         assert!(Template::parse("ls {dir").is_err());
-        assert!(Template::parse("ls x{dir}").is_err());
+        // `x{dir}` is a slot after fixed text (`*.{ext}`); text after a slot is not allowed.
+        assert!(Template::parse("ls {dir}x").is_err());
+        assert!(Template::parse("ls x{dir}y").is_err());
         assert!(Template::parse("ls {dir=}").is_err());
         assert!(Template::parse("").is_err());
     }

@@ -115,7 +115,7 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 |---|---|---|---|
 | 1 | MNIST digit recogniser | `mnist/` | ✅ Done: 97.96% test accuracy after 10 epochs (784 → 128 → 10, seed 42) |
 | 1 | Architecture survey (dense, CNN, RNN, transformer) | — | 📖 Study notes in [docs/MODEL_SURVEY.md](docs/MODEL_SURVEY.md) |
-| 2 | Command dataset generator | `dataset/` | ✅ Done: 82 intents (79 commands incl. 14 Kali-style inspection/recon tools, `about_cyore`, `web_research`, `unknown`), 24,900 train / 480 dev / 266 test examples (seed 42) |
+| 2 | Command dataset generator | `dataset/` | ✅ Done: 83 intents (80 commands incl. 14 Kali-style inspection/recon tools, `about_cyore`, `web_research`, `unknown`), 25,200 train / 483 dev / 269 test examples (seed 42) |
 | 2 | Burn intent classifier + slot model | `intent/` | 🚧 Built: test intent 68.7%, command 66.3% (`--brain joint`); the 70% target is missed again since `add-brain-fallback` (default pair 67.5%; it was met at v0.8.0 with 71.1%) |
 | 2 | Tiny seq2seq transformer | `intent/` | ✅ Built: encoder–decoder (d 64, 2+2 layers) writes command templates, slots filled by tagging; test intent 65.7%, command 66.9% (one seed); `cyore`'s default brain, with the joint model as fallback |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, agent-style screen, typed commands, `cd`, live output, line editing, help topics; 3.21 MiB, 10.8 MiB peak RAM |

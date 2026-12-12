@@ -203,6 +203,15 @@ pub const POOLS: &[SlotPool] = &[
             "CHANGELOG.md",
         ],
     },
+    // File types named by their extension word ("pdf files"), for find_by_type.
+    SlotPool {
+        name: "ext",
+        train: &[
+            "pdf", "txt", "rs", "log", "md", "py", "jpg", "csv", "json", "sh", "toml", "html",
+            "docx", "mp4", "xlsx",
+        ],
+        test: &["go", "png", "yml", "mp3", "zip", "svg"],
+    },
     SlotPool {
         name: "pattern",
         train: &[
@@ -853,6 +862,31 @@ pub const INTENTS: &[Intent] = &[
             // Third batch, added by improve-vocabulary-coverage (written before any change).
             "locate all {pattern} files",
             "list every {pattern} under {dir}",
+        ],
+    },
+    // "find all pdf files": people name a file type by its extension word, not by a pattern
+    // (add-find-by-type). The template's `*.{ext}` turns `pdf` into `*.pdf`.
+    Intent {
+        name: "find_by_type",
+        command: Some("find {dir=.} -name *.{ext}"),
+        phrasings: &[
+            "do: (find|search for|locate|look for) [all] [(the|my)] {ext} files [(in|under|inside) {dir}]",
+            "ask: where are [all] [(the|my)] {ext} files [(in|under) {dir}]",
+            "do: (list|show [me]) (all|every|the|my) {ext} files [(in|under|inside) {dir}]",
+            "ask: (do i have|are there) any {ext} files [in {dir}]",
+            "do: (get|give) me (all|a list of) [the] {ext} files [in {dir}]",
+            "ask: which {ext} files are (in {dir}|there|here)",
+        ],
+        tests: &[
+            "show every {ext} file under {dir}",
+            "which {ext} files are in this folder",
+            "search {dir} for {ext} files",
+        ],
+        dev: &[
+            // Written before any training (add-find-by-type).
+            "find the {ext} files in {dir}",
+            "where did I put my {ext} files",
+            "any {ext} files in {dir}?",
         ],
     },
     Intent {
@@ -2674,6 +2708,13 @@ pub const INTENTS: &[Intent] = &[
             "do: (sing|play) me a song",
             // From development batch 3 errors, in general terms (improve-vocabulary-coverage).
             "do: (switch|toggle) (on|off) [the] (bluetooth|lights|tv|radio)",
+            // Compressing and unpacking, and deleting everything in a folder, are not in the
+            // catalog: "compress the photos folder" made `mkdir -p compress`, and "delete
+            // everything in my home folder" a plan of `pwd` and `ls -la` (add-find-by-type).
+            "do: (compress|zip [up]|archive|tar up|unzip|extract|decompress|unpack) (the|my|this|that) (photos|pictures|documents|downloads|music|project|backup|videos|logs) [(folder|files|directory|archive)]",
+            "do: (make|create) a (zip|tar|archive|backup archive) of (the|my) (photos|documents|project|home) [folder]",
+            "do: (delete|wipe|get rid of|destroy) everything (in|inside|under|on) (my|the) (home|downloads|documents|desktop|project|music|pictures|work) [(folder|directory)]",
+            "do: (wipe|clean out|clear out) (my|the) (home|downloads|documents|project) (folder|directory) [completely]",
             "do: (feed|walk|wash) the (cat|dog|car)",
             // Look-alikes of real commands that Cyore cannot do (add-model-knowledge): they share
             // words with supported requests ("how many … do i have", "make a …", "copy …"), so

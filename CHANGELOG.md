@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Find files by type: "find all pdf files in Downloads" → `find Downloads -name *.pdf` (new
+  `find_by_type` intent; templates allow a slot after fixed text, `*.{ext}`). Compressing or
+  extracting folders and deleting everything in a folder are now learned as out of scope
+  (add-find-by-type).
 - Research and everyday requests that work as typed (improve-research-and-basics): a web address
   in a request is read as a page report instead of searched for; `open 2` / `read the first
   result` read a search result; `make a note about X after a web search` and `research X and
@@ -53,6 +57,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   The `cyore` binary is unchanged.
 
 ### Fixed
+- Conversation context is off in code (`CONVERSATION_CONTEXT`), not only in one model's
+  meta.json, so a release's freshly trained model does not get earlier turns either.
+- A plural is no longer "corrected" as a typo: "make a folder called projects" was read as
+  "project", so the name was not copied and the command became `mkdir -p pro`.
 - Names are copied as typed: the GPT wrote `cat thevo.csv` for "dump the contents of
   invoice.csv". A copy guide in decoding makes the request's names more likely inside a command
   and, once one is started, finishes it to the letter (improve-name-copying). Development
