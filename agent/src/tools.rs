@@ -2381,8 +2381,9 @@ impl Tool for ModelTool {
         let turns = memory.model_turns();
         let used = self.interpreter.context_use(&turns, "")?;
         Some(if !used.trained {
-            "The model sees only the current request: it was trained before conversations \
-             (the next `make release` trains one that sees earlier turns)."
+            "The model sees only the current request: its conversation memory is off (its \
+             `meta.json` says `turns: false`) until it passes the conversation check. The \
+             conversation is still saved, and `/resume` still works."
                 .to_string()
         } else {
             format!(

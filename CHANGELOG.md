@@ -53,6 +53,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   The `cyore` binary is unchanged.
 
 ### Fixed
+- Names are copied as typed: the GPT wrote `cat thevo.csv` for "dump the contents of
+  invoice.csv". A copy guide in decoding makes the request's names more likely inside a command
+  and, once one is started, finishes it to the letter (improve-name-copying). Development
+  command accuracy 55.2% → 73.8%.
+- One model: Cyore's GPT is the Rust + conversations model (dev intent 59.4% → 78.3%), with
+  conversation context off until it stops hurting; `intent eval-gpt` now scores conversations.
 - The GPT no longer rambles in loops ("… -n -n -n -n 1000000…"): generation stops when the
   reply repeats one short piece, and the answer is cut back to its last whole sentence. Answers
   in words the model is unsure of (sureness below 0.65, the geometric mean of their token

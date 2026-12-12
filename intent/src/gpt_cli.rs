@@ -46,6 +46,8 @@ GPT options:
                    finished epoch, with the settings it started with; the corpus must not
                    have changed
   --temperature T  0 = greedy (default); above 0 samples, seeded by --seed
+  --copy-boost B   Copy guide: inside a command, tokens that spell a word of the request are
+                   made e^B times more likely (default 6; 0 = off)
   --top-k K        With sampling: choose among the K most likely tokens
   (the *-gpt commands use data/models/gpt unless --out/--model is given)";
 
@@ -165,6 +167,13 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, GptFailure> {
                     .ok_or_else(bad)?
             }
             "--top-k" => o.sampling.top_k = value.parse().map_err(|_| bad())?,
+            "--copy-boost" => {
+                o.sampling.copy_boost = value
+                    .parse()
+                    .ok()
+                    .filter(|b: &f32| (0.0..=10.0).contains(b))
+                    .ok_or_else(bad)?
+            }
             "--threshold" => {
                 o.threshold = value
                     .parse()
@@ -238,9 +247,19 @@ pub fn run(command: &str, args: &[String]) -> Option<Result<(), GptFailure>> {
             o
         })
         .and_then(|o| train(&o)),
-        "eval-gpt" => parse(args, &["--data", "--corpus", "--model", "--set", "--q8"])
-            .and_then(no_words)
-            .and_then(|o| eval(&o)),
+        "eval-gpt" => parse(
+            args,
+            &[
+                "--data",
+                "--corpus",
+                "--model",
+                "--set",
+                "--q8",
+                "--copy-boost",
+            ],
+        )
+        .and_then(no_words)
+        .and_then(|o| eval(&o)),
         "predict-gpt" => parse(
             args,
             &[
@@ -250,6 +269,7 @@ pub fn run(command: &str, args: &[String]) -> Option<Result<(), GptFailure>> {
                 "--temperature",
                 "--top-k",
                 "--seed",
+                "--copy-boost",
             ],
         )
         .and_then(|o| predict(&o)),
@@ -580,6 +600,56 @@ fn faithfulness(predictor: &GptPredictor, transcripts: &[String]) -> (usize, usi
     (ok, total, bad)
 }
 
+/// Conversation check (add-conversation-context) on the development corpus: for every
+/// transcript with more than one request, the model gets the conversation up to its last answer
+/// and writes it; the first command must be the expected one. Follow-ups (dev-only phrasings
+/// such as "try {v} instead") need the earlier turn; chains (unrelated requests) must not be
+/// thrown off by it. Returns (follow-ups right, follow-ups, chains right, chains) and up to 6
+/// misses (request → expected / written).
+fn conversation_check(
+    predictor: &GptPredictor,
+    transcripts: &[String],
+    sampling: &Sampling,
+) -> ([usize; 4], Vec<String>) {
+    let follow_up_starts: Vec<&str> = dataset::gpt::dialogues::FOLLOW_UPS_DEV
+        .iter()
+        .map(|p| p.split("{v}").next().unwrap_or(p))
+        .collect();
+    let mut counts = [0; 4];
+    let mut misses = Vec::new();
+    for t in transcripts {
+        if t.matches(bpe::USER).count() < 2 {
+            continue;
+        }
+        let (Some(last_user), Some(last_cyore)) = (t.rfind(bpe::USER), t.rfind(bpe::CYORE)) else {
+            continue;
+        };
+        let request = &t[last_user + bpe::USER.len()..last_cyore];
+        let expected = parse_reply(&t[last_cyore + bpe::CYORE.len()..]);
+        let Some(want) = expected.commands.first() else {
+            continue;
+        };
+        let prompt = &t[..last_cyore + bpe::CYORE.len()];
+        let (text, _) = predictor.continue_prompt(prompt, sampling);
+        let wrote = parse_reply(&text).commands.first().cloned();
+        let right = wrote.as_ref() == Some(want);
+        if !right && misses.len() < 6 {
+            misses.push(format!(
+                "{request} → want `{want}`, wrote `{}`",
+                wrote.unwrap_or_default()
+            ));
+        }
+        let slot = if follow_up_starts.iter().any(|s| request.starts_with(s)) {
+            0
+        } else {
+            2
+        };
+        counts[slot] += usize::from(right);
+        counts[slot + 1] += 1;
+    }
+    (counts, misses)
+}
+
 /// Scores on the person-written test set (dataset/human_test.txt). Report only: this prints
 /// totals and never a sentence, so nobody tuning the model learns what is in it
 /// (.agents/shared/rules/evaluation.md).
@@ -647,7 +717,10 @@ fn eval(o: &Options) -> Result<(), GptFailure> {
     let t = Instant::now();
     print!(
         "{}",
-        evaluate(&examples, &predictor.predict_examples(&examples))
+        evaluate(
+            &examples,
+            &predictor.predict_examples_with(&examples, &o.sampling)
+        )
     );
     println!(
         "({:.0} ms per request)",
@@ -675,6 +748,22 @@ fn eval(o: &Options) -> Result<(), GptFailure> {
     );
     for b in bad {
         println!("  unfaithful: {b}");
+    }
+    let ([follow_ok, follow, chain_ok, chain], misses) =
+        conversation_check(&predictor, &dev, &o.sampling);
+    let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
+    println!(
+        "Conversations: follow-ups {follow_ok}/{follow} ({:.1}%) right, chains {chain_ok}/{chain} ({:.1}%) right{}",
+        pct(follow_ok, follow),
+        pct(chain_ok, chain),
+        if predictor.meta().turns {
+            ""
+        } else {
+            " (this model's meta says turns: false; Cyore does not give it earlier turns)"
+        }
+    );
+    for m in misses {
+        println!("  missed: {m}");
     }
     Ok(())
 }

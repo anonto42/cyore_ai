@@ -479,7 +479,13 @@ pub struct Sampling {
     /// With temperature > 0: choose only among the k most likely tokens (0 = all).
     pub top_k: usize,
     pub seed: u64,
+    /// Copy guide strength (`CopyGuide`): inside a command, a token that spells on a word of the
+    /// request has its probability multiplied by e^copy_boost before the choice. 0 = off.
+    pub copy_boost: f32,
 }
+
+/// The copy boost Cyore uses, chosen on the development set (improve-name-copying).
+pub const COPY_BOOST: f32 = 6.0;
 
 impl Default for Sampling {
     fn default() -> Self {
@@ -487,8 +493,213 @@ impl Default for Sampling {
             temperature: 0.0,
             top_k: 0,
             seed: 42,
+            copy_boost: COPY_BOOST,
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The copy guide (improve-name-copying).
+//
+// A tiny model knows which command a request wants long before it can spell a name it has
+// never seen: asked "repeat that for Breagroumea.go" it wrote `readelf -h Zagrea.go`, the right
+// command with a garbled name. Bigger models learn to copy; pointer networks add a copy
+// mechanism to the model. Cyore does the cheap version at decoding time: inside a command,
+// every token that would spell on a *name* in the current request (starting it, or continuing
+// the part already written) gets its probability multiplied by e^boost, and the probabilities
+// are renormalised. A name is a request word that is not one of the plain request words the
+// model was trained on (`GptMeta::words`): "lib.rs" in "open up lib.rs so I can read it", not
+// "so". The model still decides: a program name or an option it is sure of is not overruled,
+// but between "Zag" and "Bre" the request breaks the tie. Earlier turns are not copied from: in
+// a follow-up the new name must win.
+
+/// The tokens a command may copy from: the names in the current request.
+pub struct CopyGuide<'a> {
+    /// Every token's bytes; special tokens are empty (never boosted).
+    tokens: &'a [Vec<u8>],
+    /// The request's names, without quotes, brackets or trailing punctuation.
+    words: Vec<&'a [u8]>,
+    cmd: u32,
+    cmd_end: u32,
+    /// e^copy_boost.
+    factor: f32,
+}
+
+/// Where a word ends inside a command (`--name="x`: the word after `=` or a quote is `x`).
+fn is_command_delimiter(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'"' | b'\'' | b'=')
+}
+
+impl<'a> CopyGuide<'a> {
+    /// `known`: the plain request words, lowercase and sorted (`GptMeta::words`); a request
+    /// word among them is not a name and is not copied. Empty: every word may be copied.
+    pub fn new(
+        tokens: &'a [Vec<u8>],
+        request: &'a str,
+        known: &[String],
+        cmd: u32,
+        cmd_end: u32,
+        boost: f32,
+    ) -> Self {
+        let mut words: Vec<&[u8]> = Vec::new();
+        for w in request.split_whitespace() {
+            let plain = w
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            if known.binary_search(&plain).is_ok() {
+                continue;
+            }
+            // Quotes and brackets around a name, and the sentence's own punctuation after it
+            // ("~/notes?", "lib.rs."), are not part of it.
+            let bare = w
+                .trim_start_matches(['"', '\'', '(', '[', '`'])
+                .trim_end_matches(['"', '\'', ')', ']', '`', '?', '!', ',', '.', ';', ':']);
+            if !bare.is_empty() {
+                words.push(bare.as_bytes());
+            }
+        }
+        CopyGuide {
+            tokens,
+            words,
+            cmd,
+            cmd_end,
+            factor: boost.exp(),
+        }
+    }
+
+    /// The word being written in the command so far, and whether it is the first (the
+    /// program); `None` outside a command.
+    fn word_so_far(&self, generated: &[u32]) -> Option<(Vec<u8>, bool)> {
+        let open = generated.iter().rposition(|&t| t == self.cmd)?;
+        if generated[open..].contains(&self.cmd_end) {
+            return None;
+        }
+        let written: Vec<u8> = generated[open + 1..]
+            .iter()
+            .flat_map(|&t| self.tokens.get(t as usize).cloned().unwrap_or_default())
+            .collect();
+        // The word being written: what follows the last delimiter.
+        match written.iter().rposition(|&b| is_command_delimiter(b)) {
+            Some(i) => Some((written[i + 1..].to_vec(), false)),
+            None => Some((written, true)),
+        }
+    }
+
+    /// The tokens to boost after `generated`: none outside a command; inside one, the tokens
+    /// that start a name (" Bre", or "Bre" right after a delimiter) or continue the word being
+    /// written while it still spells a name.
+    pub fn candidates(&self, generated: &[u32]) -> Vec<usize> {
+        let Some((word, _)) = self.word_so_far(generated) else {
+            return Vec::new();
+        };
+        let spells = |piece: &[u8]| self.words.iter().any(|w| w.starts_with(piece));
+        // Halfway through copying a name ("Bre" of "Breagroumea"), a new word is not boosted:
+        // it would cut the name short.
+        let halfway = self.halfway(&word);
+        let mut out = Vec::new();
+        for (id, bytes) in self.tokens.iter().enumerate() {
+            let Some(&first) = bytes.first() else {
+                continue;
+            };
+            let boosted = if first == b' ' {
+                // A space ends the word being written and starts a new one.
+                !halfway && bytes.len() > 1 && spells(&bytes[1..])
+            } else {
+                let mut piece = word.clone();
+                piece.extend_from_slice(bytes);
+                spells(&piece)
+            };
+            if boosted {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// `word` is the start of a name, not all of it.
+    fn halfway(&self, word: &[u8]) -> bool {
+        !word.is_empty()
+            && self
+                .words
+                .iter()
+                .any(|w| w.len() > word.len() && w.starts_with(word))
+    }
+
+    /// The copy lock: once a name is being copied, it is copied to the letter. Halfway through
+    /// one, only tokens that go on spelling a name may follow ("hiwat-chi" must go on with
+    /// "thou", not stop or turn into ".pdf"); once a whole name is written, only the end of the
+    /// word may follow (a delimiter, `/`, or a special token: `CVE-2025-25351`, not
+    /// `CVE-2025-253515`). The program name and options are never locked, so `cat` is not pulled
+    /// into a name "catalog.txt". `None` when nothing is locked, else which tokens may follow.
+    pub fn lock(&self, generated: &[u32]) -> Option<Vec<bool>> {
+        let (word, first) = self.word_so_far(generated)?;
+        if first || word.is_empty() || word[0] == b'-' {
+            return None;
+        }
+        if self.halfway(&word) {
+            let mut allowed = vec![false; self.tokens.len()];
+            for id in self.candidates(generated) {
+                if self.tokens[id].first() != Some(&b' ') {
+                    allowed[id] = true;
+                }
+            }
+            return Some(allowed);
+        }
+        if self.words.contains(&word.as_slice()) {
+            return Some(
+                self.tokens
+                    .iter()
+                    .map(|b| match b.first() {
+                        None => true,
+                        Some(&c) => is_command_delimiter(c) || c == b'/',
+                    })
+                    .collect(),
+            );
+        }
+        None
+    }
+
+    /// Boost the candidates in `p` (probabilities over the vocabulary), apply the copy lock,
+    /// and renormalise. A lock that would leave no probability at all is not applied.
+    pub fn apply(&self, generated: &[u32], p: &mut [f32]) {
+        if self.factor == 1.0 {
+            return;
+        }
+        for c in self.candidates(generated) {
+            if let Some(x) = p.get_mut(c) {
+                *x *= self.factor;
+            }
+        }
+        if let Some(allowed) = self.lock(generated) {
+            let kept: f32 = p
+                .iter()
+                .zip(&allowed)
+                .filter(|(_, a)| **a)
+                .map(|(x, _)| x)
+                .sum();
+            if kept > 0.0 {
+                for (x, a) in p.iter_mut().zip(&allowed) {
+                    if !a {
+                        *x = 0.0;
+                    }
+                }
+            }
+        }
+        let total: f32 = p.iter().sum();
+        if total > 0.0 {
+            for x in p.iter_mut() {
+                *x /= total;
+            }
+        }
+    }
+}
+
+/// The current request in a prompt: the text after the last `<|user|>`, up to `<|cyore|>`.
+pub fn current_request(prompt: &str) -> &str {
+    let after = prompt
+        .rfind(bpe::USER)
+        .map_or(prompt, |i| &prompt[i + bpe::USER.len()..]);
+    after.split(bpe::CYORE).next().unwrap_or(after)
 }
 
 /// The generated tokens and the probability the model gave each of them.
@@ -611,6 +822,32 @@ pub fn generate_with(
     sampling: &Sampling,
     on_token: &mut dyn FnMut(&Generated) -> bool,
 ) -> Generated {
+    generate_guided(
+        model,
+        config,
+        prompt,
+        stop,
+        max_new,
+        sampling,
+        &|_, _| {},
+        on_token,
+    )
+}
+
+/// `generate_with`, letting `guide` change the next-token probabilities (given the tokens
+/// generated so far) before each choice: the copy guide. The probability kept for a token in
+/// `Generated::probs` is the guided one, the one the choice was made from.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_guided(
+    model: &Gpt,
+    config: &GptConfig,
+    prompt: &[u32],
+    stop: u32,
+    max_new: usize,
+    sampling: &Sampling,
+    guide: &dyn Fn(&[u32], &mut [f32]),
+    on_token: &mut dyn FnMut(&Generated) -> bool,
+) -> Generated {
     let device = Device::flex();
     let keep = config.context.saturating_sub(1).max(1);
     let mut ids: Vec<u32> = prompt[prompt.len().saturating_sub(keep)..].to_vec();
@@ -640,10 +877,11 @@ pub fn generate_with(
         let last = h.slice([0..1, t - 1..t, 0..d]);
         let logits = model.head(last);
         let v = logits.dims()[2];
-        let p: Vec<f32> = softmax(logits.reshape([1, v]), 1)
+        let mut p: Vec<f32> = softmax(logits.reshape([1, v]), 1)
             .into_data()
             .iter::<f32>()
             .collect();
+        guide(&out.ids, &mut p);
         let next = choose(&p, sampling, &mut rng);
         out.ids.push(next as u32);
         out.probs.push(p[next]);
@@ -719,6 +957,25 @@ pub struct GptPredictor {
     meta: GptMeta,
     tokenizer: Bpe,
     templates: Vec<(String, Template)>,
+    /// Every token's bytes, special tokens empty: for the copy guide.
+    token_bytes: Vec<Vec<u8>>,
+}
+
+/// Every token's bytes for the copy guide; special tokens are left empty, never copied.
+fn token_table(tokenizer: &Bpe) -> Vec<Vec<u8>> {
+    let specials: Vec<u32> = bpe::SPECIALS
+        .iter()
+        .filter_map(|s| tokenizer.special_id(s))
+        .collect();
+    (0..tokenizer.vocab_size() as u32)
+        .map(|id| {
+            if specials.contains(&id) {
+                Vec::new()
+            } else {
+                tokenizer.token_bytes(id)
+            }
+        })
+        .collect()
 }
 
 fn parse_templates(intents: &[IntentInfo]) -> Result<Vec<(String, Template)>, String> {
@@ -732,11 +989,13 @@ fn parse_templates(intents: &[IntentInfo]) -> Result<Vec<(String, Template)>, St
 impl GptPredictor {
     pub fn new(model: Gpt, meta: GptMeta, tokenizer: Bpe) -> Result<Self, String> {
         let templates = parse_templates(&meta.intents)?;
+        let token_bytes = token_table(&tokenizer);
         Ok(GptPredictor {
             model,
             meta,
             tokenizer,
             templates,
+            token_bytes,
         })
     }
 
@@ -850,6 +1109,7 @@ impl GptPredictor {
             meta: self.meta.clone(),
             tokenizer: self.tokenizer.clone(),
             templates: self.templates.clone(),
+            token_bytes: self.token_bytes.clone(),
         }
     }
 
@@ -897,13 +1157,23 @@ impl GptPredictor {
     ) -> (String, Generated) {
         let ids = self.tokenizer.encode(prompt);
         let stop = self.tokenizer.special_id(bpe::END).unwrap_or(0);
-        let generated = generate_with(
+        let special = |name| self.tokenizer.special_id(name).unwrap_or(u32::MAX);
+        let copy = CopyGuide::new(
+            &self.token_bytes,
+            current_request(prompt),
+            &self.meta.words,
+            special(bpe::CMD),
+            special(bpe::CMD_END),
+            sampling.copy_boost,
+        );
+        let generated = generate_guided(
             &self.model,
             &self.meta.config,
             &ids,
             stop,
             MAX_NEW_TOKENS,
             sampling,
+            &|so_far, p| copy.apply(so_far, p),
             &mut |so_far| {
                 let text = self.tokenizer.decode(&so_far.ids);
                 text.ends_with('\u{fffd}') || on_text(&text)
@@ -1092,14 +1362,27 @@ impl GptPredictor {
     }
 
     pub fn predict(&self, request: &str, threshold: f32) -> Prediction {
-        let (reply, confidence) = self.reply(request, &Sampling::default());
+        self.predict_with(request, threshold, &Sampling::default())
+    }
+
+    pub fn predict_with(&self, request: &str, threshold: f32, sampling: &Sampling) -> Prediction {
+        let (reply, confidence) = self.reply(request, sampling);
         self.to_prediction(request, &reply, confidence, threshold)
     }
 
     pub fn predict_examples(&self, examples: &[Example]) -> Vec<Prediction> {
+        self.predict_examples_with(examples, &Sampling::default())
+    }
+
+    /// `predict_examples` with other sampling (`intent eval-gpt --copy-boost B`).
+    pub fn predict_examples_with(
+        &self,
+        examples: &[Example],
+        sampling: &Sampling,
+    ) -> Vec<Prediction> {
         examples
             .iter()
-            .map(|e| self.predict(&e.text, 0.0))
+            .map(|e| self.predict_with(&e.text, 0.0, sampling))
             .collect()
     }
 }
@@ -1222,6 +1505,122 @@ mod tests {
         }
     }
 
+    /// A made-up vocabulary for the copy guide: ids 0/1 are <|cmd|> and <|/cmd|> (empty).
+    fn copy_vocab() -> Vec<Vec<u8>> {
+        [
+            "", "", "ls", " -la", " Bre", "ag", "roum", "ea", ".", "go", " Z", " src", "Bre", " ",
+        ]
+        .iter()
+        .map(|t| t.as_bytes().to_vec())
+        .collect()
+    }
+
+    #[test]
+    fn test_copy_guide_spells_request_words() {
+        let vocab = copy_vocab();
+        let guide = CopyGuide::new(&vocab, "same thing but with Breagroumea.go", &[], 0, 1, 2.0);
+        // Outside a command: nothing is boosted.
+        assert!(guide.candidates(&[2]).is_empty());
+        assert!(guide.candidates(&[0, 2, 1]).is_empty());
+        // After `ls -la`: a new word may start with " Bre" (in the request), not " Z" or " src".
+        assert_eq!(guide.candidates(&[0, 2, 3]), [4]);
+        // After " Bre": "ag" continues "Breag…"; "roum" does not ("Breroum" is no word).
+        assert_eq!(guide.candidates(&[0, 2, 3, 4]), [5]);
+        // Deeper in: "Breagroum" + "ea", then "." then "go".
+        assert_eq!(guide.candidates(&[0, 2, 3, 4, 5, 6]), [7]);
+        assert_eq!(guide.candidates(&[0, 2, 3, 4, 5, 6, 7]), [8]);
+        assert_eq!(guide.candidates(&[0, 2, 3, 4, 5, 6, 7, 8]), [9]);
+        // A word gone wrong ("Z…") is not continued into a request word: only a new word,
+        // after a space, may be boosted.
+        let after_z = guide.candidates(&[0, 2, 3, 10]);
+        assert!(
+            after_z.iter().all(|&t| vocab[t].first() == Some(&b' ')),
+            "{after_z:?}"
+        );
+        // After a quote a word starts without a space: `ls "` may go on with "Bre" (id 12).
+        let mut quoting = vocab.clone();
+        quoting.push(b" \"".to_vec()); // id 14
+        let quoted = CopyGuide::new(&quoting, "find \"Breagroumea\" in src", &[], 0, 1, 2.0);
+        assert!(quoted.candidates(&[0, 2, 14]).contains(&12));
+        assert!(!guide.candidates(&[0, 2, 14]).contains(&12));
+    }
+
+    #[test]
+    fn test_copy_guide_copies_names_not_plain_words() {
+        let vocab = copy_vocab();
+        let known = ["in".to_string(), "list".to_string(), "src".to_string()];
+        // "src" is a plain word here: nothing in the request is a name.
+        let plain = CopyGuide::new(&vocab, "list src", &known, 0, 1, 2.0);
+        assert!(plain.candidates(&[0, 2, 3]).is_empty());
+        // Case and punctuation do not hide a plain word ("Src?"); a name stays one.
+        let named = CopyGuide::new(&vocab, "list Src? in Breagroumea.go", &known, 0, 1, 2.0);
+        assert_eq!(named.candidates(&[0, 2, 3]), [4]);
+    }
+
+    #[test]
+    fn test_copy_lock_finishes_names_exactly() {
+        let vocab = copy_vocab();
+        let guide = CopyGuide::new(&vocab, "repeat that for Breagroumea.go?", &[], 0, 1, 2.0);
+        // Halfway through "Breagroumea.go": only "ag" may follow " Bre" (not <|/cmd|>, not " Z").
+        let allowed = guide.lock(&[0, 2, 3, 4]).unwrap();
+        let ids: Vec<usize> = (0..vocab.len()).filter(|&i| allowed[i]).collect();
+        assert_eq!(ids, [5]);
+        let mut p = vec![0.0f32; vocab.len()];
+        p[1] = 0.9; // the model wants to stop at "Bre"
+        p[5] = 0.1;
+        guide.apply(&[0, 2, 3, 4], &mut p);
+        assert!((p[5] - 1.0).abs() < 1e-6, "{p:?}");
+        // The whole name written (without the sentence's "?"): only the end of the word.
+        let whole = [0, 2, 3, 4, 5, 6, 7, 8, 9];
+        let allowed = guide.lock(&whole).unwrap();
+        assert!(allowed[1] && allowed[13], "<|/cmd|> and a space may follow");
+        assert!(!allowed[5] && !allowed[8], "the name may not go on");
+        // The program and options are never locked; outside a command, nothing is.
+        let cat = CopyGuide::new(&vocab, "show lsx.txt", &[], 0, 1, 2.0);
+        assert!(cat.lock(&[0, 2]).is_none());
+        assert!(guide.lock(&[0, 2, 3]).is_none());
+        assert!(guide.lock(&[2, 3, 4]).is_none());
+        // A lock that would leave nothing (the model gave the name no chance) is not applied.
+        let mut q = vec![0.0f32; vocab.len()];
+        q[1] = 1.0;
+        guide.apply(&[0, 2, 3, 4], &mut q);
+        assert_eq!(q[1], 1.0);
+    }
+
+    #[test]
+    fn test_copy_guide_boost_and_renormalise() {
+        let vocab = copy_vocab();
+        let guide = CopyGuide::new(&vocab, "with Breagroumea.go", &[], 0, 1, 2.0);
+        let mut p = vec![0.0f32; vocab.len()];
+        p[10] = 0.5; // " Z": the model's favourite
+        p[4] = 0.2; // " Bre": in the request
+        p[11] = 0.3;
+        guide.apply(&[0, 2, 3], &mut p);
+        assert!((p.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+        assert!(p[4] > p[10], "the request word wins the near tie: {p:?}");
+        // A token the model is sure of is not overruled.
+        let mut sure = vec![0.0f32; vocab.len()];
+        sure[3] = 0.97;
+        sure[4] = 0.03;
+        guide.apply(&[0, 2], &mut sure);
+        assert!(sure[3] > sure[4], "{sure:?}");
+        // Boost 0 changes nothing.
+        let off = CopyGuide::new(&vocab, "with Breagroumea.go", &[], 0, 1, 0.0);
+        let mut q = vec![0.0f32; vocab.len()];
+        q[10] = 0.5;
+        q[4] = 0.5;
+        off.apply(&[0, 2, 3], &mut q);
+        assert_eq!((q[10], q[4]), (0.5, 0.5));
+    }
+
+    #[test]
+    fn test_current_request_is_the_last_turn() {
+        let prompt = "<|user|>show the files in src<|cyore|><|cmd|>ls -la src<|/cmd|><|end|>\
+                      <|user|>try docs instead<|cyore|>";
+        assert_eq!(current_request(prompt), "try docs instead");
+        assert_eq!(current_request("<|user|>who am i<|cyore|>"), "who am i");
+    }
+
     #[test]
     fn test_sampling_is_seeded() {
         let p = [0.1f32, 0.2, 0.3, 0.4];
@@ -1229,6 +1628,7 @@ mod tests {
             temperature: 1.0,
             top_k: 0,
             seed: 1,
+            copy_boost: 0.0,
         };
         let draw = |seed| {
             let mut rng = Rng::new(seed);

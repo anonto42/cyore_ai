@@ -105,6 +105,38 @@ is the yardstick the joint model is compared against.
    threshold ("not sure", with the top 3 guesses), or if a required slot was not found.
    Otherwise the template is filled in.
 
+## Copying names: the copy guide (improve-name-copying)
+
+The GPT nearly always picks the right command and then often garbles a name it has never seen:
+"same thing but with Breagroumea.go" gave `readelf -h Zagrea.go`. On dev, 101 of the 216
+single-request command misses were a wrong name. A 2.4M-weight model cannot copy reliably, so
+decoding helps it (`CopyGuide` in `gpt.rs`), without touching the weights:
+
+1. **Boost.** Inside a command, tokens that start or continue a *name* in the current request
+   are made e^B times more likely (B = `COPY_BOOST` = 6). A name is a request word that is not
+   one of the plain training words (`meta.words`): "lib.rs" in "open up lib.rs so I can read
+   it", not "so". Earlier turns are never copied from.
+2. **Lock.** Once a name is being copied it is copied to the letter: halfway through, only
+   tokens that go on spelling it may follow; once it is whole, only the end of the word. The
+   program name and options are never locked.
+
+Development set, Rust + conversations model, int8 (`intent eval-gpt --set dev --q8
+--copy-boost B`):
+
+| | intent | command | unknown P / R | follow-ups | chains |
+|---|---|---|---|---|---|
+| no guide (B = 0) | 77.1% | 55.2% | 43.9% / 58.1% | 2.0% | 26.2% |
+| boost only, all request words, B = 2 | | 55.8% | | | |
+| boost only, names, B = 6 | 77.9% | 59.0% | 50.0% / 58.1% | 27.3% | 27.9% |
+| boost + lock, B = 4 | 77.9% | 71.7% | 54.5% / 58.1% | 48.0% | 37.7% |
+| **boost + lock, B = 6 (Cyore)** | **78.3%** | **73.8%** | 55.9% / 61.3% | 48.0% | 37.7% |
+| boost + lock, B = 8 | 76.5% | 72.9% | 46.3% / 61.3% | 46.0% | 34.4% |
+
+Follow-ups and chains are the dev conversations (`eval-gpt` scores them and prints misses):
+the conversation is given to the model even though Cyore does not, to measure whether it could.
+Chains (37.7%) stay far below single requests (73.8%): earlier turns still throw the model off,
+so the model's `meta.json` says `turns: false` and Cyore gives it the request alone.
+
 ## Three kinds of held-out data
 
 | Set | Source | Used for |
