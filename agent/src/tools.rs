@@ -2263,7 +2263,7 @@ impl Interpreter for GptInterpreter {
             turns: seen,
             tokens,
             context,
-            trained: self.predictor.meta().turns,
+            trained: self.predictor.uses_turns(),
         })
     }
     fn can_explain(&self) -> bool {
@@ -2381,9 +2381,9 @@ impl Tool for ModelTool {
         let turns = memory.model_turns();
         let used = self.interpreter.context_use(&turns, "")?;
         Some(if !used.trained {
-            "The model sees only the current request: its conversation memory is off (its \
-             `meta.json` says `turns: false`) until it passes the conversation check. The \
-             conversation is still saved, and `/resume` still works."
+            "The model sees only the current request: its conversation memory is off until it \
+             passes the conversation check (`intent eval-gpt`). The conversation is still \
+             saved, and `/resume` still works."
                 .to_string()
         } else {
             format!(

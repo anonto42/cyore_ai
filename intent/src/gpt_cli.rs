@@ -756,10 +756,10 @@ fn eval(o: &Options) -> Result<(), GptFailure> {
         "Conversations: follow-ups {follow_ok}/{follow} ({:.1}%) right, chains {chain_ok}/{chain} ({:.1}%) right{}",
         pct(follow_ok, follow),
         pct(chain_ok, chain),
-        if predictor.meta().turns {
+        if predictor.uses_turns() {
             ""
         } else {
-            " (this model's meta says turns: false; Cyore does not give it earlier turns)"
+            " (Cyore does not give this model earlier turns: CONVERSATION_CONTEXT or its meta)"
         }
     );
     for m in misses {

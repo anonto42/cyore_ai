@@ -484,6 +484,13 @@ pub struct Sampling {
     pub copy_boost: f32,
 }
 
+/// Give a conversation-trained model the earlier turns? Off (improve-name-copying): on the dev
+/// conversations, a request after an unrelated turn was right 37.7% of the time against 73.8%
+/// alone, so earlier turns still do more harm than good. Turn on when `intent eval-gpt` shows
+/// chains close to single requests. A release trains its own model, so this is in code, not in
+/// one model's meta.json.
+pub const CONVERSATION_CONTEXT: bool = false;
+
 /// The copy boost Cyore uses, chosen on the development set (improve-name-copying).
 pub const COPY_BOOST: f32 = 6.0;
 
@@ -1206,11 +1213,17 @@ impl GptPredictor {
         self.reply_to_prompt(&request_prompt(request), sampling, on_reply)
     }
 
+    /// Is this model given the earlier turns? Only when it was trained on conversations and
+    /// `CONVERSATION_CONTEXT` is on.
+    pub fn uses_turns(&self) -> bool {
+        CONVERSATION_CONTEXT && self.meta.turns
+    }
+
     /// The prompt this model gets for `request` after the earlier `turns`, and how many turns
     /// it holds: the newest turns that fit in half the context (the other half is room for the
-    /// answer), or the request alone for a model trained without conversations.
+    /// answer), or the request alone (`uses_turns`).
     pub fn context_prompt(&self, turns: &[Turn], request: &str) -> (String, usize) {
-        if !self.meta.turns || turns.is_empty() {
+        if !self.uses_turns() || turns.is_empty() {
             return (request_prompt(request), 0);
         }
         conversation_prompt(

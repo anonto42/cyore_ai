@@ -53,6 +53,13 @@ pub fn correct(text: &str, known: &[String]) -> (String, Vec<Fix>) {
 /// The one known word that is a single edit away from `word`; `None` if there are none or
 /// several (then guessing could be wrong).
 fn unique_neighbour<'k>(word: &str, known: &'k [String]) -> Option<&'k str> {
+    // A plural or singular of a known word is a real word, not a typo, and often a name:
+    // "make a folder called projects" must not become "project" (the copy guide in the model
+    // then no longer sees "projects" as a name, and the command got a cut-off "pro").
+    let plural_of_known = |w: &str| known.binary_search_by(|k| k.as_str().cmp(w)).is_ok();
+    if word.strip_suffix('s').is_some_and(plural_of_known) || plural_of_known(&format!("{word}s")) {
+        return None;
+    }
     // Typos almost never change the first letter, and requiring it keeps real words apart
     // ("ending" is not "pending").
     let first = word.chars().next()?;
@@ -210,6 +217,18 @@ mod tests {
                 100.0 * fixed as f64 / rows.len() as f64
             );
         }
+    }
+
+    #[test]
+    fn test_plurals_are_not_typos() {
+        let known = vocab(&["project", "commands", "folder"]);
+        // "projects" is "project" + s, "command" is "commands" - s: both real words.
+        assert_eq!(correct("make projects", &known).1, []);
+        assert_eq!(correct("list command", &known).1, []);
+        // A real typo is still corrected.
+        let (text, fixes) = correct("show comands", &known);
+        assert_eq!(text, "show commands");
+        assert_eq!(fixes.len(), 1);
     }
 
     #[test]
