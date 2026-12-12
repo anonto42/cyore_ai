@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-12
+
 ### Added
 - Find files by type: "find all pdf files in Downloads" → `find Downloads -name *.pdf` (new
   `find_by_type` intent; templates allow a slot after fixed text, `*.{ext}`). Compressing or
@@ -478,7 +480,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/anonto42/cyore_ai/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/anonto42/cyore_ai/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/anonto42/cyore_ai/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/anonto42/cyore_ai/compare/v0.9.0...v0.10.0
