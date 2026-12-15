@@ -5,6 +5,24 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- A router in front of the GPT (add-router-brains). The joint intent + slot model is back as the
+  **router**: it reads every request first and, when it is sure and found every value, writes
+  the command from the catalog's template itself, so the GPT is not asked. Everything else
+  (unsure, unsupported, a missing value, words, plans, explanations) still goes to the GPT.
+  Dev (int8): router 92.8% intent / 89.0% command, GPT 78.5% / 73.7%, routed pair 91.1% / 88.4%;
+  the router answers 84% of requests itself. The router trains in about 30 seconds, against
+  hours for the GPT, and adds 132 KB to `cyore`.
+- `intent train-router|eval-router|predict-router|quantize-router|eval-routed`;
+  `make router-train|router-eval|router-quantize|router-routed`.
+- `cyore --brain auto|router|gpt` (default `auto`, routed) and `--router DIR`.
+- `make release GPT=0` with no GPT builds a router-only `cyore` (3.6 MiB) without GPT training.
+
+### Changed
+- `make release` and the release workflow train the router (once per release) next to the GPT;
+  every platform build embeds both.
+- `intent train|eval|predict|quantize` now point to the `*-router` commands.
+
 ## [0.12.0] - 2026-12-12
 
 ### Added

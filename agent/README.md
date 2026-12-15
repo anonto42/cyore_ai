@@ -67,7 +67,7 @@ apply:
 │ ✻ Cyore v0.7.0                               │
 │   Type plain English or a command.           │
 │                                              │
-│   brain: joint model, embedded int8 (101 KB) │
+│   brain: router + GPT, embedded int8         │
 │   cwd:   ~/Code/Ananto/cyore-ai              │
 │                                              │
 │   Nothing runs until you answer y.           │
@@ -132,10 +132,10 @@ apply:
   `✻ Working… (Ns · esc to stop)` until output arrives, and **Esc stops** a running process;
   output over 12 lines folded to 10 and `… +N lines (ctrl+o or /output to see all)` (**Ctrl-O** on an empty line shows it all); **colour-highlighted
   commands** (program, options, values) and **Markdown research reports** (headings, bullets,
-  emphasis); slash commands `/help /status /brain /theme /clear /history /output /shortcuts /update /exit`
+  emphasis); slash commands `/help /status /theme /clear /history /output /shortcuts /update /exit`
   with a **live menu** under the box and **Tab completion** as you type `/`; a rounded input box
-  with `? for shortcuts` and the folder and branch in the footer. `/brain joint|transformer`
-  switches the model without restarting; `/theme <name>` changes the accent colour (cyan, green,
+  with `? for shortcuts` and the folder and branch in the footer (`cyore --brain` picks the
+  brains at start); `/theme <name>` changes the accent colour (cyan, green,
   blue, magenta, yellow, red). Piped input keeps plain lines and the one-line question. Cyore
   keeps its own name and colours.
 - **Full-screen viewport** (add-fullscreen-viewport, `screen.rs` + `frame.rs`, at a terminal on
@@ -706,53 +706,62 @@ Each Windows program is allowed only in exactly these read-only forms (`ipconfig
 `route delete` or `certutil -urlcache` are refused). Tested in Windows mode on Linux; not run on a
 real Windows machine here.
 
-## Two brains (`--brain`)
+## Two brains: a router and a GPT (`--brain`)
 
-Cyore can read requests with either of its own models; no outside AI, no internet:
+Cyore has two of its own models; no outside AI, no internet (add-router-brains):
 
-| `--brain` | Model | Test intent / command | Out-of-scope recall (test) |
-|---|---|---|---|
-| `transformer` (default) | tiny seq2seq transformer: writes the command template, a tag head fills the values | 65.7% / 66.9% (one seed) | 50% |
-| `joint` | embedding → BiGRU → intent + slot heads | 68.7% / 66.3% | 67% |
-| default pair: transformer, then joint | the joint model answers when the transformer cannot make a command | 67.5% / 67.5% | |
+- the **router** (embedding → BiGRU → intent + slot heads, 132 KB int8) reads every request
+  first. When it is sure which command is meant and found every value it needs, it fills the
+  catalog's template itself, copying names exactly as typed. It trains in about 30 seconds.
+- the **GPT** (a tiny decoder-only transformer, 2.3 MB int8) gets everything else: requests the
+  router is unsure of or reads as unsupported, questions to answer in words, plans, and
+  questions about the last output. It takes hours to train.
 
 ```text
-$ cyore --dry-run show the files in Projects
-  $ ls -la Projects        (list_files, confidence 0.98)
+$ cyore --dry-run what files are in Downloads
+● Shell(ls -la Downloads)
+  Lists the files in a folder · list_files, confidence 0.96        ← the router; the GPT is not asked
 ```
 
-Each wins some requests the other misses, so Cyore uses both (add-brain-fallback): the chosen
-brain reads first, and if it cannot make a command (unsure, or a value missing), the other one
-is asked; the reason then says "answered by the joint model". A clear "not supported" from the
-first brain is never overruled. On development data the pair beats either brain (intent 95.2%,
-right command 92.3%, a command for 90.5% of requests vs 87.5%). Example: the transformer finds
-no search word in "search for TODO in src"; the joint model answers `grep -rn TODO src`.
-`--brain joint` makes the joint model read first. With `--model DIR` only that model is used. Both are built into the single file; the
-safety layer and the `y` are the same for both.
+Development set (483 hand-written requests, int8, threshold 0.7; `make router-routed`):
+
+| | Intent | Command | ms per request |
+|---|---|---|---|
+| router alone (`--brain router`) | 92.8% | 89.0% | 2.1 |
+| GPT alone (`--brain gpt`) | 78.5% | 73.7% | 11.2 |
+| routed pair (`--brain auto`, the default) | 91.1% | 88.4% | 3.9 |
+
+The router answered 84% of the requests itself. On commands the router alone scores a little
+higher than the pair: for the 16% it passes on, its own unsure guess is right more often than
+the GPT. The pair is the default anyway, because only the GPT answers in words, plans and
+explains output; with the router alone an unsure request gets "could you rephrase?".
+
+`--router DIR` and `--model DIR` load the router and the GPT from directories. The safety layer
+and the `y` are the same for both brains.
 
 ## One file (Stage 4)
 
-`make release` builds `./target/dist/cyore` with the int8 model built in. `build.rs` copies
-`data/models/intent/model-q8.bpk` and `meta.json` into the build, and `src/embedded.rs` loads
-them with `include_bytes!` and Burn's zero-copy `BurnpackStore::from_static`. Copy that one file
-anywhere and it works. The banner and `--help` say which model is in use:
+`make release` builds `./target/dist/cyore` with both int8 brains built in. `build.rs` copies
+`data/models/router/{model-q8.bpk,meta.json}` and `data/models/gpt/{model-q8.bpk,meta.json,tokenizer.json}`
+into the build (`CYORE_ROUTER_DIR`, `CYORE_GPT_DIR` pick other directories), and
+`src/embedded.rs` loads them with `include_bytes!` and Burn's zero-copy
+`BurnpackStore::from_static`. Each brain is optional: a brain that was not trained is left out,
+and `cyore` then looks for it in its directory on disk, or goes without it. `--help` says what is
+built in:
 
 ```text
 $ ./target/dist/cyore --help | tail -1
-This build uses: embedded int8 model (101 KB)
+Built in: router, embedded int8 (132 KB), then GPT, embedded int8 (2335 KB) when the router is unsure
 ```
 
-Which model is used: `--model DIR` first, otherwise the embedded model, otherwise
-`data/models/intent` on disk. Without a trained model at build time, `build.rs` embeds nothing
-and the build still succeeds (fresh clones, CI tests). `CYORE_MODEL_DIR` picks another model
-directory to embed.
+`make release GPT=0` on a checkout without a GPT builds a router-only `cyore` in about a minute.
 
 | | Size | Peak RAM | One request |
 |---|---|---|---|
-| `./target/dist/cyore` (`opt-level = "z"`), both brains embedded | 3.21 MiB | 10.8 MiB | 8 ms |
-| `./target/release/cyore` (`opt-level = 3`) | 5.21 MiB | 10.8 MiB | 8 ms |
-| static ARM64 (`make cross-arm64`) | 2.63 MiB | | |
+| `./target/dist/cyore`, router + GPT | 5.88 MiB | ≤ 13.3 MiB | 17 ms (router), 48 ms (GPT asked) |
+| `./target/dist/cyore`, router only | 3.57 MiB | ≤ 13.3 MiB | 14 ms |
 
+(Measured 2026-12-15 on a laptop, whole process including start-up, one dry-run request.)
 The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 ## Limits

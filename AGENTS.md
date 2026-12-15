@@ -26,14 +26,17 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 80 safe
   command intents (14 Kali-style inspection/recon tools: add-inspection-tools, add-searchsploit) + `about_cyore` (questions about Cyore, answered with its help) + `web_research` ("research X", "how do I use X …", answered with a Wikipedia report: add-web-research) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
-- **`intent/`** (Stage 2): Cyore's one model (use-gpt-only), a tiny decoder-only GPT trained
-  from scratch on Burn 0.22.1 (`flex` CPU backend) with its own byte-level BPE tokenizer
+- **`intent/`** (Stage 2): Cyore's two models on Burn 0.22.1 (`flex` CPU backend)
+  (add-router-brains). The **router** (`router/`: the joint BiGRU intent + slot model, back from
+  use-gpt-only's removal; `intent train-router|eval-router|predict-router|quantize-router|eval-routed`,
+  model in `data/models/router/`, ~30 s training) reads every request first and fills the
+  template itself when confident (`router::predict::router_answers`). The **tiny GPT**
   (`bpe.rs`, `gpt.rs`, `gpt_train.rs`; `intent train-gpt|eval-gpt|predict-gpt|chat-gpt|quantize-gpt`,
-  model in `data/models/gpt/`, corpus from `make gpt-data`). It writes commands, answers in
-  words, plans several steps and explains output. The joint BiGRU model and the seq2seq
-  transformer it replaced are history in intent/README.md (test intent 68.7% / 65.7%).
+  model in `data/models/gpt/`, corpus from `make gpt-data`, hours of training) gets what the
+  router passes on, answers in words, plans several steps and explains output. The seq2seq
+  transformer is history in intent/README.md.
 - **`agent/`** (Stage 3, done): the `cyore` binary. Perceive → decide → act → observe loop over
-  the GPT; `safety.rs` is the single choke point (allowlist, blocklist, option
+  the routed brains (`RoutedInterpreter`: router, then GPT; `--brain auto|router|gpt`); `safety.rs` is the single choke point (allowlist, blocklist, option
   injection, no shell); every command is shown and needs `y`. Tool trait, 20-entry memory,
   multi-step requests, dry run. `web` tool: Wikipedia search and page reading through the
   optional Lightpanda browser (`lightpanda` allowed only with `WEB_FLAGS` + one http(s) URL).
@@ -42,9 +45,9 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   Shell mode: agent-style screen (`ui.rs`), `cd`, typed commands run as typed (`CommandTool`, still checked
   and confirmed). User shortcuts (`teach`/`forget`/`shortcuts`, re-checked on use), learned tools (`learn <tool>` then `teach`: `skills.rs`, `skills.txt`; a learned program runs only in its taught forms, `safety::check_with`, `NEVER_LEARN`; `make release` trains on them), quoted values with spaces
   (`quoting.rs`, `ARG_SPACE`), Windows translation (`windows.rs`, read-only argument rules).
-- **Stage 4** (done, in `intent/` + `agent/`): `intent quantize-gpt` → int8 `model-q8.bpk`;
-  `agent/build.rs` embeds the int8 GPT in `cyore` (empty placeholder if absent, so fresh clones
-  build); `make release` → one-file `target/dist/cyore` (`dist` profile = `opt-level "z"`);
+- **Stage 4** (done, in `intent/` + `agent/`): `intent quantize-router|quantize-gpt` → int8
+  `model-q8.bpk`; `agent/build.rs` embeds the int8 router and GPT in `cyore`, each optional (empty
+  placeholder if absent, so fresh clones build; a router-only build needs no GPT training); `make release` → one-file `target/dist/cyore` (`dist` profile = `opt-level "z"`);
   `make cross-arm64` → static ARM64 via `rust-lld`. Install/update (add-easy-install): `install.sh` /
   `install.ps1` (release assets, version stamped by release.yml, SHA-256 checked, `~/.cyore/bin`),
   `cyore upgrade` / `--version` (`agent/src/upgrade.rs`), `make install`, `make test-install`.

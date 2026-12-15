@@ -1,6 +1,27 @@
 # Project Status & Design Decisions
 
-Last updated: 2026-12-07
+Last updated: 2026-12-15
+
+## add-router-brains (2026-12-15)
+
+- Owner's decision (2026-12-15): back to several models with a routing layer, partly reversing
+  use-gpt-only's "one brain". The joint BiGRU model is restored as the **router**
+  (`intent/src/router/`); the GPT stays as the specialist for words, plans, explanations and
+  whatever the router passes on. Rule: the router answers when it made a command
+  (`router_answers`: not `unknown`, confidence ≥ threshold, every required slot found).
+- Router training: 30.8 s on a laptop CPU (25,200 examples, 83 intents, vocabulary 867, kept
+  epoch 6 of 14, early stop). GPT for comparison: 198 min for 12 epochs.
+- Dev (483, int8, threshold 0.7, `make router-routed`): router 92.8% intent / 89.0% command /
+  98.4% slots, 2.1 ms; GPT 78.5% / 73.7% / 95.9%, 11.2 ms; routed pair 91.1% / 88.4% / 98.3%,
+  3.9 ms; the router answered 405/483 (83.9%). Miss recorded: the pair is below the router alone
+  on commands (the router's unsure guesses beat the GPT on the 16% passed on); kept as default
+  because only the GPT answers in words, plans and explains.
+- Found: the router is unsure of "list the files in src" (list_files 0.54 / list_by_time 0.20);
+  routed to the GPT, which gets it right. Data fix left for a dev-guided change.
+- int8 router 134 KB (28% of f32), identical dev scores. `cyore` dist: 5.88 MiB with both
+  brains (≤ 13.3 MiB peak RSS, 17 ms router / 48 ms GPT per request incl. start-up); 3.57 MiB
+  router-only.
+- NO test or human look taken (owner present for that).
 
 ## improve-topic-coverage (2026-12-07)
 

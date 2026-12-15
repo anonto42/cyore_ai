@@ -94,8 +94,8 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 - **Research graph**: `graph` writes your notebook as one self-contained interactive HTML file (nodes, edges between related notes, drag/zoom/pan, click to read) to open in a browser — no server, no network, the binary stays tiny.
 - **Deeper research & sessions**: every report ends with a **"Read more"** list of the article's most-referenced topics, so one page leads to the next (`research <topic>`). `session start <name>` groups what you `remember` into a research session — listed by `session`, drawn as one colour in the graph.
 - **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
-- **Two Brains**: the tiny seq2seq transformer reads requests by default; `cyore --brain joint` uses the BiGRU joint model instead. Both are Cyore's own models, built into the one file. Switch live with `/brain`.
-- **Agent-style shell**: colour-highlighted commands, Markdown research reports, a `/command` menu with Tab completion (`/help /status /brain /theme /clear /history /output /shortcuts /exit`), Ctrl-R to search earlier requests, and a working spinner — all plain text when piped.
+- **Two Brains, routed**: a fast **router** (BiGRU intent + slot model, trains in ~30 s) reads every request first and writes the command itself when it is sure; a **tiny GPT** (hours to train) gets the rest: unsure requests, answers in words, plans and explanations. Both are Cyore's own models, built into the one file; `cyore --brain router|gpt` uses one alone.
+- **Agent-style shell**: colour-highlighted commands, Markdown research reports, a `/command` menu with Tab completion (`/help /status /theme /clear /history /output /shortcuts /exit`), Ctrl-R to search earlier requests, and a working spinner — all plain text when piped.
 - **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
 
@@ -116,8 +116,9 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 | 1 | MNIST digit recogniser | `mnist/` | ✅ Done: 97.96% test accuracy after 10 epochs (784 → 128 → 10, seed 42) |
 | 1 | Architecture survey (dense, CNN, RNN, transformer) | — | 📖 Study notes in [docs/MODEL_SURVEY.md](docs/MODEL_SURVEY.md) |
 | 2 | Command dataset generator | `dataset/` | ✅ Done: 83 intents (80 commands incl. 14 Kali-style inspection/recon tools, `about_cyore`, `web_research`, `unknown`), 25,200 train / 483 dev / 269 test examples (seed 42) |
-| 2 | Burn intent classifier + slot model | `intent/` | 🚧 Built: test intent 68.7%, command 66.3% (`--brain joint`); the 70% target is missed again since `add-brain-fallback` (default pair 67.5%; it was met at v0.8.0 with 71.1%) |
-| 2 | Tiny seq2seq transformer | `intent/` | ✅ Built: encoder–decoder (d 64, 2+2 layers) writes command templates, slots filled by tagging; test intent 65.7%, command 66.9% (one seed); `cyore`'s default brain, with the joint model as fallback |
+| 2 | Router: Burn intent classifier + slot model | `intent/` | ✅ Back as the router (add-router-brains): dev intent 92.8%, command 89.0%, ~30 s training, 132 KB int8; answers 84% of dev requests itself (test not looked at yet) |
+| 2 | Tiny GPT | `intent/` | ✅ Built: decoder-only, own BPE tokenizer; dev intent 78.5%, command 73.7% (int8), ~3 h training; words, plans, explanations and what the router passes on. Routed pair: dev 91.1% / 88.4% |
+| 2 | Tiny seq2seq transformer | — | Removed (use-gpt-only); history in intent/README.md |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, agent-style screen, typed commands, `cd`, live output, line editing, help topics; 3.21 MiB, 10.8 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
 | 3 | Recon tools: scans, whois, map and dork links | `agent/` | ✅ Done: port scan, device discovery and whois built in (std only, +29 KB, no nmap needed); scans limited to loopback/private networks; map/dork print links only |
@@ -308,15 +309,14 @@ All targets act on `CRATE` (default: `mnist`). Override it with `make <target> C
 | `make mnist-data` | Downloads and unpacks the MNIST dataset into `data/mnist/` |
 | `make mnist` | Trains the MNIST classifier (release); pass options via `ARGS="..."` |
 | `make commands-data` | Generates the Stage 2 command dataset into `data/commands/` |
-| `make intent-train` | Trains the intent + slot model into `data/models/intent/` |
-| `make intent-eval` | Evaluates the model on the hand-written test set (`ARGS="--set dev"` for dev) |
-| `make intent-predict` | Turns one request into a command: `ARGS="show me the files"` |
+| `make router-train` | Trains the router (intent + slot model) into `data/models/router/` in about 30 s |
+| `make router-eval` | Scores the router on the development set |
+| `make router-quantize` | Writes the router's int8 copy and compares it with f32 |
+| `make router-routed` | Router alone, GPT alone and the routed pair side by side (dev, int8) |
+| `make gpt-train` | Trains the tiny GPT into `data/models/gpt/` (hours) |
 | `make agent` | Builds the `cyore` agent: `./target/release/cyore` |
 | `make agent-run` | Runs `cyore`; one request via `ARGS="..."`, otherwise interactive |
-| `make intent-quantize` | Writes the int8 copy of the model (`model-q8.bpk`) and compares its accuracy with f32 |
-| `make seq2seq-train` | Trains the tiny seq2seq transformer (`data/models/seq2seq/`), used by `cyore --brain transformer` |
-| `make seq2seq-quantize` | Writes the int8 copy of the transformer, which `make release` embeds in `cyore` |
-| `make release` | Dataset → train → int8 → single-file `./target/dist/cyore` with the model built in |
+| `make release` | Dataset → train → int8 → single-file `./target/dist/cyore` with both brains built in (`GPT=0`: keep the GPT, or router-only when there is none) |
 | `make cross-arm64` | Cross-compiles a static Linux ARM64 `cyore` with Rust's own linker |
 | `make docker-build` | Builds the container image for `CRATE` |
 | `make docker-run` | Runs the container image for `CRATE` |

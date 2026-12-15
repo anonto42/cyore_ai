@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-routed gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -33,8 +33,12 @@ help:
 	@printf '%s\n' '  make mnist-data    Download and unpack the MNIST dataset into data/mnist/'
 	@printf '%s\n' '  make mnist         Train the MNIST classifier (release); pass options via ARGS="..."'
 	@printf '%s\n' '  make commands-data Generate the Stage 2 command dataset into data/commands/ (+ learned tools: SKILLS=file)'
+	@printf '%s\n' '  make router-train    Train the router, the fast model that reads every request first (seconds)'
+	@printf '%s\n' '  make router-eval     Score the router on the development set'
+	@printf '%s\n' '  make router-quantize Write the int8 copy of the router and compare it with f32'
+	@printf '%s\n' '  make router-routed   Score router, GPT and the routed pair side by side (dev, int8)'
 	@printf '%s\n' '  make gpt-data        Write the GPT corpus (chat transcripts) into data/gpt/'
-	@printf '%s\n' '  make gpt-train       Train the tiny GPT, the only model in cyore (hours on a laptop CPU)'
+	@printf '%s\n' '  make gpt-train       Train the tiny GPT, for words, plans and unsure requests (hours on a laptop CPU)'
 	@printf '%s\n' '  make gpt-resume      Continue a stopped GPT training from its last finished epoch'
 	@printf '%s\n' '  make gpt-eval        Score the GPT on the development set (commands, perplexity, explanations)'
 	@printf '%s\n' '  make gpt-quantize    Write the int8 copy of the GPT and compare it with f32'
@@ -43,9 +47,10 @@ help:
 	@printf '%s\n' '  make human-add      Add your own requests to dataset/human_test.txt, guided'
 	@printf '%s\n' '  make agent         Build the cyore agent (release): ./target/release/cyore'
 	@printf '%s\n' '  make agent-run     Run cyore; one request via ARGS="show me the files", else interactive'
-	@printf '%s\n' '  make release       Dataset → train → int8 → one-file ./target/dist/cyore, model built in'
-	@printf '%s\n' '                     (the GPT is fine-tuned when its corpus changed, e.g. after teach;'
-	@printf '%s\n' '                     GPT=1 trains it from scratch, GPT=0 keeps it)'
+	@printf '%s\n' '  make release       Dataset → train → int8 → one-file ./target/dist/cyore, models built in'
+	@printf '%s\n' '                     (the router is always retrained: seconds; the GPT is fine-tuned when'
+	@printf '%s\n' '                     its corpus changed, e.g. after teach; GPT=1 trains it from scratch,'
+	@printf '%s\n' '                     GPT=0 keeps it, or builds router-only when there is none)'
 	@printf '%s\n' '  make cross-arm64   Cross-compile a static Linux ARM64 cyore (e.g. Raspberry Pi)'
 	@printf '%s\n' '  make docker-build  Build the container image for CRATE'
 	@printf '%s\n' '  make docker-run    Run the container image for CRATE'
@@ -122,6 +127,21 @@ install:
 commands-data:
 	@$(CARGO) run --release -q -p dataset -- $(if $(SKILLS),--skills $(SKILLS)) $(ARGS)
 
+# The router (add-router-brains): the joint intent + slot model that reads every request first.
+# Trains in seconds on the CPU, so `make release` always retrains it.
+router-train:
+	@$(CARGO) run --release -q -p intent -- train-router $(ARGS)
+
+router-eval:
+	@$(CARGO) run --release -q -p intent -- eval-router $(ARGS)
+
+router-quantize:
+	@$(CARGO) run --release -q -p intent -- quantize-router $(ARGS)
+
+# Router alone, GPT alone and the routed pair, as cyore uses them (needs both trained).
+router-routed:
+	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- eval-routed --q8 $(ARGS)
+
 # The tiny GPT (add-tiny-gpt). Training uses Burn's multi-threaded kernels (--features fast-train);
 # the cyore binary is built without them.
 GPT_FEATURES := --features fast-train
@@ -187,9 +207,11 @@ agent:
 agent-run:
 	@$(CARGO) run --release -q -p agent -- $(ARGS)
 
-# Stage 4: everything from scratch into one file. The build script embeds the int8 GPT.
-# commands-data first: the GPT corpus is made from the command dataset (and your learned tools).
+# Stage 4: everything from scratch into one file. The build script embeds the int8 router and GPT.
+# commands-data first: both models learn from the command dataset (and your learned tools).
 release: commands-data
+	@$(CARGO) run --release -q -p intent -- train-router
+	@$(CARGO) run --release -q -p intent -- quantize-router
 	@$(MAKE) --no-print-directory gpt-release
 	@$(CARGO) build --profile dist -p agent
 	@printf 'Single-file binary: ./target/dist/cyore (%s bytes)\n' "$$(wc -c < target/dist/cyore)"

@@ -25,13 +25,15 @@ When starting any new task, bug fix, or feature in this repository, follow these
      `grammar.rs` (phrasing grammar), `template.rs` (command templates), `tokenize.rs` (the shared
      tokenization rule), `validate.rs` (catalog checks), `generate.rs` (examples, JSON types),
      `lib.rs` (exports `tokenize` + `template` for other crates), `random.rs`, `main.rs` (CLI, atomic writes). Output: git-ignored `data/commands/`.
-   - `intent/src/` (one model, the tiny GPT: use-gpt-only): `bpe.rs` (byte-level BPE tokenizer),
+   - `intent/src/` (two models, add-router-brains): `router/` (the joint intent + slot model:
+     `model.rs`, `ngrams.rs`, `vocab.rs`, `batch.rs`, `train.rs`, `store.rs`, `predict.rs` with
+     `decode` and the routing rule `router_answers`; CLI in `router_cli.rs`, model in
+     `data/models/router/`), and the tiny GPT: `bpe.rs` (byte-level BPE tokenizer),
      `gpt.rs` (model, masked loss, cached generation, reply parsing, int8, `GptPredictor`, word
      list for typo correction), `gpt_train.rs` (AdamW, warmup + cosine, token batches, best
      epoch by dev loss), `gpt_cli.rs` (`train-gpt|eval-gpt|predict-gpt|chat-gpt|quantize-gpt`),
      `data.rs`, `metrics.rs`, `predict.rs` (the shared `Prediction` type only), `main.rs`.
-     The joint BiGRU model and the seq2seq transformer were removed (their history is in
-     intent/README.md and git). Burn 0.22 API: `Tensor<D>` has no backend parameter;
+     The seq2seq transformer was removed (history in intent/README.md and git). Burn 0.22 API: `Tensor<D>` has no backend parameter;
      `Device::flex()` (+ `.autodiff()` for training); `--features fast-train` for multi-threaded
      training. Corpus: `dataset/src/gpt/` (`gpt-corpus` → `data/gpt/`); `names.rs` makes up names
      so the GPT learns to copy them. Output: `data/models/gpt/`. Never tune on `test.jsonl`;
@@ -39,10 +41,11 @@ When starting any new task, bug fix, or feature in this repository, follow these
    - `agent/src/`: `safety.rs` (`check` → `CheckedCommand`, the only runnable type; allowlist,
      blocklist, option injection, `~` expansion), `runner.rs` (`Runner` trait, `ProcessRunner`:
      no shell, timeout, caps), `steps.rs`, `memory.rs`, `tools.rs` (`Tool` trait, built-ins,
-     `ModelTool`/`Interpreter`), `agent.rs` (the loop; IO, model and runner are injected for
-     tests), `main.rs` (binary `cyore`), `embedded.rs` + `build.rs` (int8 GPT built in when
+     `ModelTool`/`Interpreter`; `RouterInterpreter`, `RoutedInterpreter` route router → GPT), `agent.rs` (the loop; IO, model and runner are injected for
+     tests), `main.rs` (binary `cyore`), `embedded.rs` + `build.rs` (int8 router built in when
+     `data/models/router/{model-q8.bpk,meta.json}` exist, int8 GPT when
      `data/models/gpt/{model-q8.bpk,meta.json,tokenizer.json}` exist at build time;
-     `CYORE_GPT_DIR` overrides).
+     `CYORE_ROUTER_DIR` / `CYORE_GPT_DIR` override; `Brain` = `--brain auto|router|gpt`).
      Any change here must keep "nothing runs without y".
 5. **Keep Evaluations Honest:**
    Before changing the dataset, the model, or reporting scores, read

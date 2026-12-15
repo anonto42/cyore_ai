@@ -195,10 +195,13 @@ mod tests {
                 )
             })
             .collect();
-        let brains: Vec<(&str, Box<dyn Interpreter>)> = vec![(
+        let mut brains: Vec<(&str, Box<dyn Interpreter>)> = vec![(
             "gpt",
-            crate::tools::load_embedded(0.7).expect("built-in GPT"),
+            crate::tools::load_embedded_gpt(0.7).expect("built-in GPT"),
         )];
+        if let Ok(router) = crate::tools::load_embedded_router(0.7) {
+            brains.push(("router", router));
+        }
         for (name, brain) in &brains {
             let (mut plain, mut fixed, mut changed) = (0, 0, 0);
             for (text, intent) in &rows {

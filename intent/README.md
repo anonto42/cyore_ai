@@ -1,41 +1,76 @@
-# intent: the Stage 2 model
+# intent: Cyore's two models
 
-Turns one plain-English request into a terminal command. A small neural network, trained with
-[Burn](https://burn.dev) on the CPU, reads the request and predicts:
+Turns one plain-English request into a terminal command, or an answer. Two small networks,
+both trained from scratch with [Burn](https://burn.dev) on the CPU (add-router-brains):
 
-- the **intent**: which of 51 command templates is meant (e.g. `list_files` → `ls -la {dir?}`)
-- the **slots**: which words are values to put into the template (e.g. `dir` = `Pictures`)
-- a **confidence**: how sure it is; below the threshold it says so instead of guessing
+- the **router** (`src/router/`): the joint intent + slot model below. It reads every request
+  first and predicts
+  - the **intent**: which of the catalog's command templates is meant (e.g. `list_files` →
+    `ls -la {dir?}`), or `unknown`
+  - the **slots**: which words are values to put into the template (e.g. `dir` = `Pictures`)
+  - a **confidence**: how sure it is
+  When it made a confident command (`router::predict::router_answers`), `cyore` uses it and
+  never wakes the GPT. Trains in about 30 seconds.
+- the **tiny GPT** (`src/gpt.rs`, `src/gpt_train.rs`): a decoder-only transformer with its own
+  BPE tokenizer. It gets what the router passes on, answers in words, plans and explains
+  output. Trains in hours.
 
 ```text
-$ make intent-predict ARGS="find all *.mp4 files in ~/Videos"
-request:     find all *.mp4 files in ~/Videos
-intent:      find_by_name (confidence 1.00)
-slots:       dir = ~/Videos, pattern = *.mp4
-command:     find ~/Videos -name *.mp4
+$ make router-train && make router-quantize
+$ cargo run --release -q -p intent -- predict-router what files are in Downloads
+request:     what files are in Downloads
+intent:      list_files (confidence 0.96)
+slots:       dir = Downloads
+command:     ls -la Downloads
+in cyore:    the router answers (no GPT call)
 ```
 
-The crate is a library (`Predictor::load(dir)?.predict(text, threshold)`), which the Stage 3
-agent will use, plus the `intent` command for training and evaluation.
+## Why two models (add-router-brains, 2026-12-15)
+
+use-gpt-only (2026-12-11) made the GPT Cyore's one brain. It was expensive (198 minutes for 12
+epochs at context 1024) and weak at copying names. The owner chose to bring the joint model back
+as a router in front of it. Development set (483 requests, int8, threshold 0.7):
+
+| | Intent | Command | Slot tags | ms per request | Training |
+|---|---|---|---|---|---|
+| router alone | 92.8% | 89.0% | 98.4% | 2.1 | 30 s |
+| GPT alone | 78.5% | 73.7% | 95.9% | 11.2 | ~3 h |
+| routed pair | 91.1% | 88.4% | 98.3% | 3.9 | |
+
+The router answered 405 of 483 requests (83.9%) itself. Findings, recorded as they are:
+
+- On commands the router alone beats the pair: for the requests it passes on, its own unsure
+  guess is right more often than the GPT. The pair is kept as the default because only the GPT
+  answers in words, plans and explains.
+- The router is unsure of some plain wordings that many intents share: "list the files in src"
+  → `list_files` 0.54 vs `list_by_time` 0.20 (the catalog now has many "list … files in X"
+  intents). The routing rule sends these to the GPT, which writes `ls -la src`. A data fix would
+  come from development errors, in its own change.
+- int8 router: 134 KB, 28% of f32, identical development scores.
 
 ## Run it
 
 ```sh
 make commands-data                        # the dataset (see dataset/README.md)
-make intent-train                         # ~20 s on a laptop; saves data/models/intent/
-make intent-eval                          # final report on the hand-written test set
-make intent-eval ARGS="--set dev"         # the same report on the development set
-make intent-predict ARGS="how much disk space is left"
+make router-train                         # ~30 s on a laptop; saves data/models/router/
+make router-quantize                      # int8 copy, compared with f32 on dev
+make router-eval                          # report on the development set
+make router-routed                        # router, GPT and routed pair side by side (needs the GPT)
 ```
 
 | Command | Options |
 |---|---|
-| `intent train` | `--data DIR` (`data/commands`), `--out DIR` (`data/models/intent`), `--epochs N` (40), `--seed N` (42), `--show-test` |
-| `intent eval` | `--data DIR`, `--model DIR`, `--set test\|dev` (test) |
-| `intent predict` | `--model DIR`, `--threshold P` (0.7), then the request |
+| `intent train-router` | `--data DIR` (`data/commands`), `--out DIR` (`data/models/router`), `--epochs N` (40), `--seed N` (42), `--word-dropout P` (0.1), `--ngram-buckets B` (0), `--show-test` |
+| `intent eval-router` | `--data DIR`, `--model DIR`, `--set dev\|test\|human` (dev), `--q8` |
+| `intent predict-router` | `--model DIR`, `--threshold P` (0.7), `--q8`, then the request |
+| `intent quantize-router` | `--data DIR`, `--model DIR` |
+| `intent eval-routed` | `--data DIR`, `--router DIR`, `--gpt DIR`, `--set dev\|test` (dev), `--q8`, `--threshold P` |
 
-Usage errors exit with status 2. A missing dataset or model exits with 1 and names the `make`
-target to run.
+The GPT's commands (`train-gpt`, `eval-gpt`, …) are listed by `intent --help`. Usage errors
+exit with status 2. A missing dataset or model exits with 1 and names the `make` target to run.
+The old names (`intent train`, `eval`, `predict`, `quantize`) say to use `*-router`.
+
+The sections below describe the router (the joint model) and its history.
 
 ## The model
 
@@ -331,13 +366,14 @@ the joint model; switching it is a separate change.
 | File | What it does |
 |---|---|
 | `data.rs` | read `train/dev/test.jsonl` and `intents.json`; seeded validation split |
-| `vocab.rs` | vocabulary, shape tokens, intent and tag labels |
-| `batch.rs` | equal-length batches (no padding), word dropout, tensors |
-| `ngrams.rs` | character n-grams of a word and their FNV-1a buckets |
-| `model.rs` | `JointModel` (embedding + n-gram pieces → BiGRU → two heads), `BagOfWords` |
-| `train.rs` | training loop, development-based epoch selection, early stopping |
-| `store.rs` | save and load `model.bpk` / `model-q8.bpk` + `meta.json`; int8 `quantize`; load from static bytes |
-| `predict.rs` | `Predictor` and the decision rules (`decode`) |
+| `router/vocab.rs` | vocabulary, shape tokens, intent and tag labels |
+| `router/batch.rs` | equal-length batches (no padding), word dropout, tensors |
+| `router/ngrams.rs` | character n-grams of a word and their FNV-1a buckets |
+| `router/model.rs` | `JointModel` (embedding + n-gram pieces → BiGRU → two heads) |
+| `router/train.rs` | training loop, development-based epoch selection, early stopping |
+| `router/store.rs` | save and load `model.bpk` / `model-q8.bpk` + `meta.json`; int8 `quantize`; load from static bytes |
+| `router/predict.rs` | `Predictor`, the decision rules (`decode`) and the routing rule (`router_answers`) |
+| `bpe.rs`, `gpt.rs`, `gpt_train.rs` | the tiny GPT: tokenizer, model and generation, training |
+| `predict.rs` | the shared `Prediction` type |
 | `metrics.rs` | accuracy, slot and command accuracy, unknown precision/recall, threshold table |
-| `seq2seq.rs` | the seq2seq transformer: targets, model, training, greedy decoding, save/load, int8 |
-| `main.rs` | the `intent` command |
+| `main.rs`, `router_cli.rs`, `gpt_cli.rs` | the `intent` command |

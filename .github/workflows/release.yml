@@ -14,11 +14,11 @@ env:
   BINS: mnist:mnist:release agent:cyore:dist
 
 jobs:
-  # Cyore's one model, the tiny GPT (use-gpt-only), is trained once per release from the seeded
-  # corpus, and every platform build below embeds that same int8 model. Training takes a few
-  # hours on a 4-core runner; --max-minutes keeps it inside GitHub's 6-hour job limit.
+  # Cyore's two models are trained once per release from the seeded data, and every platform
+  # build below embeds the same int8 copies (add-router-brains): the router (seconds) and the tiny
+  # GPT (a few hours on a 4-core runner; --max-minutes keeps it inside GitHub's 6-hour limit).
   gpt:
-    name: train the GPT
+    name: train the models
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -44,6 +44,20 @@ jobs:
         run: |
           cargo run --release --locked -p dataset
           cargo run --release --locked -p dataset --bin gpt-corpus
+
+      - name: Train and quantize the router
+        run: |
+          cargo run --release --locked -p intent -- train-router
+          cargo run --release --locked -p intent -- quantize-router
+
+      - name: Upload the router
+        uses: actions/upload-artifact@v4
+        with:
+          name: router
+          path: |
+            data/models/router/model-q8.bpk
+            data/models/router/meta.json
+          if-no-files-found: error
 
       - name: Train and quantize the GPT
         run: |
@@ -109,8 +123,15 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
-      # Stage 4: cyore embeds the int8 GPT at build time (agent/build.rs): the one trained above.
-      - name: Download the model
+      # Stage 4: cyore embeds the int8 router and GPT at build time (agent/build.rs): the ones
+      # trained above.
+      - name: Download the router
+        uses: actions/download-artifact@v4
+        with:
+          name: router
+          path: data/models/router
+
+      - name: Download the GPT
         uses: actions/download-artifact@v4
         with:
           name: gpt

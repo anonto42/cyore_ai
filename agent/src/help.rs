@@ -315,18 +315,23 @@ History lasts until you quit.",
     Topic {
         name: "brains",
         keywords: &["brain", "brains", "model", "gpt"],
-        summary: "the model that reads your requests",
-        text: "Brain: the tiny GPT that reads plain English
-Cyore has one model, a small GPT (about 2-5 million weights) trained from scratch on Cyore's own
-examples. It is built into the one cyore file, runs on the CPU, and needs no internet or outside AI.
-It can do more than write a command:
+        // Not "router": "what is my router" asks about the network (routes intent).
+        summary: "the models that read your requests",
+        text: "Brains: a fast router, and a tiny GPT for the rest
+Cyore has two small models, both trained from scratch on Cyore's own examples, built into the one
+cyore file, run on the CPU, with no internet or outside AI:
+  router  reads every request first (a few milliseconds). When it is sure what you want and
+          found every name it needs, it writes the command itself, copying names as you typed.
+  GPT     gets what the router is unsure of (about 2-5 million weights). It can do more than
+          write a command:
   show the files in src        a command, shown first and run only after your y
   what is grep                 an answer in words (shown, never run)
   check my network setup       a plan: every step shown first, then each one checked and
                                confirmed on its own; a no, a refusal or a failure ends the plan
   what does this mean?         after a command ran: its reading of the output (also /explain);
                                check it against the output, a tiny model can be wrong
-It cannot run anything: it proposes, the safety check decides, you answer y.",
+cyore --brain router or --brain gpt uses one of them alone (the default, auto, uses both).
+Neither can run anything: they propose, the safety check decides, you answer y.",
     },
     Topic {
         name: "safety",
