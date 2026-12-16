@@ -566,8 +566,9 @@ pub const OUT_OF_DOMAIN_REPLIES: &[&str] = &[
 ];
 
 /// (question, answer) pairs about Cyore itself, true per agent/README.md and help.rs. The
-/// questions avoid the `about_cyore` intent's phrasings ("what can you do", "who are you"), which
-/// the agent answers with its help.
+/// questions avoid the `about_cyore` intent's phrasings ("what can you do", "who are you", "what
+/// can't you do", "which brains …"), which the router reads and the agent answers with its help
+/// topics (improve-self-knowledge).
 pub const ABOUT_CYORE_QA: &[(&str, &str)] = &[
     (
         "do you run commands without asking",
@@ -582,12 +583,8 @@ pub const ABOUT_CYORE_QA: &[(&str, &str)] = &[
         "No. My models run on your own CPU, offline. Only web, research, shodan, whois and git clone, fetch, pull or push use the network, and each is shown and needs y first.",
     ),
     (
-        "which brains do you have",
-        "One: a tiny GPT of my own, trained from scratch on Cyore's examples. It writes commands, answers questions, plans several steps and explains output. It is built into the one cyore file and runs on your CPU, offline.",
-    ),
-    (
         "how do i switch brain",
-        "There is nothing to switch: Cyore has one model, a tiny GPT. To use a GPT you trained yourself, start Cyore with cyore --model and its folder.",
+        "Start Cyore with --brain router for the fast router alone, --brain gpt for the GPT alone, or --brain auto (the default) for both. To use models you trained yourself, add --router or --model and their folder.",
     ),
     (
         "how do i get help",
@@ -630,10 +627,6 @@ pub const ABOUT_CYORE_QA: &[(&str, &str)] = &[
         "No. I write and explain terminal commands; I do not write programs. I can run cargo build, test or run on a Rust project you already have.",
     ),
     (
-        "how big is cyore",
-        "Cyore is one small file of a few megabytes with its model built in, and it needs well under 100 MB of memory. It also runs on small ARM64 Linux machines.",
-    ),
-    (
         "does cyore work on windows",
         "Partly. On Windows I translate commands to the Windows program that does the same job, such as ip addr to ipconfig /all, and allow only read-only forms. It has been tested in Windows mode on Linux, not on a real Windows machine.",
     ),
@@ -664,10 +657,6 @@ pub const ABOUT_CYORE_QA: &[(&str, &str)] = &[
     (
         "where are my shortcuts saved",
         "In ~/.config/cyore/shortcuts.txt, one phrase = command per line. Learned tools are in skills.txt next to it. Every saved command is checked again each time it is used.",
-    ),
-    (
-        "what can't you do",
-        "I cannot delete files, install software, use sudo, write programs or scan public addresses, and I do not know general facts. I write and explain terminal commands for your own computer. For questions about the world, try research followed by a topic.",
     ),
     (
         "who made cyore",

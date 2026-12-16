@@ -2659,6 +2659,19 @@ pub const INTENTS: &[Intent] = &[
             "ask: what (kind|sort) of (requests|commands|things|tasks) (do you (understand|know|support)|can you (do|handle))",
             "do: (show [me]|give me) [the] (help|manual|usage|list of commands)",
             "ask: (is there|do you have) (a|any) (help|manual|guide)",
+            // Questions about Cyore itself, answered with one help topic (improve-self-knowledge).
+            "ask: (what|which) version (are you|is this|of cyore is this|of cyore (am i|are we) (running|using))",
+            "ask: how much (ram|memory) (do you (use|need|take)|does cyore (use|need|take))",
+            "ask: how (big|large|heavy) (are you|is cyore)",
+            "ask: (which|what) (models|model|ai|brains) (do you (use|run|have)|does cyore use|are you)",
+            "ask: how (were|was) (you|cyore) (trained|made|built)",
+            "ask: (who|what) (made|built|trained) you",
+            "ask: (are you|is cyore) (safe|dangerous) [to use]",
+            "ask: (can|could|will|would) you (break|damage|harm) my (computer|system|files)",
+            "ask: what (can't|cannot) you do",
+            "ask: what are your (limits|limitations|weaknesses)",
+            "ask: how do you (work|think|understand me)",
+            "ask: (can|could) you learn [(new|other)] (tools|programs|commands)",
         ],
         tests: &[
             "what sort of things are you able to do?",
@@ -2675,6 +2688,12 @@ pub const INTENTS: &[Intent] = &[
             "who are you",
             "what do you understand",
             "list everything you can do",
+            // Written before the phrasings above (improve-self-knowledge).
+            "what version is this cyore",
+            "how much memory do you need",
+            "is it safe to use you",
+            "what ai do you run on",
+            "what are you not able to do",
         ],
     },
     // ----- Out of scope -----

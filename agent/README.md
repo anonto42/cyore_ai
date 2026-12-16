@@ -555,7 +555,19 @@ cyore> teach run uptime on {host} = ssh {host} uptime
 Not saved: a ssh form may name one destination and no command: …
 ```
 
-- `learn <tool>` (also `learn the tool X`, `learn to use X`), `learned` (list), `unlearn <tool>`.
+- `learn <tool>` (also `learn the tool X`, `learn to use X`, `learn how to use X`), `learned`
+  (list), `unlearn <tool>`.
+- **Learning from the manual (add-self-learning).** After the Wikipedia report, an installed
+  tool's manual is read (`man -P cat <tool>`, shown, needs `y`; read whole, not printed). Its
+  subcommands are listed with their first sentence, and **one more `y` saves them all**. `learn
+  the tmux commands` (or "learn about the tmux commands") skips Wikipedia. For tmux 3.5a: 4,130
+  lines read, 52 commands learned, 37 left out because they kill, delete, send keys, run other
+  programs or change settings. Each is then asked as its words (`tmux list sessions`), its short
+  name (`tmux ls`) or typed (`tmux list-sessions`), and runs after `y` like every command.
+  Only commands with no values are learned this way; full-screen ones (`tmux attach`) need a real
+  terminal, so they fail inside Cyore. Rewordings ("show my tmux sessions") work after the next
+  `make release`. A manual Cyore cannot read into commands (ssh's has none) leaves teaching by
+  hand, as below.
 - A learned program runs **only in the forms you taught**, each shown and confirmed with `y`
   (`ssh -v` is refused when only `ssh -V` was taught). Every other safety rule still applies.
 - Some programs can never be learned, because even a fixed form hands control to something
@@ -565,7 +577,8 @@ Not saved: a ssh form may name one destination and no command: …
 - Saved in `skills.txt` next to `shortcuts.txt` (`--skills FILE` picks another); nothing is saved
   in `--dry-run`.
 - **Training:** `make release` (and `make commands-data`) reads that file when it exists and turns
-  each form into training sentences (`learned_<tool>_<n>`), so the next model also understands
+  each command into training sentences (`learned_<tool>_<n>`, all phrases for one command in one
+  intent), so the next model also understands
   rewordings ("please ssh settings for github.com"). Name values after the dataset's slots
   (`{file}`, `{dir}`, `{host}`, `{text}`, `{pattern}`, `{program}`, `{process}`) or the form is
   used only as an exact phrase, not for training. `SKILLS=` turns this off.

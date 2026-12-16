@@ -46,6 +46,16 @@ pub enum Decision {
         /// Said after the report (e.g. how to teach a tool just read about: `learn`).
         after: Option<String>,
     },
+    /// Learn a program (`learn tmux`, add-self-learning): first the Wikipedia report about it
+    /// (`research`, shown, needs y), then, if `read_manual`, its manual (`man -P cat <tool>`,
+    /// shown, needs y); the commands found there are shown and saved as learned forms only after
+    /// another y. `note` (installed or not, saved or not) is said before the manual is read.
+    Learn {
+        tool: String,
+        research: Option<Proposal>,
+        read_manual: bool,
+        note: String,
+    },
     /// Search through the search backend (add-web-search) instead of Wikipedia: the built-in
     /// DuckDuckGo default, or the API in `CYORE_SEARCH_URL`. The agent shows it, asks `y`, fetches
     /// with `curl`, and shows the results or, when `report`, a report built from them.
@@ -127,7 +137,9 @@ impl Tool for HelpTool {
         "help: show this list"
     }
     fn claims(&self, step: &str) -> bool {
-        is_word(step, &["help"]) || crate::help::asked_topic(step).is_some()
+        is_word(step, &["help"])
+            || crate::help::asked_topic(step).is_some()
+            || help_word(step).is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
         match crate::help::asked_topic(step) {
@@ -135,9 +147,31 @@ impl Tool for HelpTool {
                 Decision::Say(format!("{}\n{}", topic.text, self.kinds))
             }
             Some(topic) => Decision::Say(topic.text.to_string()),
-            // `help <something unknown>`: the overview, which lists the topics.
-            None => Decision::Say(self.text.clone()),
+            // `help <something unknown>`: say so, then the overview, which lists the topics.
+            None => match help_word(step) {
+                // "help me", "help please": the overview.
+                Some(word) if matches!(word.as_str(), "me" | "us" | "please" | "pls") => {
+                    Decision::Say(self.text.clone())
+                }
+                Some(word) => Decision::Say(format!(
+                    "There is no help topic called \"{word}\".\n{}",
+                    self.text
+                )),
+                None => Decision::Say(self.text.clone()),
+            },
         }
+    }
+}
+
+/// The word in `help <word>` (exactly one word), so an unknown topic gets an answer instead of
+/// reaching the model ("help learn" once became `ip link`). "help me find large files" has more
+/// words and stays a request.
+fn help_word(step: &str) -> Option<String> {
+    let rest = after_prefix(step.trim(), "help")?;
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    match words.as_slice() {
+        [word] => Some(word.trim_end_matches(['?', '!', '.']).to_ascii_lowercase()),
+        _ => None,
     }
 }
 
@@ -2599,7 +2633,9 @@ impl Tool for ModelTool {
         // and the agent answers it with its help. `cyore help` is a label, never a command.
         if p.intent == dataset::catalog::ABOUT_CYORE && p.command.is_some() {
             // "what can you do with web pages?": the web topic, not the whole overview.
-            return match crate::help::keyword_topic(step) {
+            // "are you safe?", "which models do you use?": the topic it asks about
+            // (improve-self-knowledge); a general question gets the whole overview.
+            return match crate::help::about_topic(step) {
                 Some(topic) => Decision::Say(topic.text.to_string()),
                 None => Decision::Help,
             };
@@ -2746,6 +2782,32 @@ mod tests {
             interpreter: Box::new(Table(Vec::new())),
         };
         assert_eq!(plain.context_report(&memory), None);
+    }
+
+    #[test]
+    fn test_help_with_an_unknown_word() {
+        let help = HelpTool {
+            text: "overview".into(),
+            kinds: String::new(),
+        };
+        assert!(help.claims("help banana"));
+        match help.decide("help banana", &Memory::default()) {
+            Decision::Say(text) => {
+                assert!(
+                    text.starts_with("There is no help topic called \"banana\""),
+                    "{text}"
+                );
+                assert!(text.ends_with("overview"));
+            }
+            other => panic!("{other:?}"),
+        }
+        // A request that starts with "help" is still a request.
+        assert!(!help.claims("help me find large files"));
+        assert_eq!(
+            help.decide("help me", &Memory::default()),
+            Decision::Say("overview".into())
+        );
+        assert_eq!(help_word("help learn").as_deref(), Some("learn"));
     }
 
     /// A fake router: a confident command for the requests it knows, unsure otherwise.

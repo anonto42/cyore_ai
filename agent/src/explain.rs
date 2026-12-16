@@ -76,6 +76,10 @@ const PROGRAMS: &[(&str, &str)] = &[
         "a small headless browser that reads a web page as text",
     ),
     (
+        "man",
+        "shows a program's manual (here as plain text, to learn its commands)",
+    ),
+    (
         "portscan",
         "Cyore's built-in port scanner (TCP connect scan)",
     ),

@@ -15,6 +15,7 @@ pub mod graph;
 pub mod help;
 pub mod history;
 pub mod live;
+pub mod manual;
 pub mod memory;
 pub mod notes;
 pub mod quoting;

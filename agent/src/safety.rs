@@ -72,6 +72,9 @@ pub const ALLOWLIST: &[&str] = &[
     "cargo",
     // Only with the exact arguments in `WEB_FLAGS` + one http(s) URL; see `check_lightpanda`.
     "lightpanda",
+    // Reading one program's manual as plain text, to learn its commands (add-self-learning);
+    // only `man -P cat <program>`, see `check_man`.
+    "man",
     // Windows equivalents (windows.rs), each only in its exact read-only form; see
     // `check_windows`. Several can change things in other forms (`ipconfig /release`).
     "route",
@@ -933,6 +936,19 @@ fn check_searchsploit(args: &[&str]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// `man` reads a manual through a pager it starts itself (`-P`, `MANPAGER`), can open files
+/// (`man ./page.1`, `-l`) and run a browser (`-H`). Cyore only reads one program's manual as
+/// plain text: exactly `man -P cat <program>`, the program a plain name with no path.
+fn check_man(args: &[&str]) -> Result<(), Refusal> {
+    match args {
+        ["-P", "cat", name] if dataset::learned::is_tool_name(name) => Ok(()),
+        _ => Err(Refusal(
+            "man may only show one program's manual as plain text (man -P cat <program>)"
+                .to_string(),
+        )),
+    }
+}
+
 /// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
@@ -1003,6 +1019,7 @@ pub fn check_with(
         "lightpanda" => check_lightpanda(args)?,
         "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
+        "man" => check_man(args)?,
         "beewave" => check_beewave(args)?,
         "folders" | "packages" => check_reader(program, args)?,
         "cp" | "mv" => check_copy_move(program, args)?,
@@ -1323,6 +1340,24 @@ mod tests {
 
     fn web_command(url: &str) -> String {
         format!("lightpanda {} {url}", WEB_FLAGS.join(" "))
+    }
+
+    #[test]
+    fn test_man_reads_one_manual_as_text() {
+        let c = check("man -P cat tmux", &slots(&[]), None).unwrap();
+        assert_eq!(c.args(), ["-P", "cat", "tmux"]);
+        for refused in [
+            "man tmux",
+            "man -P less tmux",
+            "man -P cat ./evil.1",
+            "man -P cat /usr/share/man/man1/tmux.1.gz",
+            "man -P cat tmux bash",
+            "man -l tmux.1",
+            "man -H tmux",
+            "man -P cat -- -x",
+        ] {
+            assert!(check(refused, &slots(&[]), None).is_err(), "{refused}");
+        }
     }
 
     #[test]

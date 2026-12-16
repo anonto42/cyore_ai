@@ -25,7 +25,7 @@ use std::rc::Rc;
 use dataset::learned::{LearnedTool, parse, render};
 
 use crate::memory::Memory;
-use crate::safety::not_learnable;
+use crate::safety::{check_with, learned_form_problem, not_learnable};
 use crate::tools::{Decision, Proposal, Tool, WebTool, after_prefix, is_word};
 
 /// The learned tools, optionally backed by a file.
@@ -67,11 +67,28 @@ impl SkillStore {
     }
 
     /// The learned form a request uses, if any: (tool, phrase, filled command, values).
+    /// A learned command typed as it is (`tmux list-sessions`, no `{value}` in it) is its own
+    /// phrase: learned tools are not on the allowlist, so typing them is not otherwise read as a
+    /// command (add-self-learning).
     pub fn lookup(&self, step: &str) -> Option<(String, String, String, BTreeMap<String, String>)> {
         self.tools.iter().find_map(|tool| {
             let map: BTreeMap<String, String> = tool.forms.iter().cloned().collect();
             crate::shortcuts::lookup_in(&map, step)
                 .map(|(phrase, command, values)| (tool.name.clone(), phrase, command, values))
+                .or_else(|| {
+                    let typed = step.split_whitespace().collect::<Vec<_>>().join(" ");
+                    tool.forms
+                        .iter()
+                        .find(|(_, command)| *command == typed && !command.contains('{'))
+                        .map(|(_, command)| {
+                            (
+                                tool.name.clone(),
+                                command.clone(),
+                                command.clone(),
+                                BTreeMap::new(),
+                            )
+                        })
+                })
         })
     }
 
@@ -98,6 +115,19 @@ impl SkillStore {
         };
         tool.forms.retain(|(p, _)| p != phrase);
         tool.forms.push((phrase.to_string(), command.to_string()));
+        self.persist()
+    }
+
+    /// Save several forms for `name` at once (the commands found in its manual), writing the file
+    /// once. A phrase taught again gets the new command.
+    pub fn add_forms(&mut self, name: &str, forms: &[(String, String)]) -> Result<(), String> {
+        let Some(tool) = self.tools.iter_mut().find(|t| t.name == name) else {
+            return Err(format!("I am not learning {name}"));
+        };
+        for (phrase, command) in forms {
+            tool.forms.retain(|(p, _)| p != phrase);
+            tool.forms.push((phrase.clone(), command.clone()));
+        }
         self.persist()
     }
 
@@ -137,30 +167,95 @@ pub fn count_forms(n: usize) -> String {
 }
 
 /// Where `program` is installed, from `PATH`.
-fn installed_at(program: &str) -> Option<PathBuf> {
+pub(crate) fn installed_at(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(program))
         .find(|candidate| candidate.is_file())
 }
 
-/// The tool in "learn ssh", "learn the tool ssh", "learn tool ssh", "learn to use ssh": exactly
-/// one word after the lead-in, so "learn about facebook" (a research request) is not claimed.
-fn learn_target(step: &str) -> Option<String> {
+/// The tool in "learn ssh", "learn the tool ssh", "learn tool ssh", "learn to use ssh", "learn
+/// how to use ssh": exactly one word after the lead-in, so "learn about facebook" (a research
+/// request) is not claimed. "learn about the tmux commands", "learn all tmux commands": the
+/// tool's commands, from its manual (add-self-learning).
+fn learn_target(step: &str) -> Option<Learning> {
     let rest = after_prefix(step.trim(), "learn")?;
+    let rest = rest.trim().trim_end_matches(['?', '!', '.']);
     let words: Vec<&str> = rest.split_whitespace().collect();
+    if let [lead @ .., name, "commands" | "subcommands"] = words.as_slice() {
+        let lead_in = matches!(
+            lead,
+            [] | ["the"] | ["about"] | ["about", "the"] | ["all"] | ["all", "the"] | ["all", "of"]
+        );
+        return (lead_in && plain_name(name)).then(|| Learning {
+            name: name.to_string(),
+            commands_only: true,
+        });
+    }
     let name = match words.as_slice() {
         [name] => *name,
         ["tool" | "to", name] => *name,
-        ["the", "tool", name] | ["to", "use", name] => *name,
+        ["the", "tool", name] | ["to", "use", name] | ["how", "to", "use", name] => *name,
         _ => return None,
     };
-    let name = name.trim_end_matches(['?', '!', '.']);
-    (!matches!(name, "about" | "more" | "how")).then(|| name.to_string())
+    plain_name(name).then(|| Learning {
+        name: name.to_string(),
+        commands_only: false,
+    })
 }
 
-/// How to teach a tool, shown after `learn <tool>`.
-fn teaching_hint(name: &str) -> String {
+/// A word that can be a tool's name here, not a word of a sentence ("learn about", "learn more").
+fn plain_name(name: &str) -> bool {
+    !matches!(name, "about" | "more" | "how" | "the" | "all")
+}
+
+/// What `learn …` asks for.
+#[derive(Debug, PartialEq)]
+struct Learning {
+    name: String,
+    /// "learn the tmux commands": read its manual only, no Wikipedia report first.
+    commands_only: bool,
+}
+
+/// The forms to save from what a manual offers: each command found (`tmux list-sessions`),
+/// asked with its words (`tmux list sessions`) or its short name (`tmux ls`). Each command must
+/// pass the same checks as a form taught by hand (`learned_form_problem`, then the full safety
+/// check with the form allowed); a phrase Cyore keeps for itself is left out.
+pub fn manual_forms(
+    tool: &str,
+    found: &[crate::manual::Found],
+    home: Option<&str>,
+    existing: &[String],
+) -> Vec<(String, String)> {
+    let mut forms = Vec::new();
+    for f in found {
+        let command = crate::manual::command(tool, f);
+        if learned_form_problem(&command).is_some() {
+            continue;
+        }
+        let mut allowed = existing.to_vec();
+        allowed.push(command.clone());
+        if check_with(&command, &BTreeMap::new(), home, &allowed).is_err() {
+            continue;
+        }
+        let mut phrases = vec![crate::manual::phrase(tool, f)];
+        if let Some(alias) = &f.alias {
+            phrases.push(format!("{tool} {alias}"));
+        }
+        for phrase in phrases {
+            let phrase = crate::shortcuts::normalise(&phrase);
+            if crate::shortcuts::reserved(&phrase).is_none()
+                && !forms.iter().any(|(p, _)| *p == phrase)
+            {
+                forms.push((phrase, command.clone()));
+            }
+        }
+    }
+    forms
+}
+
+/// How to teach a tool, shown after `learn <tool>` when its manual gave no commands.
+pub(crate) fn teaching_hint(name: &str) -> String {
     format!(
         "I'm ready to learn {name}. Teach me the ways you use it, one at a time, for example:
   teach {name} version = {name} --version
@@ -178,7 +273,7 @@ pub struct LearnTool {
 }
 
 impl LearnTool {
-    fn learn(&self, name: &str) -> Decision {
+    fn learn(&self, name: &str, commands_only: bool) -> Decision {
         if let Some(why) = not_learnable(name) {
             return Decision::Say(format!("I can't learn {name}: {why}."));
         }
@@ -189,7 +284,8 @@ impl LearnTool {
             Err(e) => return Decision::Say(format!("I couldn't start learning {name}: {e}.")),
         };
         drop(skills);
-        let installed = match installed_at(name) {
+        let path = installed_at(name);
+        let installed = match &path {
             Some(path) => format!("{name} is installed at {}.", path.display()),
             None => format!(
                 "{name} is not installed on this computer: you can teach it now, but its commands will fail until you install it."
@@ -205,19 +301,25 @@ impl LearnTool {
         } else {
             format!(" I was already learning {name}; new forms are added to the ones I know.")
         };
-        let after = format!("{installed}{again}{session}\n{}", teaching_hint(name));
-        // Read about it first (Lightpanda, shown, needs y), then say how to teach it.
-        match WebTool::search(
-            name,
-            format!("learning {name}: reading about it on Wikipedia"),
-        ) {
-            Decision::Propose(proposal) => Decision::Report {
-                proposal,
-                topic: name.to_string(),
-                size: crate::webtext::ReportSize::Short,
-                after: Some(after),
-            },
-            _ => Decision::Say(after),
+        let note = format!("{installed}{again}{session}");
+        // Read about it first (Lightpanda, shown, needs y), unless only its commands were asked
+        // for; then read its manual (shown, needs y) if it is installed (add-self-learning).
+        let research = if commands_only {
+            None
+        } else {
+            match WebTool::search(
+                name,
+                format!("learning {name}: reading about it on Wikipedia"),
+            ) {
+                Decision::Propose(proposal) => Some(proposal),
+                _ => None,
+            }
+        };
+        Decision::Learn {
+            tool: name.to_string(),
+            research,
+            read_manual: path.is_some(),
+            note,
         }
     }
 
@@ -263,8 +365,8 @@ impl Tool for LearnTool {
             || after_prefix(step.trim(), "unlearn").is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
-        if let Some(name) = learn_target(step) {
-            return self.learn(&name);
+        if let Some(learning) = learn_target(step) {
+            return self.learn(&learning.name, learning.commands_only);
         }
         if let Some(rest) = after_prefix(step.trim(), "unlearn") {
             return Decision::Say(self.unlearn(rest.trim()));
@@ -310,19 +412,31 @@ mod tests {
 
     #[test]
     fn test_learn_target() {
-        for (step, name) in [
-            ("learn ssh", "ssh"),
-            ("learn the tool tree", "tree"),
-            ("learn to use jq", "jq"),
-            ("learn tool ssh", "ssh"),
+        for (step, name, commands_only) in [
+            ("learn ssh", "ssh", false),
+            ("learn the tool tree", "tree", false),
+            ("learn to use jq", "jq", false),
+            ("learn tool ssh", "ssh", false),
+            ("learn how to use tmux", "tmux", false),
+            ("learn about the tmux commands", "tmux", true),
+            ("learn the tmux commands", "tmux", true),
+            ("learn all tmux commands.", "tmux", true),
+            ("learn tmux subcommands", "tmux", true),
         ] {
-            assert_eq!(learn_target(step).as_deref(), Some(name), "{step}");
+            let expected = Learning {
+                name: name.to_string(),
+                commands_only,
+            };
+            assert_eq!(learn_target(step), Some(expected), "{step}");
         }
         for step in [
             "learn about facebook",
             "learn more about rust",
             "learn",
             "learned",
+            "learn about the commands",
+            "learn more about tmux commands",
+            "learn how to write commands",
         ] {
             assert_eq!(learn_target(step), None, "{step}");
         }
@@ -348,16 +462,16 @@ mod tests {
             skills: skills.clone(),
         };
         match tool.decide("learn ssh", &Memory::default()) {
-            Decision::Report {
-                proposal, after, ..
-            } => {
-                assert!(
-                    proposal.command.ends_with("search=ssh"),
-                    "{}",
-                    proposal.command
-                );
-                assert!(after.unwrap().contains("teach ssh version"));
+            Decision::Learn { tool, research, .. } => {
+                assert_eq!(tool, "ssh");
+                let command = research.unwrap().command;
+                assert!(command.ends_with("search=ssh"), "{command}");
             }
+            other => panic!("{other:?}"),
+        }
+        // Only its commands: no Wikipedia report first.
+        match tool.decide("learn the ssh commands", &Memory::default()) {
+            Decision::Learn { research, .. } => assert!(research.is_none()),
             other => panic!("{other:?}"),
         }
         assert!(skills.borrow().is_learning("ssh"));
@@ -370,6 +484,39 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(!skills.borrow().is_learning("ssh"));
+    }
+
+    #[test]
+    fn test_manual_forms_are_checked() {
+        let found = |sub: &str, alias: Option<&str>| crate::manual::Found {
+            sub: sub.to_string(),
+            alias: alias.map(str::to_string),
+            summary: "Does something.".to_string(),
+        };
+        let forms = manual_forms(
+            "tmux",
+            &[
+                found("list-sessions", Some("ls")),
+                found("new-window", None),
+            ],
+            None,
+            &[],
+        );
+        assert_eq!(
+            forms,
+            [
+                (
+                    "tmux list sessions".to_string(),
+                    "tmux list-sessions".to_string()
+                ),
+                ("tmux ls".to_string(), "tmux list-sessions".to_string()),
+                ("tmux new window".to_string(), "tmux new-window".to_string()),
+            ]
+        );
+        // A program that can never be learned gets nothing from its manual.
+        assert!(manual_forms("bash", &[found("history", None)], None, &[]).is_empty());
+        // Nor does one Cyore already knows (it is on the allowlist).
+        assert!(manual_forms("git", &[found("status", None)], None, &[]).is_empty());
     }
 
     #[test]

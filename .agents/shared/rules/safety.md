@@ -96,6 +96,10 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      `--receive-pack`, `--exec`, `--extcmd`, `--output`, `--open-files-in-pager`, `--template`,
      nor `filter-branch`, `difftool`, `mergetool`, `bisect run`, `submodule foreach`,
      `rebase --exec`, `clone -u/-c`, `grep -O`, or a `config` that writes.
+   - `man` only as `man -P cat <program>` (`check_man`): one plain program name, no path, no
+     other option. Its own pager (`-P`, `MANPAGER`), browser (`-H`) and file reading (`-l`,
+     `./page.1`) are refused. Only a manual's output is kept whole (1 MiB, not 64 KiB), to read
+     a tool's commands from it (add-self-learning).
    - Before adding a program to the allowlist, check its options for ones that run programs,
      write or delete files, and give it an argument rule in `safety.rs` if it has any.
 
@@ -129,7 +133,14 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - Never learnable (`NEVER_LEARN`, plus the blocklist): shells, interpreters, privilege and
      program launchers (`env`, `xargs`, `timeout`, …), package managers and build runners,
      schedulers and service managers, debuggers. Allowlisted programs are not "learned" (use a
-     shortcut). Cyore never adds a tool or form by itself: the owner types each one.
+     shortcut).
+   - Cyore never adds a tool or form without the owner. A tool is started only by the owner's
+     `learn <tool>`. A form is typed by the owner (`teach`), or found in the tool's own manual
+     (add-self-learning: `man -P cat <tool>`, shown and confirmed with `y`) and saved only after
+     the owner answers `y` to the full list shown. A form from a manual is a fixed command with
+     no values (`tmux list-sessions`); subcommands that end, delete or change things or run
+     other code (`manual::RISKY`: kill, delete, run, send, source, set, …) are never offered, and
+     every form passes the same checks as a taught one. Each still runs only after its own `y`.
    - Remote shells (`REMOTE_SHELLS`: ssh, telnet, …) may be learned, so a learned form may reach
      the network (an exception to rule 5), but a form names at most one destination and no
      command (what follows would run on the other machine, unchecked), and may not use `-o` or

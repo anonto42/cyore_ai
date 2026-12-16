@@ -331,6 +331,9 @@ cyore file, run on the CPU, with no internet or outside AI:
   what does this mean?         after a command ran: its reading of the output (also /explain);
                                check it against the output, a tiny model can be wrong
 cyore --brain router or --brain gpt uses one of them alone (the default, auto, uses both).
+Training: both learned from about 25,000 example requests that Cyore's own generator writes
+(make commands-data); the router trains in about a minute, the GPT in hours, on an ordinary CPU.
+Nothing you type is sent anywhere or used for training, except tools you teach (help learn).
 Neither can run anything: they propose, the safety check decides, you answer y.",
     },
     Topic {
@@ -347,7 +350,152 @@ Neither can run anything: they propose, the safety check decides, you answer y."
   - Let a value from your sentence become an option (a folder named -delete is refused).
 Every command has a time limit (10 s by default, --timeout) and its output is capped.",
     },
+    Topic {
+        name: "learn",
+        keywords: &["learn", "unlearn", "learned"],
+        summary: "learning a new tool's commands",
+        text: "Learning a new tool
+  learn tmux        read about tmux on Wikipedia, then read its manual (man -P cat tmux) and
+                    list the commands found there; one y saves them all
+  learn the tmux commands
+                    the same, without Wikipedia
+  teach tmux sessions = tmux list-sessions
+                    teach a form by hand; a {name} in the phrase is a value you say each time
+  learned           what Cyore has learned; unlearn tmux forgets it
+Each step is shown and needs your y. From a manual Cyore offers only commands with no values,
+and never ones that kill, delete, send keys, run or change things (teach those by hand if you
+must). A learned program runs only in its learned forms, each confirmed with y: type the phrase
+(tmux list sessions), the short name (tmux ls) or the command (tmux list-sessions). Shells,
+interpreters, sudo and package managers can never be learned. `make release` trains the router
+on what was learned, so it understands other ways of asking.",
+    },
+    Topic {
+        name: "version",
+        keywords: &[],
+        summary: "which Cyore this is, and updating it",
+        text: concat!(
+            "Version: this is Cyore v",
+            env!("CARGO_PKG_VERSION"),
+            ".
+  cyore --version    print it
+  cyore upgrade      update to the latest release (asks y; checks the download's checksum)"
+        ),
+    },
+    Topic {
+        name: "resources",
+        keywords: &["footprint"],
+        summary: "how much memory and disk Cyore needs",
+        text: "Resources: how much Cyore needs (measured on a laptop, one request per run)
+  the cyore file      about 6 MB, both models built in (about 4 MB with the router only)
+  memory, usually     about 11 MB: a command the router writes, a two-step request
+  memory, words       about 15 MB: an answer in words or a short session (the GPT)
+  memory, at most     about 40 MB: the GPT explaining a long output (ps aux); its context of 1024
+                      tokens caps it
+  with --brain router about 6 MB (the GPT is not loaded)
+No internet or outside AI is needed. The commands Cyore runs use their own memory, as they would
+from any terminal.",
+    },
+    Topic {
+        name: "limits",
+        keywords: &["limits", "limitations"],
+        summary: "what Cyore cannot do",
+        text: "Limits: what Cyore cannot do
+  - Run anything you did not see and confirm with y, or anything outside its allowlist (help
+    safety). It deletes, installs, kills and shuts down nothing.
+  - Use a shell: no pipes, redirection or && (one command at a time; join requests with then).
+  - Know every program: it writes commands for the requests it was trained on (help requests);
+    a new tool must be learned first (help learn).
+  - Be always right: its models are tiny. When the router is unsure the GPT answers, and when
+    both are unsure it asks you to rephrase. Check what it proposes before you answer y.
+  - Remember facts about the world: questions like that go to Wikipedia (help web).
+  - Drive full-screen programs (vim, top, tmux attach): output is captured, not a terminal.",
+    },
 ];
+
+/// More words that point to a topic, used only when the router has already read a request as a
+/// question about Cyore itself (`about_cyore`): "how much *ram* do *you* use", "what *version*
+/// are you". In other questions these words mean the user's computer ("how much ram is free",
+/// "what kernel version am I running"), so `asked_topic` never uses them.
+const ABOUT_WORDS: &[(&str, &[&str])] = &[
+    ("version", &["version", "release", "upgrade", "update"]),
+    (
+        "resources",
+        &[
+            "ram",
+            "memory",
+            "size",
+            "big",
+            "large",
+            "heavy",
+            "resources",
+            "cpu",
+            "disk",
+        ],
+    ),
+    (
+        "limits",
+        &["cannot", "can't", "cant", "unable", "weaknesses", "limit"],
+    ),
+    (
+        "safety",
+        &[
+            "safe",
+            "dangerous",
+            "danger",
+            "harm",
+            "damage",
+            "break",
+            "trust",
+            "risky",
+        ],
+    ),
+    (
+        "brains",
+        &[
+            "models",
+            "model",
+            "ai",
+            "trained",
+            "training",
+            "built",
+            "made",
+            "work",
+            "think",
+            "understand",
+        ],
+    ),
+    ("learn", &["learn", "teach", "learning"]),
+];
+
+/// The topic a question about Cyore itself asks for: a topic keyword, or one of its
+/// `ABOUT_WORDS`, also in the plural ("models" finds "model"). `None` = the whole overview.
+pub fn about_topic(text: &str) -> Option<&'static Topic> {
+    let words = words_of(text);
+    let has = |k: &str| {
+        words
+            .iter()
+            .any(|w| w == k || (w.len() > 3 && w.strip_suffix('s') == Some(k)))
+    };
+    // The about words first: they are the specific question ("are you *safe*"); then the
+    // topics' own keywords, as `keyword_topic` does.
+    ABOUT_WORDS
+        .iter()
+        .find(|(_, words)| words.iter().any(|k| has(k)))
+        .and_then(|(name, _)| topic(name))
+        .or_else(|| keyword_topic(text))
+}
+
+/// The words of `text`, lowercase, split at spaces, punctuation trimmed from their ends (so
+/// "google.com" is one word and "can't" keeps its apostrophe).
+fn words_of(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
 
 /// The topic `name` names exactly, if any.
 pub fn topic(name: &str) -> Option<&'static Topic> {
@@ -408,16 +556,8 @@ pub fn asked_topic(step: &str) -> Option<&'static Topic> {
 
 /// The first topic one of whose keywords is a whole word of `text`.
 pub fn keyword_topic(text: &str) -> Option<&'static Topic> {
-    // Whole words split at spaces, with punctuation trimmed from their ends, so "google.com" is
-    // one word and does not match the keyword "google".
-    let words: Vec<String> = text
-        .split_whitespace()
-        .map(|w| {
-            w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
-                .to_ascii_lowercase()
-        })
-        .filter(|w| !w.is_empty())
-        .collect();
+    // Whole words, so "google.com" is one word and does not match the keyword "google".
+    let words = words_of(text);
     // Specific topics first: "tools" and "commands" are broad words that often appear in a
     // question about something else ("which commands does scan use").
     let broad = ["tools", "commands", "requests"];
@@ -693,6 +833,46 @@ mod tests {
         }
         wrong.dedup();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn test_questions_about_cyore_find_their_topic() {
+        // Only used once the router has read the request as a question about Cyore.
+        for (question, name) in [
+            ("which models do you use", "brains"),
+            ("how were you trained", "brains"),
+            ("are you safe", "safety"),
+            ("could you damage my files", "safety"),
+            ("what can't you do", "limits"),
+            ("what are your limitations", "limits"),
+            ("how much ram do you use", "resources"),
+            ("how big are you", "resources"),
+            ("what version are you", "version"),
+            ("can you learn new tools", "learn"),
+            ("what can you do with web pages", "web"),
+        ] {
+            assert_eq!(
+                about_topic(question).map(|t| t.name),
+                Some(name),
+                "{question}"
+            );
+        }
+        assert!(about_topic("what can you do").is_none());
+        // The about words never make an ordinary question a help question.
+        for request in [
+            "how much ram is free",
+            "what kernel version am i running",
+            "how big is src",
+        ] {
+            assert!(asked_topic(request).is_none(), "{request}");
+        }
+        assert_eq!(asked_topic("help learn").map(|t| t.name), Some("learn"));
+        assert!(
+            topic("version")
+                .unwrap()
+                .text
+                .contains(env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]

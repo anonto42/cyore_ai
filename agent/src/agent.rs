@@ -287,6 +287,7 @@ fn reply_of(decision: &Decision) -> (String, String) {
         Decision::Save(file) => (String::new(), format!("saved the last output to {file}")),
         Decision::WriteFile { summary, .. } => (String::new(), summary.clone()),
         Decision::Report { topic, .. } => (String::new(), format!("a report on {topic}")),
+        Decision::Learn { tool, .. } => (String::new(), format!("learning {tool}")),
         Decision::WebSearch { query, .. } => (String::new(), format!("a web search for {query}")),
         Decision::Help | Decision::Quit => (String::new(), String::new()),
     }
@@ -1601,6 +1602,12 @@ impl<'r> Agent<'r> {
                     report,
                     size,
                 } => self.web_search(&query, report, size, input, out)?,
+                Decision::Learn {
+                    tool,
+                    research,
+                    read_manual,
+                    note,
+                } => self.learn(&tool, research, read_manual, &note, input, out)?,
             };
             self.finish_turn();
             if !ok {
@@ -1658,6 +1665,7 @@ impl<'r> Agent<'r> {
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
             Decision::Help => Err("ask that inside cyore".to_string()),
             Decision::Report { .. } => Err("reports are made inside cyore".to_string()),
+            Decision::Learn { .. } => Err("learning happens inside cyore".to_string()),
             Decision::WebSearch { .. } => Err("web search works inside cyore".to_string()),
             Decision::Save(_) => Err("saving output works inside cyore".to_string()),
             Decision::WriteFile { .. } => Err("the graph is written inside cyore".to_string()),
@@ -1860,6 +1868,175 @@ impl<'r> Agent<'r> {
         Ok(true)
     }
 
+    /// `learn <tool>` (add-self-learning): the Wikipedia report (if `research`), then the tool's
+    /// manual (if `read_manual`); when the manual gave no commands, how to teach them by hand.
+    fn learn(
+        &mut self,
+        tool: &str,
+        research: Option<Proposal>,
+        read_manual: bool,
+        note: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let mut ok = true;
+        if let Some(proposal) = research {
+            self.report_topic = Some((tool.to_string(), crate::webtext::ReportSize::Short));
+            ok = self.act(&proposal, input, out)?;
+            self.report_topic = None;
+        }
+        writeln!(out, "{}", self.style().say(note))?;
+        let saved = if read_manual {
+            self.learn_from_manual(tool, input, out)?
+        } else {
+            0
+        };
+        if saved == 0 {
+            let hint = crate::skills::teaching_hint(tool);
+            writeln!(out, "{}", self.style().say(&hint))?;
+        }
+        Ok(ok)
+    }
+
+    /// Read `tool`'s manual (`man -P cat <tool>`: checked, shown, needs y; read whole but not
+    /// printed), find its commands (manual.rs), show them, and save them as learned forms only
+    /// after another y. Returns how many forms were saved. Each saved form still runs only after
+    /// its own y, like every command.
+    fn learn_from_manual(
+        &mut self,
+        tool: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<usize> {
+        let style = self.style();
+        let command = format!("man -P cat {tool}");
+        let checked = match crate::safety::check(
+            &command,
+            &std::collections::BTreeMap::new(),
+            self.settings.home.as_deref(),
+        ) {
+            Ok(checked) => checked,
+            Err(refusal) => {
+                let text = format!("Refused `{command}`: {refusal}.");
+                writeln!(out, "{}", style.error(&text))?;
+                return Ok(0);
+            }
+        };
+        let (label, args) = tool_view(&checked);
+        let why = format!("reading the {tool} manual to learn its commands (not printed)");
+        writeln!(out, "{}", style.tool_call(label, &args, &why))?;
+        if self.settings.dry_run {
+            writeln!(
+                out,
+                "{}",
+                style.dim(&style.output("Dry run: not running it."))
+            )?;
+            return Ok(0);
+        }
+        if !self.permission(
+            &format!("{label} command"),
+            &checked.to_string(),
+            Some(&why),
+            input,
+            out,
+        )? {
+            writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
+            return Ok(0);
+        }
+        let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
+        let result = self.runner.run(&checked, &self.cwd, timeout);
+        let outcome = match &result {
+            RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
+            RunOutcome::TimedOut { .. } => Outcome::TimedOut,
+            RunOutcome::Stopped { .. } => Outcome::Stopped,
+            RunOutcome::FailedToStart(_) => Outcome::FailedToStart,
+        };
+        self.memory.remember(Entry {
+            command: command.clone(),
+            slots: std::collections::BTreeMap::new(),
+            outcome,
+        });
+        let text = match result {
+            RunOutcome::Finished {
+                code: Some(0),
+                stdout,
+                ..
+            } => stdout.text,
+            _ => {
+                let text =
+                    format!("I couldn't read a manual for {tool} (`{command}` did not work).");
+                writeln!(out, "{}", style.error(&text))?;
+                return Ok(0);
+            }
+        };
+        let lines = text.lines().count();
+        let learned = crate::manual::learn_from(tool, &text);
+        let forms = crate::skills::manual_forms(
+            tool,
+            &learned.forms,
+            self.settings.home.as_deref(),
+            &self.skills.borrow().forms(),
+        );
+        if forms.is_empty() {
+            let text = format!(
+                "I read the {tool} manual ({lines} lines) but found no commands in it that I can learn by myself."
+            );
+            writeln!(out, "{}", style.say(&text))?;
+            return Ok(0);
+        }
+        let commands = learned.forms.len();
+        let mut list = Vec::new();
+        for found in &learned.forms {
+            let short = found
+                .alias
+                .as_ref()
+                .map(|a| format!(" (or {tool} {a})"))
+                .unwrap_or_default();
+            list.push(format!(
+                "{}{short} → {}  {}",
+                crate::manual::phrase(tool, found),
+                crate::manual::command(tool, found),
+                found.summary
+            ));
+        }
+        let header = format!(
+            "I read the {tool} manual ({lines} lines) and found {commands} commands I can learn:"
+        );
+        writeln!(out, "{}", style.say(&header))?;
+        writeln!(out, "{}", style.output(&list.join("\n")))?;
+        if !learned.skipped.is_empty() {
+            let text = format!(
+                "Left out {} that end, delete or change things, or run other programs: {}. Teach one by hand if you need it.",
+                learned.skipped.len(),
+                learned.skipped.join(", ")
+            );
+            writeln!(out, "{}", style.dim(&text))?;
+        }
+        let question = format!("Learn these {commands} {tool} commands? (y/n)");
+        if !ask_yes(&style, &question, input, out)? {
+            writeln!(out, "{}", style.dim(&style.output("Not learned.")))?;
+            return Ok(0);
+        }
+        let saves = self.skills.borrow().saves();
+        let saved = self.skills.borrow_mut().add_forms(tool, &forms);
+        // A listing makes the best first try (`tmux attach` would need a real terminal).
+        let example = forms
+            .iter()
+            .find(|(_, command)| command.contains(" list"))
+            .unwrap_or(&forms[0]);
+        let text = match saved {
+            Ok(()) => format!(
+                "Learned {commands} {tool} commands{}. Type a phrase such as `{}`, or the command itself (`{}`); each is shown and needs your y. `learned` lists them, `unlearn {tool}` forgets them. Other ways of asking work after the next `make release`.",
+                if saves { "" } else { " for this session only" },
+                example.0,
+                example.1
+            ),
+            Err(e) => format!("Learned {commands} {tool} commands for this session, but {e}."),
+        };
+        writeln!(out, "{}", style.say(&text))?;
+        Ok(forms.len())
+    }
+
     /// Act on a proposal: safety check → show → confirm → run → observe.
     /// Returns false if the step should stop the rest of the request.
     fn act(
@@ -2060,7 +2237,18 @@ impl<'r> Agent<'r> {
 /// Ask before a web search (add-web-search). Only `y`/`yes` (any case) searches. Reads one line
 /// from `input`, so it works at a terminal, in the full-screen frame and when piped.
 fn web_confirm(style: &Style, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
-    write!(out, "  {} ", style.bold("Search the web? (y/n)"))?;
+    ask_yes(style, "Search the web? (y/n)", input, out)
+}
+
+/// Ask a yes/no `question`. Only `y`/`yes` (any case) is yes; anything else, or end of input,
+/// is no. Reads one line from `input`, so it works at a terminal, in the frame and when piped.
+fn ask_yes(
+    style: &Style,
+    question: &str,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> io::Result<bool> {
+    write!(out, "  {} ", style.bold(question))?;
     out.flush()?;
     let mut answer = String::new();
     if input.read_line(&mut answer)? == 0 {
@@ -2340,6 +2528,8 @@ mod tests {
         failing: Vec<&'static str>,
         missing: Vec<&'static str>,
         silent: bool,
+        /// What `man` prints, if not the usual "output of …".
+        manual: &'static str,
     }
 
     impl Runner for RecordingRunner {
@@ -2363,6 +2553,8 @@ mod tests {
                 stdout: Captured {
                     text: if self.silent {
                         String::new()
+                    } else if command.program() == "man" && !self.manual.is_empty() {
+                        self.manual.to_string()
                     } else {
                         format!("output of {command}\n")
                     },
@@ -2610,7 +2802,8 @@ mod tests {
         let runner = RecordingRunner::default();
         let out = gpt_session(
             &runner,
-            "learn tree\nn\nteach tree of {dir} = tree {dir}\n\
+            // The two n: the Wikipedia page and, where tree is installed, its manual.
+            "learn tree\nn\nn\nteach tree of {dir} = tree {dir}\n\
              draw the tree of src\ny\ndraw every hidden file too\ny\n",
         );
         // The taught form runs after y; another form of the same program is refused.
@@ -3026,6 +3219,116 @@ mod tests {
         (String::from_utf8(out).unwrap(), runner.ran.borrow().clone())
     }
 
+    /// A tmux-style manual for the learn tests: one safe command with an alias, one risky one.
+    const MANUAL: &str = "COMMANDS
+       list-sessions [-F format]
+                     (alias: ls)
+               List all sessions.
+
+       kill-server [-a]
+               Kill the server.
+";
+
+    #[test]
+    fn test_learn_from_manual_needs_two_yes() {
+        let runner = RecordingRunner {
+            manual: MANUAL,
+            ..RecordingRunner::default()
+        };
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+        agent.skills.borrow_mut().start("tmux").unwrap();
+        let mut out = Vec::new();
+        agent
+            .learn(
+                "tmux",
+                None,
+                true,
+                "note",
+                &mut "y\ny\n".as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(*runner.ran.borrow(), ["man -P cat tmux"]);
+        assert!(text.contains("found 1 commands"), "{text}");
+        assert!(text.contains("tmux list sessions (or tmux ls) → tmux list-sessions"));
+        assert!(text.contains("Left out 1"), "{text}");
+        assert!(text.contains("Learned 1 tmux commands"), "{text}");
+        assert!(
+            !text.contains("teach tmux version"),
+            "no hand-teaching hint when learned"
+        );
+        assert_eq!(
+            agent.skills.borrow().forms(),
+            ["tmux list-sessions", "tmux list-sessions"]
+        );
+        // The short name and the command typed as it is both propose the command, which still
+        // needs y; kill-server was not learned, so it never runs.
+        let mut out = Vec::new();
+        agent
+            .run_interactive(
+                &mut "tmux ls\ny\ntmux list-sessions\nn\ntmux kill-server\ny\n".as_bytes(),
+                &mut out,
+                false,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(
+            *runner.ran.borrow(),
+            ["man -P cat tmux", "tmux list-sessions"],
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("● Shell(tmux list-sessions)").count(),
+            2,
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_learn_from_manual_saves_nothing_without_yes() {
+        for (input, ran) in [("n\n", 0), ("y\nn\n", 1)] {
+            let runner = RecordingRunner {
+                manual: MANUAL,
+                ..RecordingRunner::default()
+            };
+            let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+            agent.skills.borrow_mut().start("tmux").unwrap();
+            let mut out = Vec::new();
+            agent
+                .learn("tmux", None, true, "note", &mut input.as_bytes(), &mut out)
+                .unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert_eq!(runner.ran.borrow().len(), ran, "{input:?}");
+            assert!(agent.skills.borrow().forms().is_empty(), "{input:?}");
+            // Nothing learned: how to teach it by hand instead.
+            assert!(text.contains("teach tmux version"), "{text}");
+        }
+    }
+
+    #[test]
+    fn test_learn_from_manual_dry_run_reads_nothing() {
+        let runner = RecordingRunner {
+            manual: MANUAL,
+            ..RecordingRunner::default()
+        };
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(true));
+        agent.skills.borrow_mut().start("tmux").unwrap();
+        let mut out = Vec::new();
+        agent
+            .learn(
+                "tmux",
+                None,
+                true,
+                "note",
+                &mut "y\ny\n".as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+        assert!(runner.ran.borrow().is_empty());
+        assert!(agent.skills.borrow().forms().is_empty());
+    }
+
     #[test]
     fn test_runs_only_after_yes() {
         let runner = RecordingRunner::default();
@@ -3421,7 +3724,9 @@ mod tests {
         let (text, ran) = session(
             &runner,
             false,
-            "learn ssh\nn\nteach ssh version = ssh -V\nssh version\ny\nssh -v\ny\nlearned\n",
+            // The two n: the Wikipedia page and, where ssh is installed, its manual (elsewhere the
+            // second n is an unknown request, and changes nothing).
+            "learn ssh\nn\nn\nteach ssh version = ssh -V\nssh version\ny\nssh -v\ny\nlearned\n",
         );
         assert!(text.contains("I'm ready to learn ssh"), "{text}");
         assert!(text.contains("Learned for ssh"), "{text}");

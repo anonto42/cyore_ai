@@ -365,6 +365,8 @@ pub fn prepare_learned(
         .collect();
     let mut prepared = Vec::new();
     let mut warnings = Vec::new();
+    // (tool, command) → its intent in `prepared`.
+    let mut by_command: HashMap<(String, String), usize> = HashMap::new();
     for tool in tools {
         for (n, (phrase, command)) in tool.forms.iter().enumerate() {
             // The intents.json label; leaked once per form, so it lives as long as the
@@ -407,13 +409,26 @@ pub fn prepare_learned(
             } else {
                 Kind::Do
             };
+            let phrasing = Phrasing {
+                kind,
+                text: phrase.clone(),
+            };
+            // Phrases for the same command (`tmux list sessions` and `tmux ls`, from a manual:
+            // add-self-learning) are one intent with several phrasings, not two intents that
+            // would split the model's confidence between them.
+            let key = (tool.name.clone(), command.clone());
+            if let Some(&i) = by_command.get(&key) {
+                let same: &mut Prepared = &mut prepared[i];
+                let line = same.phrasings.len();
+                same.phrasings.push(phrasing);
+                same.lines.push(vec![line]);
+                continue;
+            }
+            by_command.insert(key, prepared.len());
             prepared.push(Prepared {
                 name,
                 template,
-                phrasings: vec![Phrasing {
-                    kind,
-                    text: phrase.clone(),
-                }],
+                phrasings: vec![phrasing],
                 lines: vec![vec![0]],
                 tests: Vec::new(),
                 dev: Vec::new(),
@@ -572,7 +587,8 @@ mod tests {
             .to_lowercase();
         let (tools, _) = parse(&format!(
             "[ssh]\nssh version = ssh -V\ncheck {{host}} = ssh -G {{host}}\n\
-             bad {{thing}} = ssh -G {{thing}}\n{owned} = ssh -V\npipe it = ssh -V | cat\n"
+             bad {{thing}} = ssh -G {{thing}}\n{owned} = ssh -V\npipe it = ssh -V | cat\n\
+             ssh v = ssh -V\n"
         ));
         let (learned, warnings) = prepare_learned(&tools, crate::catalog::POOLS, &catalog);
         let names: Vec<&str> = learned.iter().map(|i| i.name).collect();
@@ -588,6 +604,14 @@ mod tests {
         );
         // {thing} has no pool, `owned` is a catalog phrasing, a pipe is shell syntax.
         assert_eq!(warnings.len(), 3, "{warnings:?}");
+        // Two phrases for one command (a manual's name and short name) are one intent.
+        let texts: Vec<&str> = learned[0]
+            .phrasings
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect();
+        assert_eq!(texts, ["ssh version", "ssh v"]);
+        assert_eq!(learned[0].lines, [vec![0], vec![1]]);
     }
 
     #[test]

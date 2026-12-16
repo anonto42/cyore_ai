@@ -80,6 +80,11 @@ pub trait Runner {
     }
 }
 
+/// How much of a manual (`man -P cat <tool>`) is kept: enough for the largest manuals of
+/// command-line tools (bash's is about 400 KB), and a bound on memory all the same.
+pub const MANUAL_MAX_BYTES: usize = 1024 * 1024;
+pub const MANUAL_MAX_LINES: usize = 20_000;
+
 pub struct ProcessRunner {
     pub max_lines: usize,
     pub max_bytes: usize,
@@ -266,20 +271,27 @@ impl ProcessRunner {
                 ));
             }
         };
+        // A manual is read whole, to find a tool's commands in it (manual.rs, add-self-learning):
+        // the tmux manual is 4,000 lines and 200 KB. Everything else keeps the usual caps.
+        let (max_bytes, max_lines) = if command.program() == "man" {
+            (MANUAL_MAX_BYTES, MANUAL_MAX_LINES)
+        } else {
+            (self.max_bytes, self.max_lines)
+        };
         // Both pipes exist because we asked for them above. With `live`, both threads send their
         // lines down one channel, so stdout and stderr appear in the order they were written.
         let (sender, receiver) = mpsc::channel::<String>();
         let channel = || live.is_some().then(|| sender.clone());
         let out = drain(
             child.stdout.take().expect("stdout is piped"),
-            self.max_bytes,
-            self.max_lines,
+            max_bytes,
+            max_lines,
             channel(),
         );
         let err = drain(
             child.stderr.take().expect("stderr is piped"),
-            self.max_bytes,
-            self.max_lines,
+            max_bytes,
+            max_lines,
             channel(),
         );
         drop(sender); // only the threads hold senders now: the channel closes when both end
@@ -326,7 +338,7 @@ impl ProcessRunner {
         }
         let collect = |h: thread::JoinHandle<(Vec<u8>, bool)>| {
             let (bytes, truncated) = h.join().unwrap_or_default();
-            cap(&bytes, truncated, self.max_lines)
+            cap(&bytes, truncated, max_lines)
         };
         let (stdout, stderr) = (collect(out), collect(err));
         match finished {

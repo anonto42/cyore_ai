@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-16
 
+## add-self-learning (2026-12-16)
+
+- `learn <tool>` reads the tool's manual (`man -P cat <tool>`, the only form of `man` allowed)
+  after the Wikipedia report, finds its subcommands (`agent/src/manual.rs`: entries with flags
+  or an alias, or `tool-sub(1)` pages; `RISKY` names left out; at most 80), lists them and saves
+  them all after one `y`. tmux 3.5a: 4,130 lines, 52 learned, 37 left out. ssh's manual has none,
+  so ssh is still taught by hand.
+- Safety rule 13 reworded: forms may now come from a manual, but only after the owner's `y` on
+  the full list; Cyore still never starts learning a tool by itself.
+- Known limits: fixed commands only (no `{values}`), full-screen subcommands need a terminal,
+  rewordings need `make release`, and the release then adds one router intent per learned
+  command (52 for tmux) whose effect on dev is untested.
+
+## improve-self-knowledge (2026-12-16)
+
+- Questions about Cyore get their help topic (`help::about_topic`, `ABOUT_WORDS`, only for the
+  `about_cyore` intent); new topics `learn`, `version`, `resources`, `limits`; 11 about_cyore
+  phrasings, 5 dev sentences written first. 3 GPT cards that the catalog now owns were removed.
+- Cost on dev: router command accuracy, mean of seeds 1/2/3/42 on the original 483 sentences,
+  92.6% → 91.6% (with "disk space" in the memory phrasing: 91.9%, within noise; kept out because
+  it overlaps `disk_space`). Wins and losses were spread over all intents, none to about_cyore.
+  Shipped router (seed 42, int8): 94.7% intent / 92.2% command on the 488 dev sentences; routed
+  pair 90.3% on the 483 (was 91.1%).
+
 ## improve-router-slot-copying (2026-12-16)
 
 - Dev errors of the router: 19 requests with the right intent but a wrong value. Cause: slot

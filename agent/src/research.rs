@@ -222,6 +222,15 @@ fn wants_operate(lower: &[String]) -> bool {
 }
 
 /// A word that names a program: letters, digits, `-`, `_`, `.`, `+`.
+/// The program in a topic such as "tmux commands" or "tmux subcommands".
+fn commands_of(topic: &str) -> Option<String> {
+    let lower = topic.to_ascii_lowercase();
+    let program = lower
+        .strip_suffix(" commands")
+        .or_else(|| lower.strip_suffix(" subcommands"))?;
+    (!program.contains(' ') && program_like(program)).then(|| program.to_string())
+}
+
 fn program_like(word: &str) -> bool {
     !word.is_empty()
         && word
@@ -308,6 +317,13 @@ pub fn rewrite(step: &str, cwd: &Path) -> String {
     });
     if let Some((how_to, rest)) = learn_rest {
         let topic = clean_topic(&rest);
+        // "learn about the tmux commands": an installed program's commands, which Cyore learns
+        // from its manual (add-self-learning). "learn about linux commands" stays research.
+        if let Some(program) = commands_of(&topic)
+            && crate::skills::installed_at(&program).is_some()
+        {
+            return format!("learn the {program} commands");
+        }
         if !topic.is_empty() {
             let one_program = !topic.contains(' ') && program_like(&topic);
             if one_program && (how_to || wants_operate(&lower)) {
@@ -1141,6 +1157,21 @@ mod tests {
     }
 
     #[test]
+    fn test_commands_of() {
+        assert_eq!(commands_of("tmux commands").as_deref(), Some("tmux"));
+        assert_eq!(commands_of("Docker subcommands").as_deref(), Some("docker"));
+        assert_eq!(commands_of("linux shell commands"), None);
+        assert_eq!(commands_of("tmux"), None);
+        // An installed program (sh is everywhere on Unix): its commands, from its manual.
+        if cfg!(unix) {
+            assert_eq!(
+                rewrite("learn about the sh commands", Path::new(".")),
+                "learn the sh commands"
+            );
+        }
+    }
+
+    #[test]
     fn test_rewrite() {
         for (step, rewritten) in [
             ("web serch about the IELTS", "web search about the IELTS"),
@@ -1151,6 +1182,11 @@ mod tests {
                 "learn tmux",
             ),
             ("learn how to use jq", "learn jq"),
+            // Not a program on this computer: research, not its manual.
+            (
+                "learn about the cyore-no-such-tool commands",
+                "research cyore-no-such-tool commands",
+            ),
             ("learn about black holes", "research black holes"),
             ("learn more about the IELTS exam", "research IELTS exam"),
             ("compare rust and go", "research rust vs go"),

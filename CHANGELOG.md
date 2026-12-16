@@ -5,7 +5,23 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- Cyore learns a tool's commands from its own manual (add-self-learning). `learn tmux` reads about
+  it on Wikipedia, then reads `man -P cat tmux` (shown, needs y), lists the commands found with
+  their first sentence, and saves them all after one more y. `learn the tmux commands` (or "learn
+  about the tmux commands") skips Wikipedia. tmux 3.5a: 52 commands learned, 37 left out because
+  they kill, delete, send keys, run other programs or change settings. Each is asked as its words
+  (`tmux list sessions`), its short name (`tmux ls`) or typed (`tmux list-sessions`), and still
+  needs y every time. `man` is allowed only as `man -P cat <program>`.
+- Cyore answers questions about itself with the right help topic (improve-self-knowledge):
+  "which models do you use", "are you safe", "how much ram do you use", "what version are you",
+  "what can't you do", "can you learn new tools". New help topics: `learn`, `version`,
+  `resources` (measured size and memory), `limits`. `help <unknown word>` says there is no such
+  topic instead of guessing a command.
+
 ### Changed
+- `make release` trains one router intent per learned command, with all its phrases (a name and
+  a short name no longer split the router's confidence).
 - The router copies values that are also known words ("in Pictures", "in archive"): in training
   a slot value is sometimes shown as a random known word (slot word swap 0.3,
   improve-router-slot-copying; `intent train-router --slot-swap P`). Dev: router 92.8% → 94.8%
