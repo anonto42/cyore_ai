@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Changed
+- The router copies values that are also known words ("in Pictures", "in archive"): in training
+  a slot value is sometimes shown as a random known word (slot word swap 0.3,
+  improve-router-slot-copying; `intent train-router --slot-swap P`). Dev: router 92.8% → 94.8%
+  intent, 89.0% → 93.2% command; routed pair 91.1% → 92.3% / 88.4% → 91.1%; the router now
+  answers 88% of requests itself. Training takes about a minute (more epochs before early stop).
+
 ### Added
 - A router in front of the GPT (add-router-brains). The joint intent + slot model is back as the
   **router**: it reads every request first and, when it is sure and found every value, writes

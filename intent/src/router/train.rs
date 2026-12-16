@@ -13,7 +13,7 @@ use burn::nn::loss::{CrossEntropyLoss, CrossEntropyLossConfig};
 use burn::optim::{AdamConfig, GradientsParams};
 use burn::prelude::*;
 
-use super::batch::{Encoded, batches, make_batch};
+use super::batch::{Augment, Encoded, batches, make_batch};
 use super::model::{JointModel, ModelConfig};
 use crate::random::Rng;
 
@@ -23,6 +23,8 @@ pub struct TrainConfig {
     pub batch_size: usize,
     pub learning_rate: f64,
     pub word_dropout: f64,
+    /// Chance a slot value is shown as a random known word in training (batch.rs, `Augment`).
+    pub slot_swap: f64,
     /// Stop after this many epochs without a better validation accuracy.
     pub patience: usize,
     pub seed: u64,
@@ -36,6 +38,10 @@ impl Default for TrainConfig {
             learning_rate: 2e-3,
             // 0.1 chosen on the development set (improve-phrasing-coverage); was 0.05.
             word_dropout: 0.1,
+            // Chosen on the development set (improve-router-slot-copying, 2026-12-16): mean
+            // command accuracy over seeds 1, 2, 3, 42 was 90.1 / 91.9 / 92.3 / 92.6 / 91.7 / 91.3%
+            // for 0 / 0.1 / 0.2 / 0.3 / 0.4 / 0.5.
+            slot_swap: 0.3,
             patience: 8,
             seed: 42,
         }
@@ -144,7 +150,13 @@ pub fn train_joint(
     for epoch in 1..=tc.epochs {
         let mut total_loss = 0.0;
         for indices in batches(train, tc.batch_size, Some(&mut rng)) {
-            let batch = make_batch(train, &indices, &device, Some((tc.word_dropout, &mut rng)));
+            let augment = Augment {
+                word_dropout: tc.word_dropout,
+                slot_swap: tc.slot_swap,
+                vocab_len: config.vocab_size,
+                rng: &mut rng,
+            };
+            let batch = make_batch(train, &indices, &device, Some(augment));
             let (intent_logits, slot_logits) = model.forward(batch.ids, batch.grams);
             let [b, n, n_tags] = slot_logits.dims();
             // L = CE(intent) + mean over words of CE(tag): one sentence loss, one per word.

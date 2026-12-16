@@ -33,7 +33,7 @@ help:
 	@printf '%s\n' '  make mnist-data    Download and unpack the MNIST dataset into data/mnist/'
 	@printf '%s\n' '  make mnist         Train the MNIST classifier (release); pass options via ARGS="..."'
 	@printf '%s\n' '  make commands-data Generate the Stage 2 command dataset into data/commands/ (+ learned tools: SKILLS=file)'
-	@printf '%s\n' '  make router-train    Train the router, the fast model that reads every request first (seconds)'
+	@printf '%s\n' '  make router-train    Train the router, the fast model that reads every request first (about a minute)'
 	@printf '%s\n' '  make router-eval     Score the router on the development set'
 	@printf '%s\n' '  make router-quantize Write the int8 copy of the router and compare it with f32'
 	@printf '%s\n' '  make router-routed   Score router, GPT and the routed pair side by side (dev, int8)'

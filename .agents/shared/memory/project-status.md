@@ -1,6 +1,23 @@
 # Project Status & Design Decisions
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
+
+## improve-router-slot-copying (2026-12-16)
+
+- Dev errors of the router: 19 requests with the right intent but a wrong value. Cause: slot
+  values are never in the vocabulary, so a held-out value that is a context word elsewhere
+  (`pictures`/`downloads` in the unknown zip/wipe phrasings, `archive`, `go` in "go ahead") got
+  a word id and was read as context.
+- Fix: slot word swap in training (`batch::Augment`, default 0.3). Dev mean over seeds 1/2/3/42,
+  command: 0 → 90.1, 0.1 → 91.9, 0.2 → 92.3, 0.3 → 92.6, 0.4 → 91.7, 0.5 → 91.3 (the 0 row
+  predates the no-draw-at-0 fix). Shipped router (seed 42, no fast-train): 94.8% intent / 93.2%
+  command / 98.8% slots, 53 s, kept epoch 16; int8 identical. Value errors 19 → 9 (4 new).
+- Routed pair: 92.3% / 91.1%, router answers 424/483 (87.8%). The pair is now 2.1 points under
+  the router alone on commands (was 0.6): on what the router passes on, its unsure guess beats the
+  GPT. Open question for the owner: let the router's guess stand when the GPT writes no command?
+- Note: building `intent` with `--features fast-train` changes float summation order, so a router
+  trained that way differs slightly (93.0% vs 93.2%); `make router-train` builds without it.
+- NO test or human look taken.
 
 ## add-router-brains (2026-12-15)
 

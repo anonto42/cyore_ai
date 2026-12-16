@@ -33,26 +33,46 @@ as a router in front of it. Development set (483 requests, int8, threshold 0.7):
 
 | | Intent | Command | Slot tags | ms per request | Training |
 |---|---|---|---|---|---|
-| router alone | 92.8% | 89.0% | 98.4% | 2.1 | 30 s |
-| GPT alone | 78.5% | 73.7% | 95.9% | 11.2 | ~3 h |
-| routed pair | 91.1% | 88.4% | 98.3% | 3.9 | |
+| router alone | 94.8% | 93.2% | 98.8% | 2.1 | 53 s |
+| GPT alone | 78.5% | 73.7% | 95.9% | 12.4 | ~3 h |
+| routed pair | 92.3% | 91.1% | 98.4% | 3.7 | |
 
-The router answered 405 of 483 requests (83.9%) itself. Findings, recorded as they are:
+(With slot word swap 0.3, improve-router-slot-copying. Before it: router 92.8% / 89.0%, routed
+pair 91.1% / 88.4%, the router answering 83.9%.) The router answered 424 of 483 requests (87.8%)
+itself. Findings, recorded as they are:
 
 - On commands the router alone beats the pair: for the requests it passes on, its own unsure
   guess is right more often than the GPT. The pair is kept as the default because only the GPT
   answers in words, plans and explains.
-- The router is unsure of some plain wordings that many intents share: "list the files in src"
-  → `list_files` 0.54 vs `list_by_time` 0.20 (the catalog now has many "list … files in X"
-  intents). The routing rule sends these to the GPT, which writes `ls -la src`. A data fix would
-  come from development errors, in its own change.
+- Values that are also known words were dropped ("in Pictures", "in archive"): slot values are
+  never in the vocabulary, so the model had learned "a value is a word I don't know", and
+  `pictures`, `archive`, `go` are context words elsewhere in training. Fixed by **slot word
+  swap** (below). "list the files in src" went from `list_files` 0.54 to 0.82.
 - int8 router: 134 KB, 28% of f32, identical development scores.
+
+## Slot word swap (improve-router-slot-copying, 2026-12-16)
+
+In training, each slot value is shown as a random known word with probability 0.3 instead of its
+shape token (`batch::Augment`), so the router learns that the *place* in the sentence makes a
+value. It is the counterpart of word dropout, which hides context words. Chosen on the
+development set, mean of seeds 1, 2, 3, 42:
+
+| slot swap | 0 | 0.1 | 0.2 | **0.3** | 0.4 | 0.5 |
+|---|---|---|---|---|---|---|
+| intent | 93.3% | 93.9% | 94.0% | **94.3%** | 94.3% | 93.4% |
+| command | 90.1% | 91.9% | 92.3% | **92.6%** | 91.7% | 91.3% |
+
+(The 0 row was measured before a fix that made swap 0 draw no random numbers; with the fix,
+swap 0 reproduces the earlier router exactly: seed 42, 89.0% command.) On seed 42, the requests
+with the right intent but a wrong value fell from 19 to 9: all "Pictures", "archive", "go",
+"tmux", "cloudflare.com" cases are fixed; 4 new ones appeared ("search /srv for hello" gets no
+command). `syslog`, a file name without an extension, is still missed in 4 sentences.
 
 ## Run it
 
 ```sh
 make commands-data                        # the dataset (see dataset/README.md)
-make router-train                         # ~30 s on a laptop; saves data/models/router/
+make router-train                         # ~1 min on a laptop; saves data/models/router/
 make router-quantize                      # int8 copy, compared with f32 on dev
 make router-eval                          # report on the development set
 make router-routed                        # router, GPT and routed pair side by side (needs the GPT)
@@ -60,7 +80,7 @@ make router-routed                        # router, GPT and routed pair side by 
 
 | Command | Options |
 |---|---|
-| `intent train-router` | `--data DIR` (`data/commands`), `--out DIR` (`data/models/router`), `--epochs N` (40), `--seed N` (42), `--word-dropout P` (0.1), `--ngram-buckets B` (0), `--show-test` |
+| `intent train-router` | `--data DIR` (`data/commands`), `--out DIR` (`data/models/router`), `--epochs N` (40), `--seed N` (42), `--word-dropout P` (0.1), `--slot-swap P` (0.3), `--ngram-buckets B` (0), `--show-test` |
 | `intent eval-router` | `--data DIR`, `--model DIR`, `--set dev\|test\|human` (dev), `--q8` |
 | `intent predict-router` | `--model DIR`, `--threshold P` (0.7), `--q8`, then the request |
 | `intent quantize-router` | `--data DIR`, `--model DIR` |

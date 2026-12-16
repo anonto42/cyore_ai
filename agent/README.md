@@ -712,7 +712,7 @@ Cyore has two of its own models; no outside AI, no internet (add-router-brains):
 
 - the **router** (embedding → BiGRU → intent + slot heads, 132 KB int8) reads every request
   first. When it is sure which command is meant and found every value it needs, it fills the
-  catalog's template itself, copying names exactly as typed. It trains in about 30 seconds.
+  catalog's template itself, copying names exactly as typed. It trains in about a minute.
 - the **GPT** (a tiny decoder-only transformer, 2.3 MB int8) gets everything else: requests the
   router is unsure of or reads as unsupported, questions to answer in words, plans, and
   questions about the last output. It takes hours to train.
@@ -727,13 +727,13 @@ Development set (483 hand-written requests, int8, threshold 0.7; `make router-ro
 
 | | Intent | Command | ms per request |
 |---|---|---|---|
-| router alone (`--brain router`) | 92.8% | 89.0% | 2.1 |
-| GPT alone (`--brain gpt`) | 78.5% | 73.7% | 11.2 |
-| routed pair (`--brain auto`, the default) | 91.1% | 88.4% | 3.9 |
+| router alone (`--brain router`) | 94.8% | 93.2% | 2.1 |
+| GPT alone (`--brain gpt`) | 78.5% | 73.7% | 12.4 |
+| routed pair (`--brain auto`, the default) | 92.3% | 91.1% | 3.7 |
 
-The router answered 84% of the requests itself. On commands the router alone scores a little
-higher than the pair: for the 16% it passes on, its own unsure guess is right more often than
-the GPT. The pair is the default anyway, because only the GPT answers in words, plans and
+The router answered 88% of the requests itself. On commands the router alone scores higher
+than the pair: for the 12% it passes on, its own unsure guess is right more often than the
+GPT. The pair is the default anyway, because only the GPT answers in words, plans and
 explains output; with the router alone an unsure request gets "could you rephrase?".
 
 `--router DIR` and `--model DIR` load the router and the GPT from directories. The safety layer

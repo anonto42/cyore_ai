@@ -91,31 +91,64 @@ pub struct Batch {
     pub tags: Tensor<1, Int>,
 }
 
-/// Build a batch. With `dropout = Some((p, rng))`, each context word (tag `O`, real vocabulary
-/// word) is replaced by `<word>` with probability p: word dropout (design.md, decision 4). Its
-/// n-gram pieces are kept, which is exactly the situation of an unseen word at prediction time.
+/// What training changes in a batch (evaluation and prediction use none of it).
+pub struct Augment<'a> {
+    /// Word dropout (design.md, decision 4): each context word (tag `O`, a real vocabulary word)
+    /// becomes `<word>` with this probability. Its n-gram pieces are kept, which is exactly the
+    /// situation of an unseen word at prediction time.
+    pub word_dropout: f64,
+    /// Slot word swap (improve-router-slot-copying): each slot value becomes a random known word
+    /// with this probability. Slot values are never in the vocabulary, so without this the model
+    /// learns "a value is a word I don't know", and drops a value that happens to be a known
+    /// word at prediction time ("in Pictures", when "pictures" is also a context word). Seeing
+    /// known words in slot places teaches it that the *place* in the sentence makes a value.
+    pub slot_swap: f64,
+    /// The vocabulary size: word ids are `Vocab::first_word_id()..vocab_len`.
+    pub vocab_len: usize,
+    pub rng: &'a mut Rng,
+}
+
+/// Build a batch, changed by `augment` in training (see `Augment`).
 pub fn make_batch(
     data: &[Encoded],
     indices: &[usize],
     device: &Device,
-    dropout: Option<(f64, &mut Rng)>,
+    augment: Option<Augment>,
 ) -> Batch {
     let len = data[indices[0]].ids.len();
     let mut ids = Vec::with_capacity(indices.len() * len);
     let mut tags = Vec::with_capacity(indices.len() * len);
     let mut intents = Vec::with_capacity(indices.len());
     let mut grams = Vec::with_capacity(indices.len() * len * MAX_NGRAMS);
-    let mut dropout = dropout;
+    let mut augment = augment;
     for &i in indices {
         let e = &data[i];
         debug_assert_eq!(e.ids.len(), len, "batches must have one length");
-        let training = dropout.is_some();
+        let training = augment.is_some();
         for ((&id, &tag), row) in e.ids.iter().zip(&e.tags).zip(&e.grams) {
-            let drop = match dropout.as_mut() {
-                Some((p, rng)) => tag == 0 && id >= Vocab::first_word_id() && rng.chance(*p),
-                None => false,
+            let id = match augment.as_mut() {
+                // A context word: sometimes hidden as <word>.
+                Some(a) if tag == 0 => {
+                    if id >= Vocab::first_word_id() && a.rng.chance(a.word_dropout) {
+                        Vocab::word_id()
+                    } else {
+                        id
+                    }
+                }
+                // A slot value: sometimes shown as a random known word.
+                Some(a) => {
+                    let words = a.vocab_len.saturating_sub(Vocab::first_word_id());
+                    // No draw at all when the swap is off, so slot_swap 0 trains exactly as
+                    // before this option existed (same random sequence, same model).
+                    if words > 0 && a.slot_swap > 0.0 && a.rng.chance(a.slot_swap) {
+                        Vocab::first_word_id() + (a.rng.next_u64() % words as u64) as usize
+                    } else {
+                        id
+                    }
+                }
+                None => id,
             };
-            ids.push(if drop { Vocab::word_id() } else { id } as i64);
+            ids.push(id as i64);
             tags.push(tag as i64);
             // In training, slot values (tag ≠ O) show no pieces: the model should learn pieces of
             // context words ("procs", "directories"), not the spelling of the training file and
@@ -145,6 +178,15 @@ mod tests {
             intent,
             tags: vec![0; len],
             grams: vec![[7; MAX_NGRAMS]; len],
+        }
+    }
+
+    fn augment(word_dropout: f64, slot_swap: f64, rng: &mut Rng) -> Augment<'_> {
+        Augment {
+            word_dropout,
+            slot_swap,
+            vocab_len: Vocab::first_word_id() + 10,
+            rng,
         }
     }
 
@@ -180,7 +222,7 @@ mod tests {
             &data,
             &[0],
             &device,
-            Some((0.0, &mut Rng::new(1))),
+            Some(augment(0.0, 0.0, &mut Rng::new(1))),
         ));
         assert!(training[..MAX_NGRAMS].iter().all(|&g| g == 7));
         assert!(training[MAX_NGRAMS..].iter().all(|&g| g == 0));
@@ -214,14 +256,64 @@ mod tests {
 
         // p = 0 changes nothing; p = 1 replaces every context word with <word>.
         let mut rng = Rng::new(1);
-        let none = make_batch(&data, &[0, 1], &device, Some((0.0, &mut rng)));
+        let none = make_batch(&data, &[0, 1], &device, Some(augment(0.0, 0.0, &mut rng)));
         let none: Vec<i64> = none.ids.into_data().iter::<i64>().collect();
         assert_eq!(none, ids);
-        let all = make_batch(&data, &[0, 1], &device, Some((1.0, &mut rng)));
+        let all = make_batch(&data, &[0, 1], &device, Some(augment(1.0, 0.0, &mut rng)));
         // Dropped words keep their n-gram pieces.
         let grams: Vec<i64> = all.grams.clone().into_data().iter::<i64>().collect();
         assert!(grams.iter().all(|&g| g == 7));
         let all: Vec<i64> = all.ids.into_data().iter::<i64>().collect();
         assert!(all.iter().all(|&id| id == Vocab::word_id() as i64));
+    }
+
+    #[test]
+    fn test_slot_swap_only_on_slot_values_and_in_known_words() {
+        let device = Device::flex();
+        // Token 0 is a context word, token 1 a slot value shown by its shape (<file>).
+        let file = Vocab::special_id_of(super::super::vocab::FILE);
+        let data = vec![Encoded {
+            ids: vec![Vocab::first_word_id() + 3, file],
+            intent: 0,
+            tags: vec![0, 1],
+            grams: vec![[0; MAX_NGRAMS]; 2],
+        }];
+        let ids = |batch: Batch| -> Vec<i64> { batch.ids.into_data().iter::<i64>().collect() };
+        let mut rng = Rng::new(3);
+        // p = 0: unchanged. p = 1: the slot value becomes a known word, the context word stays.
+        let kept = ids(make_batch(
+            &data,
+            &[0],
+            &device,
+            Some(augment(0.0, 0.0, &mut rng)),
+        ));
+        assert_eq!(kept, [Vocab::first_word_id() as i64 + 3, file as i64]);
+        for _ in 0..20 {
+            let swapped = ids(make_batch(
+                &data,
+                &[0],
+                &device,
+                Some(augment(0.0, 1.0, &mut rng)),
+            ));
+            assert_eq!(swapped[0], Vocab::first_word_id() as i64 + 3);
+            let words = Vocab::first_word_id() as i64..(Vocab::first_word_id() + 10) as i64;
+            assert!(words.contains(&swapped[1]), "{swapped:?}");
+        }
+        // Evaluation never swaps.
+        assert_eq!(ids(make_batch(&data, &[0], &device, None)), kept);
+        // Same seed, same swaps.
+        let a = ids(make_batch(
+            &data,
+            &[0],
+            &device,
+            Some(augment(0.0, 0.5, &mut Rng::new(9))),
+        ));
+        let b = ids(make_batch(
+            &data,
+            &[0],
+            &device,
+            Some(augment(0.0, 0.5, &mut Rng::new(9))),
+        ));
+        assert_eq!(a, b);
     }
 }

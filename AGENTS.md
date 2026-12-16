@@ -29,7 +29,7 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **`intent/`** (Stage 2): Cyore's two models on Burn 0.22.1 (`flex` CPU backend)
   (add-router-brains). The **router** (`router/`: the joint BiGRU intent + slot model, back from
   use-gpt-only's removal; `intent train-router|eval-router|predict-router|quantize-router|eval-routed`,
-  model in `data/models/router/`, ~30 s training) reads every request first and fills the
+  model in `data/models/router/`, ~1 min training, slot word swap 0.3) reads every request first and fills the
   template itself when confident (`router::predict::router_answers`). The **tiny GPT**
   (`bpe.rs`, `gpt.rs`, `gpt_train.rs`; `intent train-gpt|eval-gpt|predict-gpt|chat-gpt|quantize-gpt`,
   model in `data/models/gpt/`, corpus from `make gpt-data`, hours of training) gets what the

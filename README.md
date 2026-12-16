@@ -94,7 +94,7 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 - **Research graph**: `graph` writes your notebook as one self-contained interactive HTML file (nodes, edges between related notes, drag/zoom/pan, click to read) to open in a browser — no server, no network, the binary stays tiny.
 - **Deeper research & sessions**: every report ends with a **"Read more"** list of the article's most-referenced topics, so one page leads to the next (`research <topic>`). `session start <name>` groups what you `remember` into a research session — listed by `session`, drawn as one colour in the graph.
 - **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
-- **Two Brains, routed**: a fast **router** (BiGRU intent + slot model, trains in ~30 s) reads every request first and writes the command itself when it is sure; a **tiny GPT** (hours to train) gets the rest: unsure requests, answers in words, plans and explanations. Both are Cyore's own models, built into the one file; `cyore --brain router|gpt` uses one alone.
+- **Two Brains, routed**: a fast **router** (BiGRU intent + slot model, trains in ~1 min) reads every request first and writes the command itself when it is sure; a **tiny GPT** (hours to train) gets the rest: unsure requests, answers in words, plans and explanations. Both are Cyore's own models, built into the one file; `cyore --brain router|gpt` uses one alone.
 - **Agent-style shell**: colour-highlighted commands, Markdown research reports, a `/command` menu with Tab completion (`/help /status /theme /clear /history /output /shortcuts /exit`), Ctrl-R to search earlier requests, and a working spinner — all plain text when piped.
 - **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
@@ -116,8 +116,8 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 | 1 | MNIST digit recogniser | `mnist/` | ✅ Done: 97.96% test accuracy after 10 epochs (784 → 128 → 10, seed 42) |
 | 1 | Architecture survey (dense, CNN, RNN, transformer) | — | 📖 Study notes in [docs/MODEL_SURVEY.md](docs/MODEL_SURVEY.md) |
 | 2 | Command dataset generator | `dataset/` | ✅ Done: 83 intents (80 commands incl. 14 Kali-style inspection/recon tools, `about_cyore`, `web_research`, `unknown`), 25,200 train / 483 dev / 269 test examples (seed 42) |
-| 2 | Router: Burn intent classifier + slot model | `intent/` | ✅ Back as the router (add-router-brains): dev intent 92.8%, command 89.0%, ~30 s training, 132 KB int8; answers 84% of dev requests itself (test not looked at yet) |
-| 2 | Tiny GPT | `intent/` | ✅ Built: decoder-only, own BPE tokenizer; dev intent 78.5%, command 73.7% (int8), ~3 h training; words, plans, explanations and what the router passes on. Routed pair: dev 91.1% / 88.4% |
+| 2 | Router: Burn intent classifier + slot model | `intent/` | ✅ Back as the router (add-router-brains, improve-router-slot-copying): dev intent 94.8%, command 93.2%, ~1 min training, 132 KB int8; answers 88% of dev requests itself (test not looked at yet) |
+| 2 | Tiny GPT | `intent/` | ✅ Built: decoder-only, own BPE tokenizer; dev intent 78.5%, command 73.7% (int8), ~3 h training; words, plans, explanations and what the router passes on. Routed pair: dev 92.3% / 91.1% |
 | 2 | Tiny seq2seq transformer | — | Removed (use-gpt-only); history in intent/README.md |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, agent-style screen, typed commands, `cd`, live output, line editing, help topics; 3.21 MiB, 10.8 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |

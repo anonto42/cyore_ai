@@ -81,6 +81,11 @@ impl Vocab {
         SPECIALS.len()
     }
 
+    /// The id of a special token (`<pad>`, a shape).
+    pub fn special_id_of(name: &str) -> usize {
+        Self::special_id(name)
+    }
+
     fn special_id(name: &str) -> usize {
         SPECIALS
             .iter()

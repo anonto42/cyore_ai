@@ -24,7 +24,7 @@ use intent::router::{DEFAULT_DIR, Predictor};
 
 pub const USAGE: &str = "\
   intent train-router    [--data DIR] [--out DIR] [--epochs N] [--seed N] [--word-dropout P]
-                         [--ngram-buckets B] [--show-test]
+                         [--slot-swap P] [--ngram-buckets B] [--show-test]
   intent eval-router     [--data DIR] [--model DIR] [--set dev|test|human] [--q8]
   intent predict-router  [--model DIR] [--threshold P] [--q8] <request...>
   intent quantize-router [--data DIR] [--model DIR]
@@ -33,6 +33,7 @@ pub const USAGE: &str = "\
 
 Router options:
   --word-dropout P  Chance a known context word is hidden in training  [default: 0.1]
+  --slot-swap P     Chance a slot value is shown as a known word in training [default: 0.3]
   --ngram-buckets B Rows of the character n-gram table; 0 = off       [default: 0]
   --show-test       Also report the test set after training (report only)
   --router DIR      eval-routed: the router         [default: data/models/router]
@@ -60,6 +61,7 @@ struct Options {
     gpt: PathBuf,
     epochs: usize,
     word_dropout: f64,
+    slot_swap: f64,
     ngram_buckets: usize,
     seed: u64,
     threshold: f32,
@@ -77,6 +79,7 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, RouterFailure> {
         gpt: PathBuf::from(GPT_DIR),
         epochs: defaults.epochs,
         word_dropout: defaults.word_dropout,
+        slot_swap: defaults.slot_swap,
         ngram_buckets: NGRAM_BUCKETS,
         seed: defaults.seed,
         threshold: DEFAULT_THRESHOLD,
@@ -116,6 +119,7 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, RouterFailure> {
             "--gpt" => o.gpt = PathBuf::from(value),
             "--epochs" => o.epochs = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
             "--word-dropout" => o.word_dropout = fraction(value).ok_or_else(bad)?,
+            "--slot-swap" => o.slot_swap = fraction(value).ok_or_else(bad)?,
             "--seed" => o.seed = value.parse().map_err(|_| bad())?,
             "--ngram-buckets" => o.ngram_buckets = value.parse().map_err(|_| bad())?,
             "--set" if ["test", "dev", "human"].contains(&value.as_str()) => o.set = value.clone(),
@@ -153,6 +157,7 @@ pub fn run(command: &str, args: &[String]) -> Option<Result<(), RouterFailure>> 
                 "--epochs",
                 "--seed",
                 "--word-dropout",
+                "--slot-swap",
                 "--ngram-buckets",
                 "--show-test",
             ],
@@ -233,6 +238,7 @@ fn train(o: &Options) -> Result<(), RouterFailure> {
     let tc = TrainConfig {
         epochs: o.epochs,
         word_dropout: o.word_dropout,
+        slot_swap: o.slot_swap,
         seed: o.seed,
         ..TrainConfig::default()
     };

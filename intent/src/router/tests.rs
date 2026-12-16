@@ -67,6 +67,7 @@ fn trained_predictor() -> Predictor {
         batch_size: 8,
         learning_rate: 1e-2,
         word_dropout: 0.0,
+        slot_swap: 0.0,
         patience: 80,
         seed: 1,
     };
