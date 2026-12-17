@@ -1431,6 +1431,9 @@ pub const INTENTS: &[Intent] = &[
             "ask: which (process|program|app) uses the most (cpu|processor)",
             "ask: what is using so much (cpu|processor)",
             "do: show [me] the (cpu hogs|cpu heavy processes)",
+            // "show the top processes" was read as `pgrep -a top` (find_process, the value
+            // "top"): "top" here means the heaviest (add-device-knowledge).
+            "do: (show [me]|list) [the] top (processes|programs|apps) [(right now|by cpu)]",
         ],
         tests: &[
             "what's slowing my computer down",
@@ -1447,6 +1450,8 @@ pub const INTENTS: &[Intent] = &[
             // Third batch, added by improve-vocabulary-coverage (written before any change).
             "what's eating my cpu",
             "processes using the most processor",
+            // Written before the "top processes" phrasing (add-device-knowledge).
+            "list the top programs",
         ],
     },
     Intent {
