@@ -456,13 +456,24 @@ impl Tool for RememberTool {
         if title.is_empty() {
             return Decision::Say(REMEMBER_USAGE.to_string());
         }
-        let body = memory.last_output().trim();
-        if body.is_empty() {
-            return Decision::Say(
-                "There is nothing to remember yet — run a command or research something first."
-                    .to_string(),
-            );
-        }
+        // "remember that the meeting is at 5", or a sentence with no output to save yet: the
+        // sentence itself is the note (teach-more), named by its first words.
+        let said = title.strip_prefix("that ").map(str::trim);
+        let output = memory.last_output().trim();
+        let (title, body): (String, String) = match said {
+            Some(text) if !text.is_empty() => (first_words(text), text.to_string()),
+            _ if output.is_empty() && title.split_whitespace().count() >= 2 => {
+                (first_words(title), title.to_string())
+            }
+            _ if output.is_empty() => {
+                return Decision::Say(
+                    "There is nothing to remember yet — run a command or research something first, or write the note: remember that the meeting is at 5."
+                        .to_string(),
+                );
+            }
+            _ => (title.to_string(), output.to_string()),
+        };
+        let (title, body) = (title.as_str(), body.as_str());
         let mut store = self.notes.borrow_mut();
         let saves = store.saves();
         // If a research session is active, say which one the note joined (add-deeper-research).
@@ -480,6 +491,14 @@ impl Tool for RememberTool {
             Err(e) => Decision::Say(format!("Could not save that note: {e}")),
         }
     }
+}
+
+/// A note's title from its text: its first five words.
+fn first_words(text: &str) -> String {
+    text.split_whitespace()
+        .take(5)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `recall <query>`: search the notebook; `recall` alone lists it.

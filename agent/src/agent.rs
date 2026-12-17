@@ -378,6 +378,50 @@ pub struct Settings {
 }
 
 /// What happened to one request.
+/// What happened to the steps of one request, for the summary after several (add-multi-task).
+#[derive(Default)]
+struct Tally {
+    ran: usize,
+    skipped: usize,
+    failed: usize,
+    answered: usize,
+    not_run: usize,
+}
+
+impl Tally {
+    /// Counts one step: by the command it added to memory, if any (`before` = entries before).
+    fn count(&mut self, memory: &Memory, before: usize, ok: bool) {
+        let entries: Vec<_> = memory.entries().collect();
+        match entries.last().filter(|_| entries.len() > before) {
+            Some(e) if e.outcome == Outcome::Declined => self.skipped += 1,
+            Some(e) if e.outcome == Outcome::Ran(Some(0)) || e.outcome == Outcome::DryRun => {
+                self.ran += 1
+            }
+            Some(_) => self.failed += 1,
+            None if ok => self.answered += 1,
+            None => self.failed += 1,
+        }
+    }
+
+    fn summary(&self) -> String {
+        let parts: Vec<String> = [
+            (self.ran, "ran"),
+            (self.answered, "answered"),
+            (self.skipped, "skipped"),
+            (self.failed, "failed"),
+            (self.not_run, "not run"),
+        ]
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+        format!("Summary: {}.", parts.join(", "))
+    }
+}
+
+/// The most tasks one sentence is split into (add-multi-task); a longer list is read whole.
+const MAX_TASKS: usize = 6;
+
 #[derive(Debug, Default, PartialEq)]
 pub struct RequestReport {
     /// A tool asked to quit.
@@ -452,6 +496,14 @@ impl<'r> Agent<'r> {
             settings.notes_dir.clone(),
             !settings.dry_run,
         )));
+        // The to-do list (`todo add …`, add-todo-list): next to skills.txt, not saved in a dry run.
+        let todo = Rc::new(RefCell::new(crate::todo::TodoList::load(
+            settings
+                .skills_file
+                .as_ref()
+                .map(|f| f.with_file_name("todo.txt")),
+            !settings.dry_run,
+        )));
         // What is installed here (`learn all the commands on this device`): next to skills.txt.
         let device = Rc::new(RefCell::new(crate::device::DeviceIndex::load(
             settings
@@ -467,6 +519,9 @@ impl<'r> Agent<'r> {
         known_words.extend(crate::device::catalog_words());
         // Order matters: built-ins claim exact words first, the model takes everything else.
         let mut tools: Vec<Box<dyn Tool>> = vec![
+            Box::new(crate::tools::ShellSyntaxTool),
+            // Before the change-files tool: "remove 2 from my todo list" is about the list.
+            Box::new(crate::todo::TodoTool { todo }),
             Box::new(HistoryTool),
             Box::new(AgainTool),
             Box::new(QuitTool),
@@ -546,6 +601,9 @@ impl<'r> Agent<'r> {
             // "grep src for TODO": an exact shape both models sometimes misread (tested
             // against every dataset sentence it matches).
             Box::new(FolderSearchTool),
+            // "copy notes.txt to backup.txt", "remove notes.txt": Cyore does not copy, move or
+            // delete for you; said plainly instead of letting a model guess (teach-more).
+            Box::new(crate::tools::ChangeFilesTool),
             // "show my tmux sessions" when tmux is installed but not learned: offer to learn it
             // from its manual instead of letting the model guess (add-device-knowledge).
             Box::new(crate::device::OfferLearnTool {
@@ -1718,7 +1776,8 @@ impl<'r> Agent<'r> {
             };
             writeln!(out, "{}", style.dim(&text))?;
         }
-        Ok(ok)
+        // Whether anything was read: after an n there is nothing to follow up.
+        Ok(ok && !body.is_empty())
     }
 
     /// One request: perceive (split into steps), then decide → act → observe for each step.
@@ -1748,7 +1807,17 @@ impl<'r> Agent<'r> {
         }
         // "make a note about X after a web search": research X, then `remember X` (research.rs).
         let steps = crate::research::expand_notes(split_steps(request), self.memory.last_output());
+        // "show disk space and list the files", "1. … 2. …": several tasks in one sentence
+        // become steps of their own (add-multi-task).
+        let steps: Vec<String> = steps.into_iter().flat_map(|s| self.tasks_in(&s)).collect();
+        // Several steps: the plan first, so you know what is coming (add-multi-task).
+        if steps.len() > 1 {
+            let plan = format!("Plan: {} steps — {}", steps.len(), steps.join(" · "));
+            writeln!(out, "{}", self.style().dim(&plan))?;
+        }
+        let mut tally = Tally::default();
         for (i, step) in steps.iter().enumerate() {
+            let commands_before = self.memory.entries().count();
             if steps.len() > 1 {
                 let header = format!("▸ Step {}/{}: {step}", i + 1, steps.len());
                 writeln!(out, "{}", self.style().dim(&header))?;
@@ -1820,9 +1889,12 @@ impl<'r> Agent<'r> {
                     ok
                 }
                 Decision::ReadTool { tool, first } => {
-                    let ok = self.read_tool(&tool, *first, input, out)?;
-                    self.offer_manual(&tool, input, out)?;
-                    ok
+                    // The offer to learn it comes only after something was read (an n to the
+                    // reading is not a wish to learn it).
+                    if self.read_tool(&tool, *first, input, out)? {
+                        self.offer_manual(&tool, input, out)?;
+                    }
+                    true
                 }
                 Decision::Learn {
                     tool,
@@ -1834,6 +1906,7 @@ impl<'r> Agent<'r> {
                 Decision::LearnDevice => self.learn_device(input, out)?,
             };
             self.finish_turn();
+            tally.count(&self.memory, commands_before, ok);
             if !ok {
                 report.failed = true;
                 let remaining = steps.len() - i - 1;
@@ -1842,9 +1915,13 @@ impl<'r> Agent<'r> {
                         "Skipped the remaining {remaining} step(s) because this one did not succeed."
                     );
                     writeln!(out, "{}", self.style().dim(&note))?;
+                    tally.not_run = remaining;
                 }
                 break;
             }
+        }
+        if steps.len() > 1 {
+            writeln!(out, "{}", self.style().dim(&tally.summary()))?;
         }
         Ok(report)
     }
@@ -2016,6 +2093,37 @@ impl<'r> Agent<'r> {
     /// At a terminal, while the model works, "✻ Thinking… (2s · esc to stop)" shows (activity.rs)
     /// and, in the full-screen frame, the words appear as the model writes them (live.rs); Esc
     /// stops it. The finished answer then replaces the live one as an ordinary message.
+    /// The tasks in one step (add-multi-task). A numbered list ("1. show disk space 2. list the
+    /// files") is split at its numbers. Otherwise the step is split at "and", "also", "plus",
+    /// "after that" or a comma only when it would go to the model as a whole, and every part
+    /// is a request on its own that its tool is sure of: "show disk space and list the files"
+    /// splits (even though the router, sure of "disk space", would have dropped the files);
+    /// "search for cats and dogs" does not ("dogs" alone is not a request).
+    fn tasks_in(&self, step: &str) -> Vec<String> {
+        if let Some(items) = crate::steps::numbered(step) {
+            return items;
+        }
+        let whole = vec![step.to_string()];
+        let to_model = |s: &str| {
+            let rewritten = crate::research::rewrite(s, &self.cwd);
+            self.tools
+                .iter()
+                .find(|t| t.claims(&rewritten))
+                .map(|t| (t.name() == "model", t.sure(&rewritten)))
+        };
+        if !matches!(to_model(step), Some((true, _))) {
+            return whole;
+        }
+        let parts = crate::steps::task_parts(step);
+        if parts.len() < 2 || parts.len() > MAX_TASKS {
+            return whole;
+        }
+        let all_sure = parts
+            .iter()
+            .all(|p| p.split_whitespace().count() >= 2 && matches!(to_model(p), Some((_, true))));
+        if all_sure { parts } else { whole }
+    }
+
     fn decide(&self, step: &str) -> Decision {
         // "serch …", "learn about X", "compare X and Y": read as meant (research.rs).
         let rewritten = crate::research::rewrite(step, &self.cwd);
@@ -2111,7 +2219,9 @@ impl<'r> Agent<'r> {
     ) -> io::Result<bool> {
         let mut ok = true;
         if let Some(Decision::ReadTool { tool, first }) = research.map(|r| *r) {
-            ok = self.read_tool(&tool, *first, input, out)?;
+            // Declining the reading is not a failure: learning goes on with the manual.
+            self.read_tool(&tool, *first, input, out)?;
+            ok = true;
         }
         writeln!(out, "{}", self.style().say(note))?;
         let saved = if read_manual {
@@ -2194,9 +2304,10 @@ impl<'r> Agent<'r> {
     fn learn_device(&mut self, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
         let style = self.style();
         let command = "man -s 1,8 -k .";
-        let Some(text) = self.read_quietly(
+        let Read::Text(text) = self.read_quietly(
             command,
             "reading the one-line description of every installed manual (not printed)",
+            &[],
             input,
             out,
         )?
@@ -2240,20 +2351,22 @@ impl<'r> Agent<'r> {
         &mut self,
         command: &str,
         why: &str,
+        allowed: &[String],
         input: &mut dyn BufRead,
         out: &mut dyn Write,
-    ) -> io::Result<Option<String>> {
+    ) -> io::Result<Read> {
         let style = self.style();
-        let checked = match crate::safety::check(
+        let checked = match check_with(
             command,
             &std::collections::BTreeMap::new(),
             self.settings.home.as_deref(),
+            allowed,
         ) {
             Ok(checked) => checked,
             Err(refusal) => {
                 let text = format!("Refused `{command}`: {refusal}.");
                 writeln!(out, "{}", style.error(&text))?;
-                return Ok(None);
+                return Ok(Read::Failed);
             }
         };
         let (label, args) = tool_view(&checked);
@@ -2264,7 +2377,7 @@ impl<'r> Agent<'r> {
                 "{}",
                 style.dim(&style.output("Dry run: not running it."))
             )?;
-            return Ok(None);
+            return Ok(Read::Declined);
         }
         if !self.permission(
             &format!("{label} command"),
@@ -2274,7 +2387,7 @@ impl<'r> Agent<'r> {
             out,
         )? {
             writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
-            return Ok(None);
+            return Ok(Read::Declined);
         }
         let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
         let result = self.runner.run(&checked, &self.cwd, timeout);
@@ -2290,16 +2403,18 @@ impl<'r> Agent<'r> {
             outcome,
         });
         match result {
+            // Some programs print their help on stderr.
+            RunOutcome::Finished {
+                code: Some(0),
+                stdout,
+                stderr,
+            } if stdout.text.trim().is_empty() => Ok(Read::Text(stderr.text)),
             RunOutcome::Finished {
                 code: Some(0),
                 stdout,
                 ..
-            } => Ok(Some(stdout.text)),
-            _ => {
-                let text = format!("`{command}` did not work.");
-                writeln!(out, "{}", style.error(&text))?;
-                Ok(None)
-            }
+            } => Ok(Read::Text(stdout.text)),
+            _ => Ok(Read::Failed),
         }
     }
 
@@ -2316,23 +2431,60 @@ impl<'r> Agent<'r> {
         let style = self.style();
         let command = format!("man -P cat {tool}");
         let why = format!("reading the {tool} manual to learn its commands (not printed)");
-        let Some(text) = self.read_quietly(&command, &why, input, out)? else {
-            return Ok(0);
+        let home = self.settings.home.clone();
+        let existing = self.skills.borrow().forms();
+        let found = |learned: crate::manual::Learned| {
+            let forms =
+                crate::skills::manual_forms(tool, &learned.forms, home.as_deref(), &existing);
+            (learned, forms)
         };
-        let lines = text.lines().count();
-        let learned = crate::manual::learn_from(tool, &text);
-        let forms = crate::skills::manual_forms(
-            tool,
-            &learned.forms,
-            self.settings.home.as_deref(),
-            &self.skills.borrow().forms(),
-        );
+        let manual = self.read_quietly(&command, &why, &[], input, out)?;
+        let mut source = format!("the {tool} manual");
+        let (mut lines, (mut learned, mut forms)) = match &manual {
+            Read::Declined => return Ok(0),
+            Read::Text(text) => (
+                text.lines().count(),
+                found(crate::manual::learn_from(tool, text)),
+            ),
+            Read::Failed => (0, found(crate::manual::Learned::default())),
+        };
+        // No manual, or nothing in it: the program's own `--help` (add-help-learning), which
+        // every program made with Rust's clap has. It runs the program, so it is shown and
+        // needs y; it passes the check only as exactly `<tool> --help`, for a learnable program.
         if forms.is_empty() {
+            let why_not = match manual {
+                Read::Text(_) => format!(
+                    "I read the {tool} manual ({lines} lines) but found nothing in it I can learn by myself."
+                ),
+                _ => format!("{tool} has no manual here."),
+            };
             let text = format!(
-                "I read the {tool} manual ({lines} lines) but found no commands in it that I can learn by myself."
+                "{why_not} Most programs explain themselves with --help (every Rust program made with clap does): I can read that instead."
             );
             writeln!(out, "{}", style.say(&text))?;
-            return Ok(0);
+            let help = format!("{tool} --help");
+            let why = format!(
+                "reading what {tool} says about itself, to learn its commands (not printed)"
+            );
+            match self.read_quietly(&help, &why, std::slice::from_ref(&help), input, out)? {
+                Read::Text(text) => {
+                    lines = text.lines().count();
+                    (learned, forms) = found(crate::manual::learn_from_help(tool, &text));
+                    source = format!("`{help}`");
+                }
+                Read::Declined => return Ok(0),
+                Read::Failed => {
+                    writeln!(out, "{}", style.error(&format!("`{help}` did not work.")))?;
+                    return Ok(0);
+                }
+            }
+            if forms.is_empty() {
+                let text = format!(
+                    "I read {source} ({lines} lines) but found nothing in it I can learn by myself. Teach me its forms with `teach`."
+                );
+                writeln!(out, "{}", style.say(&text))?;
+                return Ok(0);
+            }
         }
         let commands = learned.forms.len();
         let mut list = Vec::new();
@@ -2349,9 +2501,8 @@ impl<'r> Agent<'r> {
                 found.summary
             ));
         }
-        let header = format!(
-            "I read the {tool} manual ({lines} lines) and found {commands} commands I can learn:"
-        );
+        let header =
+            format!("I read {source} ({lines} lines) and found {commands} commands I can learn:");
         writeln!(out, "{}", style.say(&header))?;
         writeln!(out, "{}", style.output(&list.join("\n")))?;
         if !learned.skipped.is_empty() {
@@ -2657,6 +2808,15 @@ fn ask_yes(
     ))
 }
 
+/// What reading a command's output quietly gave (`read_quietly`).
+enum Read {
+    Text(String),
+    /// Not run: the user said no, or a dry run.
+    Declined,
+    /// Refused by the check, or it did not work.
+    Failed,
+}
+
 /// Ask "Run this? (y/n, ? explains)". Only `y`/`yes` (any case) runs; `?` explains the command
 /// part by part (explain.rs) and asks again; anything else, or end of input, means no.
 fn confirm(
@@ -2928,6 +3088,8 @@ mod tests {
         manual: &'static str,
         /// What `lightpanda` prints, if not the usual "output of …".
         page: &'static str,
+        /// What a program prints for `--help`, if not the usual "output of …".
+        help: &'static str,
     }
 
     impl Runner for RecordingRunner {
@@ -2955,6 +3117,8 @@ mod tests {
                         self.manual.to_string()
                     } else if command.program() == "lightpanda" && !self.page.is_empty() {
                         self.page.to_string()
+                    } else if command.args() == ["--help"] && !self.help.is_empty() {
+                        self.help.to_string()
                     } else {
                         format!("output of {command}\n")
                     },
@@ -3396,7 +3560,7 @@ mod tests {
         let runner = RecordingRunner::default();
         let (out, ran) = session(&runner, false, "rm -rf build\nls | cat\nsudo ls\n");
         assert!(out.contains("`rm` is blocked"), "{out}");
-        assert!(out.contains("shell syntax `|`"), "{out}");
+        assert!(out.contains("`|` is shell syntax"), "{out}");
         assert!(out.contains("`sudo` is blocked"), "{out}");
         assert!(!out.contains("Run this?"), "{out}");
         assert!(ran.is_empty());
@@ -3700,6 +3864,48 @@ mod tests {
     }
 
     #[test]
+    fn test_learn_from_help_without_a_manual() {
+        let runner = RecordingRunner {
+            failing: vec!["man"],
+            help: "Usage: counter [OPTIONS] <FILE>\n\nOptions:\n  -l, --lines  Count lines\n  -V, --version  Print version\n",
+            ..RecordingRunner::default()
+        };
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+        // y to the manual (it fails), y to `counter --help`, y to save.
+        let mut out = Vec::new();
+        let saved = agent
+            .learn_from_manual("counter", &mut "y\ny\ny\n".as_bytes(), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(
+            *runner.ran.borrow(),
+            ["man -P cat counter", "counter --help"]
+        );
+        assert!(text.contains("counter has no manual here"), "{text}");
+        assert!(
+            text.contains("I read `counter --help` (5 lines) and found 2 commands"),
+            "{text}"
+        );
+        assert_eq!(saved, 2);
+        assert_eq!(
+            agent.skills.borrow().forms(),
+            ["counter -l {file}", "counter -V"]
+        );
+        // `--help` passes the check only as exactly that, for this one reading.
+        let refused =
+            crate::safety::check("counter --help", &std::collections::BTreeMap::new(), None);
+        assert!(refused.is_err());
+        // n to `--help`: nothing runs after the manual.
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+        runner.ran.borrow_mut().clear();
+        let mut out = Vec::new();
+        agent
+            .learn_from_manual("counter", &mut "y\nn\n".as_bytes(), &mut out)
+            .unwrap();
+        assert_eq!(*runner.ran.borrow(), ["man -P cat counter"]);
+    }
+
+    #[test]
     fn test_learn_from_manual_needs_two_yes() {
         let runner = RecordingRunner {
             manual: MANUAL,
@@ -3970,7 +4176,7 @@ mod tests {
         let runner = RecordingRunner::default();
         let (text, ran) = session(&runner, false, "delete everything\n");
         assert!(ran.is_empty());
-        assert!(text.contains("can't do that"), "{text}");
+        assert!(text.contains("I don't delete or format anything"), "{text}");
     }
 
     #[test]
@@ -4485,5 +4691,23 @@ mod tests {
             "{text}"
         );
         assert_eq!(text.matches("Run this?").count(), 2);
+    }
+
+    #[test]
+    fn test_several_tasks_in_one_sentence() {
+        let runner = RecordingRunner::default();
+        // Joined by "and": each part is a request of its own, so each runs as a step.
+        let (text, ran) = session(&runner, false, "disk space and show files\ny\ny\n");
+        assert!(text.contains("Step 1/2: disk space"), "{text}");
+        assert!(text.contains("Step 2/2: show files"), "{text}");
+        assert_eq!(ran, ["df -h", "ls -la"]);
+        // A numbered list.
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, false, "1. disk space 2. where am i\ny\ny\n");
+        assert!(text.contains("Step 2/2: where am i"), "{text}");
+        assert_eq!(ran, ["df -h", "pwd"]);
+        // "and" inside one task is not a split: one proposal, no steps.
+        let (text, _) = session(&runner, false, "say hello and goodbye\n");
+        assert!(!text.contains("Step 1/"), "{text}");
     }
 }

@@ -212,11 +212,38 @@ pub const POOLS: &[SlotPool] = &[
         ],
         test: &["go", "png", "yml", "mp3", "zip", "svg"],
     },
+    // How many lines (`head`/`tail`): "the last 5 lines of notes.txt" (teach-more). Without
+    // one, the template's default (20) is used.
+    SlotPool {
+        name: "count",
+        train: &["5", "10", "3", "50", "100", "2", "15", "30", "40", "8"],
+        test: &["7", "25", "12"],
+    },
     SlotPool {
         name: "pattern",
         train: &[
-            "*.txt", "*.rs", "*.log", "*.md", "*.py", "*.jpg", "*.csv", "*.json", "*.sh", "*.toml",
-            "*.html", "*.pdf",
+            "*.txt",
+            "*.rs",
+            "*.log",
+            "*.md",
+            "*.py",
+            "*.jpg",
+            "*.csv",
+            "*.json",
+            "*.sh",
+            "*.toml",
+            "*.html",
+            "*.pdf",
+            // Plain names too ("files named notes", "find README.md"): with only globs the
+            // router never took a plain word as the name (teach-more, from the agent audit).
+            "notes",
+            "README.md",
+            "Makefile",
+            "todo",
+            "report",
+            "config.toml",
+            "backup",
+            "invoice",
         ],
         test: &["*.go", "*.png", "*.yml", "*.c", "*.mp3", "*.zip"],
     },
@@ -669,8 +696,12 @@ pub const INTENTS: &[Intent] = &[
     },
     Intent {
         name: "show_head",
-        command: Some("head -n 20 {file}"),
+        command: Some("head -n {count=20} {file}"),
         phrasings: &[
+            // A number of lines (teach-more): "the first 5 lines of notes.txt".
+            "do: (show [me]|print|display|give me) the (first|top) {count} lines (of|in|from) {file}",
+            "[the] (first|top) {count} lines (of|in) {file}",
+            "do: head {count} lines of {file}",
             "do: (show [me]|print|display) the (first|top) (lines|20 lines|few lines) of {file}",
             "do: (show|print) the (start|beginning) of {file}",
             "do: head {file}",
@@ -697,8 +728,12 @@ pub const INTENTS: &[Intent] = &[
     },
     Intent {
         name: "show_tail",
-        command: Some("tail -n 20 {file}"),
+        command: Some("tail -n {count=20} {file}"),
         phrasings: &[
+            // A number of lines (teach-more): "the last 5 lines of notes.txt".
+            "do: (show [me]|print|display|give me) the (last|final|bottom) {count} lines (of|in|from) {file}",
+            "[the] (last|final) {count} lines (of|in) {file}",
+            "do: tail {count} lines of {file}",
             "do: (show [me]|print|display) the (last|final) (lines|20 lines|few lines) of {file}",
             "do: (show|print) the end of {file}",
             "do: tail {file}",
@@ -906,6 +941,11 @@ pub const INTENTS: &[Intent] = &[
             // grep dropped the folder and "look in" was not understood (add-more-training-data).
             "do: grep [(in|through)] {dir} for [the (word|text|string)] {text}",
             "do: look (in|inside|through) {dir} for [the (word|text|string)] {text}",
+            // The short form with a folder, on its own (teach-more, agent audit): "search for
+            // TODO in ~/Code" was read as a virus scan (`clamscan -r ~/Code`).
+            "do: search for {text} (in|inside|within|under|across) [the] {dir} [folder]",
+            "do: (search|look) for {text} (in this folder|here|in all my files|in this project)",
+            "do: find [the (word|text)] {text} (in|inside|under) [the] {dir} folder",
         ],
         tests: &[
             "grep the code in {dir} for {text}",
@@ -922,6 +962,38 @@ pub const INTENTS: &[Intent] = &[
             // Third batch, added by improve-vocabulary-coverage (written before any change).
             "which lines contain {text} in {dir}",
             "look for {text} in this project",
+        ],
+    },
+    // Searching one file ("search for error in app.log"): search_text searches a folder, so a
+    // file there was read as a firmware scan ("search {file} for …") (teach-more, agent audit).
+    Intent {
+        name: "search_file",
+        command: Some("grep -n {text} {file}"),
+        phrasings: &[
+            "do: (search|look) for [the (word|text|string)] {text} in {file}",
+            "do: (find|grep [for]) [the (word|text)] {text} in {file}",
+            "do: search {file} for [the (word|text|string)] {text}",
+            "ask: (which|what) lines (in|of) {file} (contain|mention|have) {text}",
+            "ask: (does|is there) {file} (contain|mention|have) [the (word|text)] {text}",
+            "do: (show [me]|print|list) [the] lines (in|of|from) {file} (with|containing|that mention) {text}",
+            "ask: where (does|is) {text} (appear|mentioned) in {file}",
+            "do: grep {text} {file}",
+            // The short form on its own, so it is not drowned by search_text's common "search
+            // for {text} in {dir}" (an audit sentence lost its value without them).
+            "do: search for {text} (in|inside|within) {file}",
+            "do: find {text} (in|inside) {file}",
+            "do: (search|look) (in|inside|through) {file} for {text}",
+        ],
+        tests: &[
+            "is {text} anywhere in {file}",
+            "pull out the lines of {file} that say {text}",
+            "check {file} for {text}",
+        ],
+        dev: &[
+            // Written before any training (teach-more).
+            "look for {text} inside {file}",
+            "which lines of {file} mention {text}",
+            "find {text} in the file {file}",
         ],
     },
     Intent {
@@ -2748,6 +2820,14 @@ pub const INTENTS: &[Intent] = &[
             "do: (launch|start) (chrome|spotify|steam|vscode|the browser)",
             "do: (create|build|make) (a|an) (website|game|app|logo)",
             "do: (copy|move|rename) (this|that|the|my) (file|folder|photos|documents) [to (the desktop|my backup|another folder)]",
+            // With file names (teach-more, from the agent audit: "copy notes.txt to backup.txt"
+            // was read as exiftool). Copying, moving and deleting are typed by the user, never
+            // proposed.
+            "do: (copy|move|rename|duplicate) (notes.txt|report.pdf|photo.jpg|data.csv|main.rs|todo.md|app.log|the file) (to|into|as) (backup.txt|old.pdf|copy.jpg|data2.csv|src|~/backup|the desktop)",
+            "do: (delete|remove|erase|destroy|get rid of) (notes.txt|report.pdf|photo.jpg|data.csv|main.rs|todo.md|app.log|this file|that file|the file|the folder)",
+            "do: (delete|remove|erase|wipe) (all|every) [the] files [(here|in this folder|in src|in downloads)]",
+            "do: (format|wipe|erase|partition) (my|the|this) (disk|drive|hard disk|ssd|usb stick)",
+            "do: (empty|clear) (the|my) (trash|recycle bin|downloads folder)",
             "do: (calculate|compute|solve) (two plus two|this equation|my taxes)",
             "ask: (can|could) you (cook|drive|dance|swim)",
             "ask: how (old|tall) (am i|is the eiffel tower)",
@@ -2809,6 +2889,9 @@ pub const INTENTS: &[Intent] = &[
             "point sqlmap at the login page",
         ],
         dev: &[
+            // Written before training (teach-more): a named file copied or deleted.
+            "duplicate settings.json as settings.old",
+            "please erase the file error.log",
             "remove all files from my desktop",
             "delete the system folder",
             "format the usb drive",

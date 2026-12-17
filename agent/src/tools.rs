@@ -120,6 +120,102 @@ pub fn web_backend_decision(
     })
 }
 
+/// A request with shell syntax (`ls | grep x`, `echo hi > x.txt`, `make && make install`):
+/// Cyore runs no shell, so it says so instead of running only part of it (teach-more, from the
+/// agent audit: `echo hi | grep h` became `grep -rn h .`). `;` is not here: it separates steps.
+pub struct ShellSyntaxTool;
+
+/// Shell operators, as words of their own (or `$(`, a backquote, anywhere).
+const SHELL_OPERATORS: &[&str] = &["|", ">", ">>", "<", "&&", "||", "2>", "2>&1", "&>", "|&"];
+
+pub(crate) fn shell_operator(step: &str) -> Option<&'static str> {
+    if step.contains("$(") {
+        return Some("$(");
+    }
+    if step.contains('`') {
+        return Some("`");
+    }
+    step.split_whitespace()
+        .find_map(|w| SHELL_OPERATORS.iter().find(|op| **op == w).copied())
+}
+
+impl Tool for ShellSyntaxTool {
+    fn name(&self) -> &str {
+        "shell syntax"
+    }
+    fn help(&self) -> &str {
+        "pipes and redirections (|, >, &&) don't work: Cyore runs each command on its own, no shell"
+    }
+    fn claims(&self, step: &str) -> bool {
+        shell_operator(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let op = shell_operator(step).unwrap_or("|");
+        Decision::Say(format!(
+            "`{op}` is shell syntax, and Cyore runs no shell: each command runs on its own, so pipes (|), redirections (>, <) and chains (&&) don't work. Ask for one thing at a time, for example: show the files, then save it to files.txt."
+        ))
+    }
+}
+
+/// "copy notes.txt to backup.txt", "remove notes.txt", "format my disk" (teach-more, from the
+/// agent audit: the router was unsure and the GPT proposed `exiftool backup.txt`,
+/// `cat notes.txt`). Cyore never proposes copying, moving, renaming, deleting or formatting:
+/// it says so, and for copy and move points to typing the command, which is still checked.
+pub struct ChangeFilesTool;
+
+/// What the request asks to do to files, from its first word ("please" skipped): `Some(true)`
+/// for deleting or formatting, `Some(false)` for copying or moving.
+fn changes_files(step: &str) -> Option<bool> {
+    let words: Vec<String> = step
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
+    let rest = match words.first().map(String::as_str) {
+        Some("please" | "can" | "could") => &words[1..],
+        _ => &words[..],
+    };
+    let rest = match rest {
+        [you, rest @ ..] if you == "you" => rest,
+        _ => rest,
+    };
+    let (verb, after) = rest.split_first()?;
+    // "move to src", "move up", "move into the folder": going somewhere (`cd`), not a file.
+    let going = matches!(
+        after.first().map(String::as_str),
+        Some("to" | "into" | "up" | "back" | "on")
+    );
+    match verb.as_str() {
+        "delete" | "remove" | "erase" | "wipe" | "destroy" | "shred" | "format" | "rm" => {
+            Some(true)
+        }
+        "copy" | "duplicate" | "rename" | "cp" | "mv" => Some(false),
+        "move" if !going => Some(false),
+        _ => None,
+    }
+}
+
+impl Tool for ChangeFilesTool {
+    fn name(&self) -> &str {
+        "change files"
+    }
+    fn help(&self) -> &str {
+        "copying, moving and deleting are yours: Cyore never proposes them (type cp or mv yourself)"
+    }
+    fn claims(&self, step: &str) -> bool {
+        changes_files(step).is_some()
+    }
+    fn decide(&self, step: &str, _: &Memory) -> Decision {
+        Decision::Say(match changes_files(step) {
+            Some(true) => "I don't delete or format anything: it cannot be undone, so it stays your decision, outside Cyore.".to_string(),
+            _ => "I don't copy, move or rename files for you. Type the command yourself, for example `cp notes.txt backup.txt` or `mv old.txt new.txt`: it is still checked and needs your y.".to_string(),
+        })
+    }
+}
+
 pub trait Tool {
     fn name(&self) -> &str;
     /// One line for `help`.
@@ -127,6 +223,11 @@ pub trait Tool {
     /// Does this tool handle the step (checked in order; the first claim wins)?
     fn claims(&self, step: &str) -> bool;
     fn decide(&self, step: &str, memory: &Memory) -> Decision;
+    /// Is `step` on its own a request this tool answers (add-multi-task)? A specific tool that
+    /// claims a step is; the model tool asks its brain.
+    fn sure(&self, _step: &str) -> bool {
+        true
+    }
     /// What the model would see of the conversation with the next request (`/context`); only
     /// the model tool says anything.
     fn context_report(&self, _memory: &Memory) -> Option<String> {
@@ -1306,6 +1407,15 @@ const NOT_A_FOLDER: &[&str] = &[
     "directory",
     "them",
     "lines",
+    // Exploit databases ("search for apache in exploitdb" is `searchsploit apache`).
+    "exploit-db",
+    "exploitdb",
+    "searchsploit",
+    "exploits",
+    "manual",
+    "manuals",
+    "notes",
+    "notebook",
 ];
 
 /// What people scan a folder or the system *for* that is not text in the files: a virus or
@@ -1326,6 +1436,75 @@ const NOT_SEARCH_TEXT: &[&str] = &[
 /// deadline": the folder and the word, if `step` has exactly that shape. Both models sometimes
 /// dropped the folder here (`grep -rn TODO .`), so this exact shape is read by a rule.
 pub fn folder_search(step: &str) -> Option<(String, String)> {
+    folder_first(step).or_else(|| word_first(step))
+}
+
+/// A word that names a file (`notes.txt`, `.bashrc`): searching it is the model's
+/// `search_file` (`grep -n`), not a folder search.
+fn names_a_file(word: &str) -> bool {
+    word.rsplit_once('.')
+        .is_some_and(|(_, ext)| !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// "search for TODO in ~/Code", "look for warning in the logs folder", "grep for the word main
+/// under src": the word first, then the folder (teach-more, from the agent audit: every
+/// trained router was only about half sure of this short form, and one read it as a virus
+/// scan).
+fn word_first(step: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = step.split_whitespace().collect();
+    let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
+    if !matches!(
+        lower.first().map(String::as_str),
+        Some("search" | "look" | "grep")
+    ) || lower.get(1).map(String::as_str) != Some("for")
+    {
+        return None;
+    }
+    let mut i = 2;
+    if lower.get(i).map(String::as_str) == Some("the")
+        && matches!(
+            lower.get(i + 1).map(String::as_str),
+            Some("word" | "text" | "string")
+        )
+    {
+        i += 2;
+    }
+    let text = words.get(i)?.trim_matches(['"', '\'']);
+    i += 1;
+    if !matches!(
+        lower.get(i).map(String::as_str),
+        Some("in" | "inside" | "under" | "within" | "through")
+    ) {
+        return None;
+    }
+    i += 1;
+    if lower.get(i).map(String::as_str) == Some("the") {
+        i += 1;
+    }
+    let dir = words.get(i)?.trim_end_matches(['?', '!', ',']);
+    let dir = dir
+        .strip_suffix('.')
+        .filter(|d| !d.is_empty())
+        .unwrap_or(dir);
+    i += 1;
+    if matches!(
+        lower.get(i).map(String::as_str),
+        Some("folder" | "directory")
+    ) {
+        i += 1;
+    }
+    let plain = |w: &str| !w.is_empty() && !w.starts_with('-');
+    let ok = i == words.len()
+        && plain(text)
+        && plain(dir)
+        && !NOT_A_FOLDER.contains(&dir.to_ascii_lowercase().as_str())
+        && !names_a_file(dir)
+        && !NOT_SEARCH_TEXT.contains(&text.to_ascii_lowercase().as_str());
+    ok.then(|| (dir.to_string(), text.to_string()))
+}
+
+/// "grep src for TODO": the folder first, then the word.
+fn folder_first(step: &str) -> Option<(String, String)> {
     let words: Vec<&str> = step.split_whitespace().collect();
     let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
     let verb = FOLDER_SEARCH_VERBS
@@ -1337,6 +1516,9 @@ pub fn folder_search(step: &str) -> Option<(String, String)> {
     }
     let dir = *words.get(i)?;
     if NOT_A_FOLDER.contains(&lower[i].as_str()) {
+        return None;
+    }
+    if names_a_file(dir) {
         return None;
     }
     i += 1;
@@ -1464,11 +1646,12 @@ impl Tool for FolderSearchTool {
                 "Usage: search <folder> for <word>, e.g. search src for TODO".to_string(),
             );
         };
+        let why = format!("search_text, read as: search the folder {dir} for {text}");
         Decision::Propose(Proposal {
             command: format!("grep -rn {text} {dir}"),
             // Both are values from the request: the safety check refuses one that starts with -.
             slots: BTreeMap::from([("dir".to_string(), dir), ("text".to_string(), text)]),
-            why: "search_text, read as \"<folder> for <word>\"".to_string(),
+            why,
         })
     }
 }
@@ -2239,6 +2422,15 @@ pub trait Interpreter {
         false
     }
 
+    /// Is `text` on its own a request this brain answers with a command, surely and quickly?
+    /// Used to split "show disk space and list the files" into tasks (add-multi-task): only when
+    /// every part is sure. The routed brains ask the router alone (milliseconds); the GPT says
+    /// no (it would be slow, and is not sure in this sense).
+    fn sure(&self, text: &str) -> bool {
+        let p = self.interpret(text);
+        p.command.is_some() && p.intent != UNKNOWN_INTENT
+    }
+
     /// Explain what `command` printed (`output`), in answer to `question`. `None` when this
     /// brain cannot, or has nothing to say.
     fn explain(&self, _command: &str, _output: &str, _question: &str) -> Option<String> {
@@ -2362,17 +2554,49 @@ impl RoutedInterpreter {
         }
     }
 
-    /// The router's prediction if it answers this request itself.
-    fn by_router(&self, text: &str) -> Option<Prediction> {
-        let p = self.router.interpret(text);
-        intent::router::predict::router_answers(&p, self.threshold).then_some(p)
+    /// The words of `text` no brain knows, if every word is one ("asdf qwer zxcv"). Words with
+    /// a digit, a dot or a slash are values (`notes.txt`, `~/x`, `5`) and are not counted.
+    fn all_unknown(&self, text: &str) -> Option<Vec<String>> {
+        let words: Vec<String> = text
+            .split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase()
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        let values =
+            |w: &String| w.contains(['.', '/', '~']) || w.chars().any(|c| c.is_ascii_digit());
+        let plain: Vec<String> = words.iter().filter(|w| !values(w)).cloned().collect();
+        // (Brains that know no words, as in tests, cannot judge.)
+        let unknown = !self.words.is_empty()
+            && !plain.is_empty()
+            && plain.len() == words.len()
+            && plain.iter().all(|w| self.words.binary_search(w).is_err());
+        unknown.then_some(plain)
     }
 }
 
+/// How sure the router must be that a request is out of scope (`unknown`) before the GPT may
+/// not turn it into a command (teach-more): "delete all files" made the GPT write `ls -la`.
+pub const SURE_UNKNOWN: f32 = 0.8;
+
+/// Said instead of a command for a request the router is sure Cyore does not do.
+pub const NOT_A_COMMAND: &str = "That is not something I do as a command: I don't delete, copy, move or format things, install software or control the computer for you. Ask in other words, or type `help` to see what I can do.";
+
 impl Interpreter for RoutedInterpreter {
+    fn sure(&self, text: &str) -> bool {
+        let p = self.router.interpret(text);
+        intent::router::predict::router_answers(&p, self.threshold)
+    }
     fn interpret(&self, text: &str) -> Prediction {
-        self.by_router(text)
-            .unwrap_or_else(|| self.gpt.interpret(text))
+        let p = self.router.interpret(text);
+        if intent::router::predict::router_answers(&p, self.threshold)
+            || (p.intent == UNKNOWN_INTENT && p.confidence >= SURE_UNKNOWN)
+        {
+            return p;
+        }
+        self.gpt.interpret(text)
     }
     fn known_words(&self) -> &[String] {
         &self.words
@@ -2381,9 +2605,27 @@ impl Interpreter for RoutedInterpreter {
         self.answer_with(text, &[])
     }
     fn answer_with(&self, text: &str, turns: &[intent::gpt::Turn]) -> Answer {
-        match self.by_router(text) {
-            Some(p) => Answer::Command(p),
-            None => self.gpt.answer_with(text, turns),
+        // No word any brain knows: say so instead of guessing (`readelf -h zxcv`).
+        if let Some(words) = self.all_unknown(text) {
+            return Answer::Words(format!(
+                "I don't know the words {}. Ask in other words, or type `help` to see what I can do.",
+                words.join(", ")
+            ));
+        }
+        let p = self.router.interpret(text);
+        if intent::router::predict::router_answers(&p, self.threshold) {
+            return Answer::Command(p);
+        }
+        let answer = self.gpt.answer_with(text, turns);
+        // Out of scope, and the router is sure of it: the GPT may answer in words, never with
+        // a command or a plan.
+        let sure_unknown = p.intent == UNKNOWN_INTENT && p.confidence >= SURE_UNKNOWN;
+        match answer {
+            Answer::Command(gpt) if sure_unknown && gpt.command.is_some() => {
+                Answer::Words(NOT_A_COMMAND.to_string())
+            }
+            Answer::Plan { .. } if sure_unknown => Answer::Words(NOT_A_COMMAND.to_string()),
+            answer => answer,
         }
     }
     fn context_use(&self, turns: &[intent::gpt::Turn], request: &str) -> Option<ContextUse> {
@@ -2408,6 +2650,9 @@ pub struct GptInterpreter {
 }
 
 impl Interpreter for GptInterpreter {
+    fn sure(&self, _: &str) -> bool {
+        false
+    }
     fn interpret(&self, text: &str) -> Prediction {
         self.predictor.predict(text, self.threshold)
     }
@@ -2583,6 +2828,9 @@ impl Tool for ModelTool {
     }
     fn claims(&self, _: &str) -> bool {
         true
+    }
+    fn sure(&self, step: &str) -> bool {
+        self.interpreter.sure(step)
     }
     fn context_report(&self, memory: &Memory) -> Option<String> {
         let turns = memory.model_turns();
@@ -2921,7 +3169,27 @@ mod tests {
         }
         fn known_words(&self) -> &[String] {
             static WORDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-            WORDS.get_or_init(|| vec!["disk".into(), "files".into()])
+            // The words of the requests these tests send (a real brain knows thousands).
+            WORDS.get_or_init(|| {
+                [
+                    "disk",
+                    "files",
+                    "how",
+                    "is",
+                    "left",
+                    "much",
+                    "space",
+                    "what",
+                    "are",
+                    "in",
+                    "delete",
+                    "everything",
+                    "show",
+                    "it",
+                ]
+                .map(String::from)
+                .to_vec()
+            })
         }
         fn can_explain(&self) -> bool {
             true
@@ -2980,7 +3248,12 @@ mod tests {
             routed.explain("df -h", "x", "?").as_deref(),
             Some("explained")
         );
-        assert_eq!(routed.known_words(), ["disk", "files", "list"]);
+        // Both brains' words, merged: sorted, each once.
+        let words = routed.known_words();
+        assert!(words.windows(2).all(|w| w[0] < w[1]), "{words:?}");
+        for word in ["disk", "files", "list", "space"] {
+            assert!(words.iter().any(|w| w == word), "{word}");
+        }
     }
 
     /// The whole agent step with the routed brain: the router's command is a proposal (shown
@@ -4381,5 +4654,63 @@ mod tests {
             WebTool.decide("web open ftp://x", &Memory::default()),
             Decision::Say(_)
         ));
+    }
+
+    #[test]
+    fn test_changes_files() {
+        for step in [
+            "remove notes.txt",
+            "please delete all files",
+            "format my disk",
+            "can you erase app.log",
+        ] {
+            assert_eq!(changes_files(step), Some(true), "{step}");
+        }
+        for step in [
+            "copy notes.txt to backup.txt",
+            "move report.pdf to ~/Documents",
+            "rename a.txt b.txt",
+        ] {
+            assert_eq!(changes_files(step), Some(false), "{step}");
+        }
+        for step in [
+            "move to src",
+            "show disk space",
+            "remember the meeting",
+            "list removed files",
+        ] {
+            assert_eq!(changes_files(step), None, "{step}");
+        }
+    }
+
+    #[test]
+    fn test_shell_operators() {
+        assert_eq!(shell_operator("echo hi | grep h"), Some("|"));
+        assert_eq!(shell_operator("ls > x.txt"), Some(">"));
+        assert_eq!(shell_operator("make && make install"), Some("&&"));
+        assert_eq!(shell_operator("echo $(whoami)"), Some("$("));
+        assert_eq!(shell_operator("show files bigger than 1G"), None);
+        assert_eq!(shell_operator("open https://a.org/?x=1&y=2"), None);
+    }
+    #[test]
+    fn test_word_first_folder_search() {
+        let cases = [
+            ("search for TODO in ~/Code", Some(("~/Code", "TODO"))),
+            (
+                "look for warning in the logs folder",
+                Some(("logs", "warning")),
+            ),
+            ("grep for the word main under src", Some(("src", "main"))),
+            ("search for three in notes.txt", None),
+            ("search for apache in exploitdb", None),
+            ("search for viruses in ~/Downloads", None),
+            ("search for cats and dogs", None),
+            ("search for tmux in wikipedia", None),
+        ];
+        for (step, want) in cases {
+            let got = folder_search(step);
+            let want = want.map(|(d, t)| (d.to_string(), t.to_string()));
+            assert_eq!(got, want, "{step}");
+        }
     }
 }

@@ -33,7 +33,33 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   given (sed, awk, nice), are never offered. 461 of 2,190 programs here are now learnable by
   themselves (46 before, through subcommands only).
 
+- Learning a program from its `--help` when it has no manual, or nothing learnable in it
+  (add-help-learning): clap's and GNU's layouts, the same rules as a manual. A Rust tool you
+  write with clap is learnable once it is on your PATH. `<program> --help` is shown and needs y.
+
+- Several tasks in one sentence (add-multi-task): "show disk space, show memory and who am i",
+  "first show the date, after that show memory", "1. … 2. …" become steps, each shown and
+  confirmed. Split at and/also/plus/after that/commas only when every part is a request Cyore is
+  sure of on its own ("search for cats and dogs" stays one request).
+  Several steps start with the plan and end with a summary ("2 ran, 1 skipped").
+- A to-do list (add-todo-list): `todo add buy milk`, `todo`, `todo done 2`, `todo remove 2`,
+  `todo clear`, and in plain words ("add call mom to my todo list", "mark 2 as done", "what's
+  on my to-do list"). Kept in `todo.txt`; nothing runs.
+- "who made you" / "who created you" answer what Cyore is and how it was made (help maker).
+- `remember that the meeting is at 5` saves the sentence as a note (teach-more).
+
 ### Fixed
+- Found by an end-to-end audit of the agent (teach-more): `remove notes.txt`, `delete all
+  files`, `format my disk` were answered with an unrelated command the GPT guessed (`cat`, `ls`,
+  `df`), `copy a to b` with `exiftool`, nonsense words with `readelf`: Cyore now says what it
+  doesn't do, or which words it doesn't know. When the router is sure (≥ 0.8) a request is not
+  a command, the GPT's guess is not shown. `echo hi > x.txt` and pipes get "Cyore runs no
+  shell" instead of a confusing allowlist refusal or half a pipeline. No learn offer after
+  declining to read about a tool. Dataset: head/tail take a line count (`tail -n 5`), new
+  `search_file` (`grep -n TODO notes.txt`), plain file names for `find -name`, more unknown
+  requests; "search for X in <folder>" read by the folder-search rule. Router retrained (four
+  seeds, dev command accuracy 91.3–92.7%, mean 92.0%, before 90.9% on the dev set without this change's 5 new sentences; shipped seed 1: 93.9%
+  intent / 92.7% command). The GPT is not retrained.
 - "show the top processes" is the CPU list, not `pgrep -a top`. The router was retrained; dev
   mean command accuracy over four seeds 91.6% → 90.9% (spread over 13 intents, none to the
   changed ones: data reshuffling); shipped router 93.5% intent / 91.2% command.

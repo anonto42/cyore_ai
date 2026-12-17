@@ -447,17 +447,11 @@ fn option_entry(line: &str) -> Option<(Option<String>, Option<String>, bool, Str
 
 /// Find the options that take no value and offer each as a form (see the top of the file).
 fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
-    let takes = synopsis_of(tool, lines);
-    let mut seen: std::collections::BTreeSet<String> =
-        learned.forms.iter().map(|f| f.args.clone()).collect();
+    let mut entries = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let Some((short, long, value, same_line)) = option_entry(line) else {
             continue;
         };
-        if value {
-            continue; // a value could be a file to write or a program to run
-        }
-        let flag = short.clone().or_else(|| long.clone()).expect("a name");
         let mut rest: Vec<&str> = vec![same_line.as_str()];
         rest.extend(
             lines[i + 1..]
@@ -465,7 +459,23 @@ fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
                 .copied()
                 .take_while(|l| l.trim().is_empty() || indent(l) > ENTRY_INDENT),
         );
-        let summary = summary_of(&rest, 0);
+        entries.push((short, long, value, summary_of(&rest, 0)));
+    }
+    offer_options(&synopsis_of(tool, lines), entries, learned);
+}
+
+/// One option: (short name, long name, takes a value, its description's first sentence).
+type OptionEntry = (Option<String>, Option<String>, bool, String);
+
+/// Offer each option as a form (see the top of the file), with the values `takes` names.
+fn offer_options(takes: &Takes, entries: Vec<OptionEntry>, learned: &mut Learned) {
+    let mut seen: std::collections::BTreeSet<String> =
+        learned.forms.iter().map(|f| f.args.clone()).collect();
+    for (short, long, value, summary) in entries {
+        if value {
+            continue; // a value could be a file to write or a program to run
+        }
+        let flag = short.clone().or_else(|| long.clone()).expect("a name");
         if summary.is_empty() {
             continue;
         }
@@ -493,7 +503,7 @@ fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
             Some(name) => name.replace('-', " "),
             None => described_words(&summary),
         };
-        let (words, args) = match (alone, &takes) {
+        let (words, args) = match (alone, takes) {
             (Some(alone), _) => (alone.to_string(), flag.clone()),
             (None, Takes::Values(values)) => {
                 let risky_name = long_name
@@ -543,6 +553,111 @@ const REPORTS: &[&str] = &[
     "print", "prints", "display", "displays", "show", "shows", "output", "outputs", "report",
     "reports",
 ];
+
+/// Learn a program from its `--help` text (add-help-learning), for a program with no manual
+/// or nothing to learn in it: every program made with Rust's `clap`, and most others.
+///
+/// clap prints:                          GNU programs print:
+///     Usage: mytool [OPTIONS] <FILE>        Usage: ls [OPTION]... [FILE]...
+///     Commands:                               -a, --all     do not ignore entries …
+///       count  Count the lines              --help     display this help and exit
+///     Options:
+///       -c, --count      Count lines
+///       -n, --name <NAME>  Who to greet
+///
+/// The usage line is read like a manual's SYNOPSIS, entries like a manual's, by the same rules
+/// (what is never offered, the values' names).
+pub fn learn_from_help(tool: &str, help: &str) -> Learned {
+    let text = help.replace(['\u{00ad}'], "");
+    let lines: Vec<&str> = text.lines().collect();
+    let mut learned = Learned::default();
+    // Subcommands, in a `Commands:` section: `  name  description`.
+    let mut in_commands = false;
+    for line in &lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            in_commands = false;
+            continue;
+        }
+        if indent(line) == 0 {
+            let heading = trimmed.trim_end_matches(':').to_ascii_lowercase();
+            in_commands = matches!(
+                heading.as_str(),
+                "commands" | "subcommands" | "available commands"
+            );
+            continue;
+        }
+        if !in_commands {
+            continue;
+        }
+        let (name, description) = split_description(trimmed);
+        let name = name.split([',', ' ']).next().unwrap_or("");
+        if !is_name(name) || name == "help" || name == tool || description.is_empty() {
+            continue;
+        }
+        if is_risky(name) {
+            learned.skipped.push(name.to_string());
+        } else if learned.forms.len() < MAX_FORMS && !learned.forms.iter().any(|f| f.sub == name) {
+            learned.forms.push(Found {
+                sub: name.to_string(),
+                words: name.replace('-', " "),
+                args: name.to_string(),
+                alias: None,
+                summary: summary_of(&[description], 0),
+            });
+        }
+    }
+    // The usage line, read as a SYNOPSIS (its first word may be a path: it is the program).
+    let usage = lines.iter().find_map(|l| {
+        let t = l.trim();
+        let lower = t.to_ascii_lowercase();
+        lower
+            .starts_with("usage:")
+            .then(|| t[6..].trim().to_string())
+    });
+    let takes = match usage {
+        Some(usage) => {
+            let rest = usage.split_once(char::is_whitespace).map_or("", |(_, r)| r);
+            let synopsis = format!("SYNOPSIS\n       {tool} {rest}\n\n");
+            let synopsis_lines: Vec<&str> = synopsis.lines().collect();
+            synopsis_of(tool, &synopsis_lines)
+        }
+        None => Takes::Unknown,
+    };
+    // Options: `  -c, --count      Count lines`, the description after two spaces or on the
+    // next, deeper line.
+    let mut entries = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with('-') || indent(line) == 0 || indent(line) > 10 {
+            continue;
+        }
+        let (head, description) = split_description(trimmed);
+        let Some((short, long, value, _)) = option_entry(&format!("       {head}")) else {
+            continue;
+        };
+        let description = if description.is_empty() {
+            lines
+                .get(i + 1)
+                .filter(|next| indent(next) > indent(line) && !next.trim().is_empty())
+                .map_or("", |next| next.trim())
+        } else {
+            description
+        };
+        entries.push((short, long, value, summary_of(&[description], 0)));
+    }
+    offer_options(&takes, entries, &mut learned);
+    learned
+}
+
+/// `-c, --count      Count lines` → (`-c, --count`, `Count lines`): the description starts
+/// after two or more spaces.
+fn split_description(line: &str) -> (&str, &str) {
+    match line.find("  ") {
+        Some(at) => (line[..at].trim(), line[at..].trim()),
+        None => (line.trim(), ""),
+    }
+}
 
 /// A description's first words as a phrase, for an option with only a short name: "Show the
 /// tree view." → `show the tree view` (at most 5 plain words, up to a condition, without a
@@ -1007,5 +1122,75 @@ OPTIONS
         let learned = learn_from("curl", manual);
         let commands: Vec<String> = learned.forms.iter().map(|f| command("curl", f)).collect();
         assert_eq!(commands, ["curl -V"]);
+    }
+
+    #[test]
+    fn test_clap_help() {
+        let help = "\
+A tool that counts things
+
+Usage: /home/me/.cargo/bin/counter [OPTIONS] <FILE>
+
+Commands:
+  words   Count the words in a file
+  delete  Delete the counts file
+  help    Print this message or the help of the given subcommand(s)
+
+Arguments:
+  <FILE>  The file to read
+
+Options:
+  -l, --lines            Count lines instead of characters
+  -n, --name <NAME>      A name for the report
+      --skip-blank
+          Leave out blank lines
+  -h, --help             Print help
+  -V, --version          Print version
+";
+        let learned = learn_from_help("counter", help);
+        let forms: Vec<(String, String)> = learned
+            .forms
+            .iter()
+            .map(|f| (phrase("counter", f), command("counter", f)))
+            .collect();
+        assert_eq!(
+            forms,
+            [
+                ("counter words".to_string(), "counter words".to_string()),
+                (
+                    "counter lines {file}".to_string(),
+                    "counter -l {file}".to_string()
+                ),
+                (
+                    "counter skip blank {file}".to_string(),
+                    "counter --skip-blank {file}".to_string()
+                ),
+                ("counter help".to_string(), "counter -h".to_string()),
+                ("counter version".to_string(), "counter -V".to_string()),
+            ]
+        );
+        // `delete` is never offered; `--name <NAME>` takes a value.
+        assert_eq!(learned.skipped, ["delete"]);
+        assert_eq!(
+            learned.forms[1].summary,
+            "Count lines instead of characters"
+        );
+    }
+
+    #[test]
+    fn test_gnu_help() {
+        let help = "\
+Usage: lister [OPTION]... [FILE]...
+List information about the FILEs.
+
+  -a, --all                  do not ignore entries starting with .
+      --color[=WHEN]         color the output WHEN
+  -f, --force                remove without asking
+      --version  output version information and exit
+";
+        let learned = learn_from_help("lister", help);
+        let commands: Vec<String> = learned.forms.iter().map(|f| command("lister", f)).collect();
+        assert_eq!(commands, ["lister -a {file}", "lister --version"]);
+        assert_eq!(learned.skipped, ["--force"]);
     }
 }

@@ -1,6 +1,23 @@
 # Project Status & Design Decisions
 
-Last updated: 2026-12-16
+Last updated: 2026-12-17
+
+## teach-more, add-multi-task, add-help-learning (2026-12-17)
+
+- End-to-end audit (~60 scripted sessions; driver: one fresh `XDG_CONFIG_HOME` per case,
+  inputs piped). The wrong answers were almost all the GPT guessing after the router passed:
+  sure-unknown (0.85–0.99) or unsure. Lesson: the router's "unknown" is reliable; trust it
+  (`SURE_UNKNOWN` 0.8) and answer words, not the GPT's command. Fixed rules beat data for
+  copy/move/delete and shell syntax.
+- "search for X in <folder>": every seed only ~0.5 sure even after adding phrasings (it
+  competes with search_file/virus_scan); read by `folder_search`'s word-first shape instead.
+- Router seed variance on single sentences is large ("list the files": seed 42 0.50 in one
+  round, 0.90 after removing one phrasing alternative) though dev means are close; final
+  seeds 42/1/2/3 dev command 91.5/92.7/92.5/91.3 (494 sentences, mean 92.0). Shipped seed 1
+  (best dev command): 93.9 intent / 92.7 command.
+- Multi-task splitting relies on `Interpreter::sure` = router alone (cheap). It depends on the
+  router being sure of each part, so seed weakness shows up as "not split".
+- `--help` learning: a clap tool is learnable once on PATH. The GPT was not retrained.
 
 ## add-device-knowledge (2026-12-16)
 

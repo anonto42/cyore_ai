@@ -235,7 +235,7 @@ usage error. The `cyore>` prompt appears only when input is a terminal, so pipin
 
 | Step | What happens | Code |
 |---|---|---|
-| perceive | split the request into steps at `then` / `and then` / `;` | `steps.rs` |
+| perceive | split the request into steps at `then` / `and then` / `;`, then into tasks (below) | `steps.rs`, `agent.rs` |
 | decide | the first tool that claims a step decides; the model is the last tool | `tools.rs` |
 | act | safety check → show the command → `Run this? (y/n)` → run it | `agent.rs`, `safety.rs`, `runner.rs` |
 | observe | show output and exit status, remember it, stop the remaining steps if it failed | `agent.rs`, `memory.rs` |
@@ -619,6 +619,20 @@ Not saved: a ssh form may name one destination and no command: …
   and 1,100 not at all (mostly old converters and programs that take values Cyore has no name for).
   For a program in the last two groups (gzip: its operand is a "name"), the device list still
   tells Cyore what it is for, and its forms are taught by hand (`teach`).
+- **Learning from `--help` (add-help-learning): tools you make yourself.** A program with no
+  manual, or nothing learnable in it, is read from its own `--help` (shown, needs `y`: it runs
+  the program). clap's layout (`Usage:`, `Commands:`, `Options:`) and GNU's are read by the
+  same rules as a manual. So a Rust tool you write with clap is learnable: `cargo install
+  --path .` puts it on your PATH, then ask for something with it.
+
+  ```text
+  cyore> linecount words in notes.txt
+  linecount is installed here, but I haven't learned its commands yet. …
+    $ man -P cat linecount          (y) → linecount has no manual here. …
+    $ linecount --help              (y) → found 4 commands: linecount words {file} → linecount -w {file} …
+  Learn these 4 linecount commands? (y/n) y
+    $ linecount -w notes.txt        (y) → 3
+  ```
 - A learned program runs **only in the forms you taught**, each shown and confirmed with `y`
   (`ssh -v` is refused when only `ssh -V` was taught). Every other safety rule still applies.
 - Some programs can never be learned, because even a fixed form hands control to something
@@ -633,6 +647,70 @@ Not saved: a ssh form may name one destination and no command: …
   rewordings ("please ssh settings for github.com"). Name values after the dataset's slots
   (`{file}`, `{dir}`, `{host}`, `{text}`, `{pattern}`, `{program}`, `{process}`) or the form is
   used only as an exact phrase, not for training. `SKILLS=` turns this off.
+
+## Several tasks in one sentence (add-multi-task)
+
+```
+cyore> show disk space, show memory and who am i
+Plan: 3 steps — show disk space · show memory · who am i
+▸ Step 1/3: show disk space        → df -h     (y)
+▸ Step 2/3: show memory            → free -h   (n: skipped, the rest go on)
+▸ Step 3/3: who am i               → whoami    (y)
+Summary: 2 ran, 1 skipped.
+```
+
+- Besides `then` and `;`, a request is split into tasks at `and`, `also`, `plus`, `after that`
+  and commas, and at the numbers of a list (`1. show the date 2. show uptime`). A leading
+  `first` is dropped.
+- A split at `and` or a comma happens only when every part is a request on its own that Cyore is
+  sure of (the router answers it, or a built-in tool claims it), and only for a request that
+  would go to the model as a whole. "search for cats and dogs" stays one request ("dogs" is not
+  one). Before, "show disk space and list the files" ran only `df -h`: the router picked one
+  task and dropped the other.
+- Each task is a step: shown, checked and confirmed on its own; one that fails stops the rest.
+  At most 6 tasks a sentence. Several steps start with the plan and end with a summary
+  (ran, answered, skipped, failed, not run).
+
+## To-do list (`todo`, add-todo-list)
+
+```
+cyore> todo add buy milk                  Added to your to-do list as 1: buy milk.
+cyore> add call mom to my todo list       Added to your to-do list as 2: call mom.
+cyore> mark 2 as done                     Done: call mom.
+cyore> todo                               Your to-do list (1 open, 1 done):
+                                            1. [ ] buy milk
+                                            2. [x] call mom
+cyore> todo clear                         Cleared 1 finished item(s).
+```
+
+- Also: `todo done <n|words>`, `todo undo <n>`, `todo remove <n|words>`, "what's on my to-do
+  list", "remove buy milk from my todo list", "add pay rent to my todo list and show disk space"
+  (two tasks). An item is named by its number or by words of its text.
+- Cyore keeps it itself in `todo.txt` next to `skills.txt` (`[ ] open`, `[x] done`, one per
+  line, editable by hand); nothing runs, so nothing needs a y. A dry run doesn't save it.
+- No dataset sentence is read as a to-do request (tested against every one).
+
+## Plain answers instead of guesses (teach-more)
+
+From an end-to-end audit of the agent, things it now answers plainly instead of guessing:
+
+| You type | Before | Now |
+|---|---|---|
+| `remove notes.txt`, `delete all files`, `format my disk` | `cat notes.txt`, `ls -la`, `df -h` (the GPT guessed) | "I don't delete or format anything" |
+| `copy notes.txt to backup.txt` | `exiftool backup.txt` | "type `cp …` yourself" (checked, needs y) |
+| `asdf qwer zxcv` | `readelf -h zxcv` | "I don't know the words asdf, qwer, zxcv" |
+| `echo hi > x.txt`, `ls \| grep x` | "Refused `x.txt`: not on the allowlist", or half of it run | "`>` is shell syntax, and Cyore runs no shell" |
+| `remember the meeting is at 5` | "There is nothing to remember yet" | saved as a note |
+| `what is tmux`, then n | still offered to learn tmux | nothing more |
+
+- When the router is sure (≥ 0.8) a request is not something Cyore does, a command the GPT
+  proposes anyway is not shown. Every word unknown to both brains (no digits, paths or file
+  names) gets "I don't know the words" before any brain guesses.
+- Taught in the dataset: `show the last 5 lines of notes.txt` (`tail -n 5`, a `count` value),
+  `search for TODO in notes.txt` (`grep -n`, new `search_file`), `find files named notes`
+  (plain names), and the unknown requests above. "search for TODO in ~/Code" and "look for
+  warning in the logs folder" are read by the folder-search rule (every trained router was only
+  about half sure of them), tested against every dataset sentence it matches.
 
 ## Conversations (`/resume`, `--continue`, `/context`)
 
@@ -684,6 +762,8 @@ cyore> recall rust              (next session, or any time)
 
 - `remember <title>` saves the **last answer** — a report, a listing, any command's output — as a
   note under that title. Re-remembering a title updates its note.
+- `remember that the meeting is at 5` (or any sentence of two or more words when there is no
+  answer yet) saves the sentence itself, titled by its first five words.
 - `recall <query>` ranks your notes by keyword overlap and shows the best matches with a snippet;
   `recall` on its own lists them.
 - **Memory, not learning.** The model never changes. Notes are plain Markdown files in

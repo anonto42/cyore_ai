@@ -42,6 +42,79 @@ pub fn split_steps(request: &str) -> Vec<String> {
     steps
 }
 
+/// "1. show disk space 2. list the files", "1) … 2) …": the items of a numbered list
+/// (add-multi-task), if `step` is one (it starts with `1.` or `1)` and has a `2.` or `2)`).
+pub fn numbered(step: &str) -> Option<Vec<String>> {
+    let words: Vec<&str> = step.split_whitespace().collect();
+    let marker = |w: &str, n: usize| w == format!("{n}.") || w == format!("{n})");
+    if !words.first().is_some_and(|w| marker(w, 1)) {
+        return None;
+    }
+    let mut items: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let mut next = 2;
+    for word in &words[1..] {
+        if marker(word, next) {
+            items.push(current.join(" ").trim_end_matches([',', ';']).to_string());
+            current.clear();
+            next += 1;
+        } else {
+            current.push(word);
+        }
+    }
+    items.push(current.join(" ").trim_end_matches([',', ';']).to_string());
+    items.retain(|i| !i.trim().is_empty());
+    (next > 2 && items.len() > 1).then_some(items)
+}
+
+/// The parts of `step` at the words that may join two tasks ("and", "also", "plus", "after
+/// that", a comma), with a leading "first" left out: candidates only; the agent splits there
+/// only when every part is a request of its own (add-multi-task).
+pub fn task_parts(step: &str) -> Vec<String> {
+    let mut words: Vec<&str> = step.split_whitespace().collect();
+    if words
+        .first()
+        .is_some_and(|w| w.trim_end_matches(',').eq_ignore_ascii_case("first"))
+    {
+        words.remove(0);
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i];
+        let lower = word.to_ascii_lowercase();
+        let after_that = lower == "after"
+            && words
+                .get(i + 1)
+                .is_some_and(|w| w.trim_end_matches(',').eq_ignore_ascii_case("that"));
+        if after_that || matches!(lower.as_str(), "and" | "also" | "plus" | "afterwards") {
+            if !current.is_empty() {
+                parts.push(current.join(" "));
+                current.clear();
+            }
+            i += if after_that { 2 } else { 1 };
+            continue;
+        }
+        if let Some(bare) = word.strip_suffix(',') {
+            current.push(bare);
+            parts.push(current.join(" "));
+            current.clear();
+        } else {
+            current.push(word);
+        }
+        i += 1;
+    }
+    if !current.is_empty() {
+        parts.push(current.join(" "));
+    }
+    parts
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
 fn push(steps: &mut Vec<String>, words: &[&str]) {
     let step = words.join(" ");
     let step = step.trim().trim_end_matches(',').trim();
@@ -97,5 +170,31 @@ mod tests {
         assert!(split_steps("").is_empty());
         assert!(split_steps(" ; then ;; ").is_empty());
         assert_eq!(split_steps("then pwd then"), ["pwd"]);
+    }
+
+    #[test]
+    fn test_numbered_lists() {
+        assert_eq!(
+            numbered("1. show disk space 2. list the files 3) who am i").unwrap(),
+            ["show disk space", "list the files", "who am i"]
+        );
+        assert_eq!(numbered("show the 2. file"), None);
+        assert_eq!(numbered("1. show disk space"), None);
+    }
+
+    #[test]
+    fn test_task_parts() {
+        assert_eq!(
+            task_parts("first show disk space, list the files and also who am i"),
+            ["show disk space", "list the files", "who am i"]
+        );
+        assert_eq!(
+            task_parts("show uptime after that show memory"),
+            ["show uptime", "show memory"]
+        );
+        assert_eq!(
+            task_parts("search for cats and dogs"),
+            ["search for cats", "dogs"]
+        );
     }
 }

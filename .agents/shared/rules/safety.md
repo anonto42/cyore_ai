@@ -154,6 +154,10 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      tmux) gets no option forms. Values fill a form like any slot: one word each, never read as
      an option. Every form passes the same checks as a taught one, and each still runs only
      after its own `y`.
+   - A program with no manual (or nothing learnable in it) is read from its own `--help`
+     (add-help-learning). That runs the program, so it is shown and needs `y`, and it passes the
+     check only as exactly `<program> --help`, only for a program that may be learned, only
+     while that reading lasts (it is never a saved form). Its forms follow the same rules.
    - A request naming an installed program Cyore has not learned only *offers* to learn it
      (add-device-knowledge): reading the manual needs `y`, saving the forms another `y`, and
      the request then answered is a proposal that needs its own `y`. A request in other words

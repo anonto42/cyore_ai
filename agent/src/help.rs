@@ -39,7 +39,7 @@ Every command is shown first and runs only after you answer y. help safety",
         keywords: &["requests", "english", "sentences"],
         summary: "asking in plain English",
         text: "Asking in plain English
-What it does: turns a sentence into one of 79 kinds of commands (files, disk, memory, processes,
+What it does: turns a sentence into one of about 80 kinds of commands (files, disk, memory, processes,
   network settings, git, inspection, security checks, exploit search) and fills in the names you mention.
 How it works: Cyore's own small model, a tiny GPT built into the binary, reads the sentence.
   It never runs anything itself: it only proposes a command.
@@ -49,11 +49,17 @@ Examples:
   search src for TODO                  → grep -rn TODO src
   how big is \"My Files\"                → du -sh \"My Files\"   (quotes keep spaces together)
   where am i then what time is it      → two steps, each confirmed
+  show disk space and list the files   → two tasks, two steps (also: commas, \"after that\",
+                                         a numbered list \"1. … 2. …\"); split only when
+                                         each part is a request on its own
+  show the last 5 lines of notes.txt   → tail -n 5 notes.txt
+  search for TODO in notes.txt         → grep -n TODO notes.txt
 Typos: a misspelled word of 6+ letters is read as the known word one letter away
   (\"comands\" → \"commands\"); the reason line says so. Names are never changed.
 If it doesn't work: it says \"not sure\" and lists its best guesses: rephrase, type the command
-  yourself, or name the file or folder exactly. It cannot do what is not in its 79 kinds (copy, move,
-  delete, install): those are refused. Say \"what can you do\" for the full list.",
+  yourself, or name the file or folder exactly. It cannot do what is not in its kinds: copying, moving
+  and deleting stay yours (it says so, and you can type cp or mv yourself, checked as always);
+  pipes and redirections (|, >, &&) don't work, as Cyore runs no shell. Say \"what can you do\" for the full list.",
     },
     Topic {
         name: "commands",
@@ -314,6 +320,20 @@ New tools: learn ssh (reads about it, then you teach it: teach ssh version = ssh
 History lasts until you quit.",
     },
     Topic {
+        name: "maker",
+        // Not "origin" or "author": git questions ("what is the origin url").
+        keywords: &["maker", "creator"],
+        summary: "who made Cyore, and why",
+        text: "About Cyore: who made it, and how
+Cyore is a learning project: one person building, from first principles in Rust, a tiny model
+that turns plain English into terminal commands, a safe agent around it, and one small file that
+runs on small computers (the plan is in the README of its repository).
+Everything in it is its own: its examples are written by its own generator, and both of its
+models (a fast router and a tiny GPT) were trained from scratch on them. It uses no outside AI,
+and goes online only when you research something, always after your y.
+More: help brains (the models), help safety (why nothing runs without your y).",
+    },
+    Topic {
         name: "brains",
         keywords: &["brain", "brains", "model", "gpt"],
         // Not "router": "what is my router" asks about the network (routes intent).
@@ -358,7 +378,10 @@ Every command has a time limit (10 s by default, --timeout) and its output is ca
         text: "Learning a new tool
   learn tmux        read tmux's own site (the homepage its package names, else a DuckDuckGo
                     search for it), then read its manual (man -P cat tmux) and
-                    list the commands found there; one y saves them all
+                    list the commands found there (subcommands and options); one y
+                    saves them all. No manual: it reads tmux --help instead (y),
+                    so a Rust tool you make with clap can be learned too
+                    (cargo install --path . puts it on your PATH)
   learn the tmux commands
                     the same, without reading its site
   teach tmux sessions = tmux list-sessions
@@ -458,6 +481,7 @@ const ABOUT_WORDS: &[(&str, &[&str])] = &[
             "risky",
         ],
     ),
+    ("maker", &["who", "creator", "created", "invented"]),
     (
         "brains",
         &[
@@ -850,6 +874,8 @@ mod tests {
         for (question, name) in [
             ("which models do you use", "brains"),
             ("how were you trained", "brains"),
+            ("who made you", "maker"),
+            ("who created you", "maker"),
             ("are you safe", "safety"),
             ("could you damage my files", "safety"),
             ("what can't you do", "limits"),
