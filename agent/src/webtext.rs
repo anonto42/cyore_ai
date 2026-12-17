@@ -11,6 +11,25 @@ pub const INTERNETDB: &str = "https://internetdb.shodan.io/";
 
 /// Rewrite a finished `lightpanda` run for display: Shodan answers become a summary, other pages
 /// readable text, and HTTP errors a plain sentence. Other programs are returned unchanged.
+/// Lightpanda's own log lines (`$time=… $scope=page_error $level=warn …`: a page's script
+/// errors, navigation notes) say nothing about the page; after a successful fetch they are
+/// dropped, the rest of stderr is kept.
+pub fn without_browser_log(stderr: Captured) -> Captured {
+    let kept: Vec<&str> = stderr
+        .text
+        .lines()
+        .filter(|l| !(l.starts_with("$time=") && l.contains("$scope=")))
+        .collect();
+    let mut text = kept.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    Captured { text, ..stderr }
+}
+
+/// How much of a page `web open` prints (a report summarises the whole page).
+pub const PAGE_SHOWN_LINES: usize = 200;
+
 pub fn present(program: &str, args: &[String], outcome: RunOutcome) -> RunOutcome {
     if program != "lightpanda" {
         return outcome;
@@ -35,16 +54,26 @@ pub fn present(program: &str, args: &[String], outcome: RunOutcome) -> RunOutcom
                 };
             }
             let stderr = match code {
-                Some(0) => stderr,
+                Some(0) => without_browser_log(stderr),
                 _ => Captured {
                     text: http_error(&stderr.text).unwrap_or(stderr.text),
                     ..stderr
                 },
             };
+            // The page is read whole (runner::WEB_MAX_BYTES); what is printed is its start.
+            let text = clean_markdown(&stdout.text);
+            let lines: Vec<&str> = text.lines().collect();
+            let more = lines.len().saturating_sub(PAGE_SHOWN_LINES);
+            let text = if more > 0 {
+                lines[..PAGE_SHOWN_LINES].join("\n") + "\n"
+            } else {
+                text
+            };
             RunOutcome::Finished {
                 code,
                 stdout: Captured {
-                    text: clean_markdown(&stdout.text),
+                    text,
+                    omitted_lines: stdout.omitted_lines + more,
                     ..stdout
                 },
                 stderr,
@@ -233,6 +262,12 @@ pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> 
         // List items ("- x", "* x"), other headings, quotes and code are not prose. (Bold text
         // "**Rust** is …" starts with `*` too, so a list item is a marker followed by a space.)
         let list = line.starts_with("- ") || line.starts_with("* ") || line == "-" || line == "*";
+        // A project's page often says what it is in a quote under its name ("> A smarter cd
+        // command"): on sites other than Wikipedia a quote is prose.
+        let line = match line.strip_prefix("> ") {
+            Some(quote) if !url.contains("wikipedia.org/") => quote.trim(),
+            _ => line,
+        };
         if list || line.starts_with(['#', '>']) || line.starts_with("```") {
             continue;
         }
@@ -264,8 +299,13 @@ pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> 
     // Any other site (improve-research-and-basics): its bold text is not its title, and an
     // empty page is not a missing article.
     let wikipedia = url.contains("wikipedia.org/");
+    // On another site (a program's own page: add-official-sources) bold text is often a link
+    // or a slogan ("Download tmux 3.8a here"): it is the title only if it starts with the topic.
+    let title = title.map(|t| strip_links(&t).trim().to_string());
+    let names_topic = |t: &str| t.to_lowercase().starts_with(&topic.to_lowercase());
     let title = match title {
-        Some(t) if wikipedia || t.split_whitespace().count() <= 8 => t,
+        Some(t) if wikipedia => t,
+        Some(t) if t.split_whitespace().count() <= 8 && names_topic(&t) => t,
         _ => topic.to_string(),
     };
     let mut out = format!("Report: {title}\n\n");
@@ -298,7 +338,7 @@ pub fn make_report(markdown: &str, topic: &str, url: &str, size: ReportSize) -> 
     }
     let source = if wikipedia { "Wikipedia, read" } else { "Read" };
     out.push_str(&format!(
-        "\nSource: {url}\n({source} with Lightpanda; only the first 20 KB of the page. Made by Cyore's own summary, no AI.)\n"
+        "\nSource: {url}\n({source} with Lightpanda. Made by Cyore's own summary, no AI.)\n"
     ));
     out
 }
@@ -392,6 +432,8 @@ fn is_note(text: &str) -> bool {
     .any(|n| text.starts_with(n))
         || text.contains("redirects here")
         || text.contains("redirect here")
+        // A footnote on a project's page ("… use the install script instead. ↩ ↩2").
+        || text.contains('↩')
 }
 
 /// Drop a bracket that only holds a pronunciation or an audio link: "(EYE-fəl; French: Tour
@@ -449,16 +491,19 @@ fn sentences(paragraph: &str) -> Vec<String> {
 /// The subject's own name does not count (every sentence says "Turing"), and sentences of the
 /// lead, which encyclopedias write as a summary, get a bonus.
 fn summary(lead: &[String], body: &[String], title: &str, n: usize) -> Vec<String> {
-    let in_lead: usize = lead
+    // Notes can share a paragraph with the article's first sentence: drop them one by one. A
+    // sentence a page repeats (a site's "see the download page" in two places) is kept once.
+    let mut seen = std::collections::HashSet::new();
+    let mut keep = |s: &String| !is_note(s) && seen.insert(s.clone());
+    let from_lead: Vec<String> = lead
         .iter()
-        .map(|p| sentences(p).iter().filter(|s| !is_note(s)).count())
-        .sum();
-    // Notes can share a paragraph with the article's first sentence: drop them one by one.
-    let all: Vec<String> = lead
-        .iter()
-        .chain(body)
         .flat_map(|p| sentences(p))
-        .filter(|s| !is_note(s))
+        .filter(&mut keep)
+        .collect();
+    let in_lead = from_lead.len();
+    let all: Vec<String> = from_lead
+        .into_iter()
+        .chain(body.iter().flat_map(|p| sentences(p)).filter(&mut keep))
         .collect();
     let name: Vec<String> = title
         .split(|c: char| !c.is_alphanumeric())
@@ -597,6 +642,202 @@ fn strip_links(text: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// How many documentation pages of a program's site are offered after its homepage.
+pub const MAX_DOC_PAGES: usize = 3;
+
+/// Words that mark a link to a program's documentation, best first: the page that says what
+/// it does and how to start comes before reference material.
+const DOC_WORDS: &[&str] = &[
+    "getting started",
+    "getting-started",
+    "introduction",
+    "overview",
+    "features",
+    "tutorial",
+    "documentation",
+    "docs",
+    "manual",
+    "usage",
+    "guide",
+    "examples",
+    "how to",
+    "howto",
+    "faq",
+    "reference",
+    "wiki",
+];
+
+/// Links that are not documentation even when they say "docs" (a download is not read, and
+/// a site's own pages about issues, code changes or money say nothing about the program).
+const NOT_DOC_WORDS: &[&str] = &[
+    "install",
+    "download",
+    "release",
+    "blog",
+    "news",
+    "login",
+    "log in",
+    "sign",
+    "issues",
+    "pull",
+    "commit",
+    "edit",
+    "history",
+    "compare",
+    "sponsor",
+    "donate",
+    "merch",
+    "shop",
+    "contribut",
+    "license",
+    "changelog",
+    "rss",
+    ".tar",
+    ".zip",
+    ".gz",
+    ".pdf",
+    "raw",
+];
+
+/// The documentation pages a program's homepage links to (add-official-sources): links on the
+/// same site (on a code host, inside the same repository) whose text or address names
+/// documentation (`DOC_WORDS`), best first, at most `max`, each as (link text, address).
+/// Relative addresses (`/docs/`, `docs/`) are made whole; anchors on the same page, other sites
+/// and the page itself are left out.
+pub fn doc_links(markdown: &str, page_url: &str, max: usize) -> Vec<(String, String)> {
+    let Some((origin, page_path)) = split_url(page_url) else {
+        return Vec::new();
+    };
+    let host = origin
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let code_host = ["github.com", "gitlab.com", "codeberg.org"]
+        .iter()
+        .any(|h| host.trim_start_matches("www.") == *h);
+    // On a code host only the repository's own pages count (`/tmux/tmux/wiki/…`).
+    let repo: String = page_path
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("/");
+    let dir = &page_path[..page_path.rfind('/').map_or(0, |i| i + 1)];
+    let mut found: Vec<(usize, usize, String, String)> = Vec::new();
+    let chars: Vec<char> = markdown.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let link = (chars[i] == '[' && (i == 0 || chars[i - 1] != '\\'))
+            .then(|| matching(&chars, i, '[', ']'))
+            .flatten()
+            .filter(|&close| chars.get(close + 1) == Some(&'('))
+            .and_then(|close| Some((close, matching(&chars, close + 1, '(', ')')?)));
+        let Some((close, end)) = link else {
+            i += 1;
+            continue;
+        };
+        // `![alt](picture.gif)` is a picture, not a page.
+        let image = i > 0 && chars[i - 1] == '!';
+        let text: String = chars[i + 1..close].iter().collect();
+        let text = unescape(&strip_links(&text))
+            .replace(['*', '_', '`'], "")
+            .trim()
+            .to_string();
+        let target: String = chars[close + 2..end].iter().collect();
+        // `(url "title")`: the address is the first word.
+        let target = target.split_whitespace().next().unwrap_or("").to_string();
+        i = end + 1;
+        let url = if target.starts_with("https://") || target.starts_with("http://") {
+            target
+        } else if target.starts_with("//") || target.starts_with('#') || target.contains(':') {
+            continue; // another scheme (mailto:), or a place on this page
+        } else if let Some(path) = target.strip_prefix('/') {
+            format!("{origin}/{path}")
+        } else {
+            format!("{origin}{dir}{target}")
+        };
+        let url = url.split('#').next().unwrap_or("").to_string();
+        let Some((link_origin, link_path)) = split_url(&url) else {
+            continue;
+        };
+        let file = link_path
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let media = [
+            ".gif", ".png", ".jpg", ".jpeg", ".svg", ".webp", ".mp4", ".webm",
+        ]
+        .iter()
+        .any(|e| file.ends_with(e));
+        if image || media {
+            continue;
+        }
+        let same_site = link_origin.eq_ignore_ascii_case(&origin)
+            && (!code_host
+                || link_path
+                    .trim_start_matches('/')
+                    .starts_with(&format!("{repo}/")));
+        if !same_site
+            || url.trim_end_matches('/')
+                == page_url
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches('/')
+        {
+            continue;
+        }
+        let words = format!(
+            "{} {}",
+            text.to_lowercase(),
+            link_path.to_lowercase().replace(['-', '_'], " ")
+        );
+        let raw_words = format!("{} {}", text.to_lowercase(), link_path.to_lowercase());
+        if NOT_DOC_WORDS.iter().any(|w| raw_words.contains(w)) {
+            continue;
+        }
+        let Some(rank) = DOC_WORDS
+            .iter()
+            .position(|w| words.contains(w) || raw_words.contains(w))
+        else {
+            continue;
+        };
+        if found.iter().any(|f| f.3 == url) {
+            continue;
+        }
+        let text = if text.is_empty() {
+            link_path.to_string()
+        } else {
+            text
+        };
+        found.push((rank, found.len(), text, url));
+    }
+    found.sort();
+    found
+        .into_iter()
+        .take(max)
+        .map(|(_, _, text, url)| (text, url))
+        .collect()
+}
+
+/// `https://host/a/b?x` → (`https://host`, `/a/b`); `None` if it is not an http(s) address.
+fn split_url(url: &str) -> Option<(String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let end = rest.find('/').unwrap_or(rest.len());
+    let host = &rest[..end];
+    if host.is_empty() {
+        return None;
+    }
+    let path = rest[end..].split(['?', '#']).next().unwrap_or("");
+    let path = if path.is_empty() { "/" } else { path };
+    Some((format!("{scheme}://{host}"), path.to_string()))
 }
 
 /// The index of the bracket that closes the one at `open`, skipping escaped (`\]`) ones.
@@ -988,5 +1229,88 @@ North Face of Everest as seen from the path to North Base Camp on a clear and su
         }
         // Other programs are untouched.
         assert_eq!(present("ls", &[], failed.clone()), failed);
+    }
+
+    #[test]
+    fn test_other_site_title_and_browser_log() {
+        let page = "**Download [tmux 3.8a here](https://example.org/x.tar.gz)**\n\n\
+                    tmux is a terminal multiplexer. It lets you switch easily between several \
+                    programs in one terminal and detach them.\n";
+        let report = make_report(
+            page,
+            "tmux",
+            "https://github.com/tmux/tmux/wiki",
+            ReportSize::Normal,
+        );
+        assert!(report.starts_with("Report: tmux\n"), "{report}");
+        let log = Captured {
+            text: "$time=1 $scope=page_error $level=warn $msg=x\nreal error\n".to_string(),
+            ..Captured::default()
+        };
+        assert_eq!(without_browser_log(log).text, "real error\n");
+        let page = "tmux is a terminal multiplexer that lets you switch between several programs \
+                    in one terminal. See the download page for the installation options and the \
+                    release notes.\n\n\
+                    Many people use it on servers to keep long jobs running after they log out \
+                    of a session. See the download page for the installation options and the \
+                    release notes.\n";
+        let report = make_report(page, "tmux", "https://tmux.example/", ReportSize::Normal);
+        assert_eq!(
+            report.matches("See the download page").count(),
+            1,
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn test_doc_links() {
+        let page = "Welcome to tmux! See the [getting started guide](https://github.com/tmux/tmux/wiki/Getting-Started) \
+            and the [FAQ](https://github.com/tmux/tmux/wiki/FAQ), [how to install tmux](https://github.com/tmux/tmux/wiki/Installing), \
+            [Download tmux 3.8a](https://github.com/tmux/tmux/releases/download/3.8a/tmux-3.8a.tar.gz), \
+            [other docs](https://github.com/someone/else/wiki/Docs), [Features](#features), \
+            [edit](https://github.com/tmux/tmux/wiki/_edit), [Advanced Use](https://github.com/tmux/tmux/wiki/Advanced-Use)";
+        let links = doc_links(page, "https://github.com/tmux/tmux/wiki", 3);
+        assert_eq!(
+            links,
+            [
+                (
+                    "getting started guide".to_string(),
+                    "https://github.com/tmux/tmux/wiki/Getting-Started".to_string()
+                ),
+                (
+                    "FAQ".to_string(),
+                    "https://github.com/tmux/tmux/wiki/FAQ".to_string()
+                ),
+                // Another page of its wiki, after the named documentation.
+                (
+                    "Advanced Use".to_string(),
+                    "https://github.com/tmux/tmux/wiki/Advanced-Use".to_string()
+                ),
+            ]
+        );
+        // Relative addresses on an ordinary site; another site and mail are left out.
+        let page = "[Docs](/docs/) · [Tutorial](tutorial.html) · [Manual](https://elsewhere.org/manual) · \
+                    [Mail](mailto:x@jq.org) · [Download](/download/)";
+        assert_eq!(
+            doc_links(page, "https://jqlang.github.io/jq/", 5),
+            [
+                (
+                    "Tutorial".to_string(),
+                    "https://jqlang.github.io/jq/tutorial.html".to_string()
+                ),
+                (
+                    "Docs".to_string(),
+                    "https://jqlang.github.io/docs/".to_string()
+                ),
+            ]
+        );
+        assert!(doc_links("no links here", "https://x.org/", 3).is_empty());
+        // Pictures are not pages, even when named "tutorial".
+        let page = "[![demo](https://x.org/tutorial.gif)](https://x.org/tutorial.gif) \
+                    ![tutorial](/tutorial.png) [wiki](https://x.org/wiki)";
+        assert_eq!(
+            doc_links(page, "https://x.org/", 3),
+            [("wiki".to_string(), "https://x.org/wiki".to_string())]
+        );
     }
 }

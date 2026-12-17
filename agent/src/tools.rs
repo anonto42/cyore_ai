@@ -46,16 +46,31 @@ pub enum Decision {
         /// Said after the report (e.g. how to teach a tool just read about: `learn`).
         after: Option<String>,
     },
-    /// Learn a program (`learn tmux`, add-self-learning): first the Wikipedia report about it
-    /// (`research`, shown, needs y), then, if `read_manual`, its manual (`man -P cat <tool>`,
+    /// Read about a program at its original source (add-official-sources): `first` (a report of
+    /// the homepage its package names, or a web search for its official site, in which the most
+    /// likely original is read next), then up to `webtext::MAX_DOC_PAGES` documentation pages
+    /// that site links to. Every page is shown and needs y; an n stops. Kept as one note.
+    ReadTool {
+        tool: String,
+        first: Box<Decision>,
+    },
+    /// Learn a program (`learn tmux`, add-self-learning): first a report from its official site
+    /// (`research`, shown, needs y: add-official-sources), then, if `read_manual`, its manual (`man -P cat <tool>`,
     /// shown, needs y); the commands found there are shown and saved as learned forms only after
     /// another y. `note` (installed or not, saved or not) is said before the manual is read.
+    /// `then`: the request that led here ("show my tmux sessions"), answered once learned.
     Learn {
         tool: String,
-        research: Option<Proposal>,
+        /// Reading about it first: a `Report` of its official site or a `WebSearch` for it
+        /// (`tool_research`).
+        research: Option<Box<Decision>>,
         read_manual: bool,
         note: String,
+        then: Option<String>,
     },
+    /// Learn what every installed program is for (add-device-knowledge): `man -s 1,8 -k .`,
+    /// shown and confirmed, read into the device list (device.rs).
+    LearnDevice,
     /// Search through the search backend (add-web-search) instead of Wikipedia: the built-in
     /// DuckDuckGo default, or the API in `CYORE_SEARCH_URL`. The agent shows it, asks `y`, fetches
     /// with `curl`, and shows the results or, when `report`, a report built from them.
@@ -92,6 +107,12 @@ pub fn web_backend_decision(
             "wikipedia" | "wiki"
         )
     });
+    // "research tmux": a program installed here is read about at its own source
+    // (add-official-sources), not in a summary of the web.
+    let program = query.trim().to_ascii_lowercase();
+    if report && !wants_wikipedia && !program.contains(' ') && installed_tool(&program) {
+        return Some(tool_research(&program));
+    }
     (!wants_wikipedia).then(|| Decision::WebSearch {
         query: query.to_string(),
         report,
@@ -1516,7 +1537,7 @@ impl Tool for CommandTool {
 /// Where `web <words>` searches. Wikipedia's robots.txt allows `Special:Search` (general search
 /// engines such as Brave, Bing and DuckDuckGo forbid bots), and it jumps straight to the
 /// best-matching article.
-const WEB_SEARCH_URL: &str = "https://en.wikipedia.org/wiki/Special:Search?search=";
+pub(crate) const WEB_SEARCH_URL: &str = "https://en.wikipedia.org/wiki/Special:Search?search=";
 
 const WEB_USAGE: &str = "Usage: \"web <words>\" (or \"search the web for <words>\") searches the web (DuckDuckGo by default; \"web wikipedia <words>\" searches Wikipedia); \"web open <url>\" reads a page (needs Lightpanda, https://lightpanda.io/).";
 
@@ -1687,7 +1708,53 @@ pub fn world_question(step: &str, known: &[String]) -> Option<String> {
     let unknown = first.len() >= 3
         && first.bytes().all(|b| b.is_ascii_alphabetic())
         && known.binary_search(&first).is_err();
-    unknown.then_some(topic)
+    // "what is jq": a program installed here that Cyore does not run is a thing to read about,
+    // even when the model knows the word (it guessed `pgrep -a jq`). After the research Cyore
+    // offers to learn it (add-device-knowledge).
+    let program = !topic.contains(' ') && installed_tool(&topic.to_ascii_lowercase());
+    (unknown || program).then_some(topic)
+}
+
+/// Added to a program's name for a web search of its own site ("tmux official site").
+pub const OFFICIAL_SITE: &str = " official site";
+
+/// Research on a program from its original source (add-official-sources): the homepage its
+/// package names (`Homepage:` in dpkg, `%URL%` in pacman), read as a report (Lightpanda, shown,
+/// needs y); otherwise a web search (DuckDuckGo by default) for its official site. Never
+/// Wikipedia, which describes a program second-hand.
+pub fn tool_research(tool: &str) -> Decision {
+    let first = match crate::device::official_homepage(tool, std::path::Path::new("/")) {
+        Some(home) => Decision::Report {
+            proposal: page_proposal(
+                &home.url,
+                format!(
+                    "reading {tool} at its official site ({}, from the {} package)",
+                    home.url, home.package
+                ),
+            ),
+            topic: tool.to_string(),
+            size: crate::webtext::ReportSize::Normal,
+            after: None,
+        },
+        None => Decision::WebSearch {
+            query: format!("{tool}{OFFICIAL_SITE}"),
+            report: true,
+            size: crate::webtext::ReportSize::Short,
+        },
+    };
+    Decision::ReadTool {
+        tool: tool.to_string(),
+        first: Box::new(first),
+    }
+}
+
+/// A program installed here that is neither on the allowlist nor a built-in, nor Cyore itself.
+fn installed_tool(name: &str) -> bool {
+    name != "cyore"
+        && dataset::learned::is_tool_name(name)
+        && !crate::safety::ALLOWLIST.contains(&name)
+        && !crate::safety::BUILTINS.contains(&name)
+        && crate::skills::installed_at(name).is_some()
 }
 
 impl WebTool {
@@ -2579,6 +2646,10 @@ impl Tool for ModelTool {
         // Misspelled words become the known word they are one letter away from (typo.rs).
         // "who was Napoleon": about the world, not this machine; the model would only guess.
         if let Some(topic) = world_question(&quoted.text, self.interpreter.known_words()) {
+            // "what is jq": a program installed here, read at its own source.
+            if installed_tool(&topic.to_ascii_lowercase()) {
+                return tool_research(&topic.to_ascii_lowercase());
+            }
             return WebTool::search(
                 &topic,
                 format!("a question about the world; search Wikipedia for \"{topic}\""),
@@ -4114,6 +4185,15 @@ mod tests {
             assert_eq!(world_question(step, &known), None, "{step}");
         }
         assert_eq!(world_question("who was Napoleon", &[]), None);
+        // An installed program Cyore does not run (sh is everywhere on Unix), even a known word.
+        if cfg!(unix) {
+            let mut known = known.clone();
+            known.push("sh".to_string());
+            known.sort();
+            assert_eq!(world_question("what is sh", &known).as_deref(), Some("sh"));
+        }
+        // An allowlisted program is explained, not researched.
+        assert_eq!(world_question("what is ls", &known), None);
     }
 
     /// No sentence the dataset can produce (phrasings with training values, dev sentences) is

@@ -192,8 +192,9 @@ Free options (no paid engine):
     so whole-web search needs either your own SearXNG or a free key.
 Uses: curl for search (and the search API's one host); lightpanda (install from
   https://lightpanda.io/) only for \"web open <url>\", always with the same flags: obey each site's
-  robots.txt, never open private network addresses, stop on HTTP errors, wait up to 20 s, keep at
-  most 20 KB. Web commands get 30 s.
+  robots.txt, never open private network addresses, stop on HTTP errors, wait up to 20 s. A page
+  is read whole (up to 512 KB); web open prints its first 200 lines, a report summarises all of
+  it. Web commands get 30 s.
 You can't: log in, fill forms, run site scripts, download files, or open file:// or local
   addresses. Only http(s) pages.
 If it doesn't work: \"RobotsBlocked\" means the site forbids bots; \"The site answered HTTP 404\"
@@ -355,17 +356,25 @@ Every command has a time limit (10 s by default, --timeout) and its output is ca
         keywords: &["learn", "unlearn", "learned"],
         summary: "learning a new tool's commands",
         text: "Learning a new tool
-  learn tmux        read about tmux on Wikipedia, then read its manual (man -P cat tmux) and
+  learn tmux        read tmux's own site (the homepage its package names, else a DuckDuckGo
+                    search for it), then read its manual (man -P cat tmux) and
                     list the commands found there; one y saves them all
   learn the tmux commands
-                    the same, without Wikipedia
+                    the same, without reading its site
   teach tmux sessions = tmux list-sessions
                     teach a form by hand; a {name} in the phrase is a value you say each time
   learned           what Cyore has learned; unlearn tmux forgets it
+  learn all the commands on this device
+                    read what every installed program is for (one command: man -s 1,8 -k .);
+                    then ask: which tool can convert images
+When you ask for something with an installed tool Cyore hasn't learned (show my tmux
+sessions), it offers to read its manual, then does what you asked. After research on such a
+tool it offers the same. Research is kept in your notebook (recall <topic>).
 Each step is shown and needs your y. From a manual Cyore offers only commands with no values,
 and never ones that kill, delete, send keys, run or change things (teach those by hand if you
 must). A learned program runs only in its learned forms, each confirmed with y: type the phrase
-(tmux list sessions), the short name (tmux ls) or the command (tmux list-sessions). Shells,
+(tmux list sessions), the short name (tmux ls), the command (tmux list-sessions), or your own
+words naming the tool (show my tmux sessions). Shells,
 interpreters, sudo and package managers can never be learned. `make release` trains the router
 on what was learned, so it understands other ways of asking.",
     },

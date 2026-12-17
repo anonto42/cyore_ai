@@ -287,7 +287,12 @@ fn reply_of(decision: &Decision) -> (String, String) {
         Decision::Save(file) => (String::new(), format!("saved the last output to {file}")),
         Decision::WriteFile { summary, .. } => (String::new(), summary.clone()),
         Decision::Report { topic, .. } => (String::new(), format!("a report on {topic}")),
+        Decision::ReadTool { tool, .. } => (String::new(), format!("reading about {tool}")),
         Decision::Learn { tool, .. } => (String::new(), format!("learning {tool}")),
+        Decision::LearnDevice => (
+            String::new(),
+            "learning the tools on this device".to_string(),
+        ),
         Decision::WebSearch { query, .. } => (String::new(), format!("a web search for {query}")),
         Decision::Help | Decision::Quit => (String::new(), String::new()),
     }
@@ -385,6 +390,10 @@ pub struct Agent<'r> {
     tools: Vec<Box<dyn Tool>>,
     /// Learned tools: their forms are the only shapes in which a learned program may run.
     skills: SharedSkills,
+    /// The installed programs and what each is for (device.rs, add-device-knowledge).
+    device: crate::device::SharedDevice,
+    /// The notebook: research is kept in it (add-device-knowledge).
+    notes: crate::notes::SharedNotes,
     runner: &'r dyn Runner,
     memory: Memory,
     settings: Settings,
@@ -402,6 +411,10 @@ pub struct Agent<'r> {
     help: String,
     /// Set while a report request runs: the fetched page becomes a report on this topic.
     report_topic: Option<(String, crate::webtext::ReportSize)>,
+    /// The last page read as a report (address, page text), for its documentation links.
+    last_page: Option<(String, String)>,
+    /// The last web search's results, to find a program's own site among them.
+    last_search: Vec<crate::websearch::SearchResult>,
     /// The accent colour (ANSI code); `/theme` changes it (add-rich-tui).
     accent: u8,
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
@@ -435,6 +448,19 @@ impl<'r> Agent<'r> {
             settings.notes_dir.clone(),
             !settings.dry_run,
         )));
+        // What is installed here (`learn all the commands on this device`): next to skills.txt.
+        let device = Rc::new(RefCell::new(crate::device::DeviceIndex::load(
+            settings
+                .skills_file
+                .as_ref()
+                .map(|f| f.with_file_name("device.txt")),
+            !settings.dry_run,
+        )));
+        // The router's words: an installed program named like one ("watch", "tree") is not
+        // taken as a tool to learn.
+        let mut known_words: std::collections::HashSet<String> =
+            interpreter.known_words().iter().cloned().collect();
+        known_words.extend(crate::device::catalog_words());
         // Order matters: built-ins claim exact words first, the model takes everything else.
         let mut tools: Vec<Box<dyn Tool>> = vec![
             Box::new(HistoryTool),
@@ -505,7 +531,9 @@ impl<'r> Agent<'r> {
                 notes: notes.clone(),
             }),
             // "graph": write the notebook as an interactive HTML graph to open in a browser.
-            Box::new(GraphTool { notes }),
+            Box::new(GraphTool {
+                notes: notes.clone(),
+            }),
             // A typed command (`ls -la`, `git log`) skips the model, which would rewrite it into
             // one of its templates. Only claims steps that read like a command (tested).
             Box::new(CommandTool {
@@ -514,6 +542,14 @@ impl<'r> Agent<'r> {
             // "grep src for TODO": an exact shape both models sometimes misread (tested
             // against every dataset sentence it matches).
             Box::new(FolderSearchTool),
+            // "show my tmux sessions" when tmux is installed but not learned: offer to learn it
+            // from its manual instead of letting the model guess (add-device-knowledge).
+            Box::new(crate::device::OfferLearnTool {
+                skills: skills.clone(),
+                known_words,
+                // A manual is read with `man`, which Windows does not have.
+                enabled: !settings.windows,
+            }),
             Box::new(ModelTool { interpreter }),
         ];
         let mut lines = vec!["help: show this list".to_string()];
@@ -532,6 +568,15 @@ impl<'r> Agent<'r> {
         // Likewise for a connected device ("what is beewave"): described from built-in knowledge.
         // A bare `beewave` is not claimed here, so it still runs as the `beewave` built-in command.
         tools.insert(0, Box::new(DeviceInfoTool));
+        // First of all: "which tool can convert images" is about this computer's programs, not
+        // the help topic on Cyore's tools.
+        tools.insert(
+            0,
+            Box::new(crate::device::DeviceTool {
+                device: device.clone(),
+                skills: skills.clone(),
+            }),
+        );
         // Earlier sessions' requests, for ↑ and ↓.
         let history = settings
             .history_file
@@ -545,6 +590,8 @@ impl<'r> Agent<'r> {
         Agent {
             tools,
             skills,
+            device,
+            notes,
             runner,
             memory: Memory::default(),
             cwd: settings.cwd.clone(),
@@ -558,6 +605,8 @@ impl<'r> Agent<'r> {
             frame: None,
             store,
             report_topic: None,
+            last_page: None,
+            last_search: Vec::new(),
             accent: crate::ui::DEFAULT_ACCENT,
         }
     }
@@ -1503,6 +1552,7 @@ impl<'r> Agent<'r> {
         // Kept so `open 2` reads that result's page.
         self.memory
             .set_links(results.iter().map(|r| r.url.clone()).collect());
+        self.last_search = results.clone();
         let text = if report {
             crate::websearch::format_report(query, &host, &results)
         } else {
@@ -1520,6 +1570,118 @@ impl<'r> Agent<'r> {
             writeln!(out, "{}", style.output(&text))?;
         }
         Ok(true)
+    }
+
+    /// Read one page as a report on `topic` (shown, needs y). The report's text if the page was
+    /// read, `None` if it was declined, a dry run, or the page could not be read.
+    fn read_report(
+        &mut self,
+        proposal: &Proposal,
+        topic: &str,
+        size: crate::webtext::ReportSize,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<Option<String>> {
+        self.last_page = None;
+        self.report_topic = Some((topic.to_string(), size));
+        let result = self.act(proposal, input, out);
+        self.report_topic = None;
+        result?;
+        Ok(self
+            .last_page
+            .is_some()
+            .then(|| self.memory.last_output().trim().to_string()))
+    }
+
+    /// Read about a program at its original source (add-official-sources): `first` (its
+    /// homepage, or a search for its official site, whose most likely original is read next),
+    /// then up to `MAX_DOC_PAGES` documentation pages that site links to. Each page is shown and
+    /// needs y, an n stops; what was read is kept as one note named after the program.
+    fn read_tool(
+        &mut self,
+        tool: &str,
+        first: Decision,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let style = self.style();
+        let before = self.memory.last_output().to_string();
+        let mut pages: Vec<String> = Vec::new();
+        let mut ok = true;
+        match first {
+            Decision::Report { proposal, size, .. } => {
+                if let Some(page) = self.read_report(&proposal, tool, size, input, out)? {
+                    pages.push(page);
+                }
+            }
+            Decision::WebSearch {
+                query,
+                report,
+                size,
+            } => {
+                self.last_search.clear();
+                ok = self.web_search(&query, report, size, input, out)?;
+                let found = crate::websearch::official_result(tool, &self.last_search)
+                    .map(|i| self.last_search[i].url.clone());
+                if let Some(url) = found {
+                    let text = format!("{tool}'s own site is most likely {url}: reading it.");
+                    writeln!(out, "{}", style.say(&text))?;
+                    let why = format!("reading {tool} at its official site (from the search)");
+                    let proposal = crate::tools::page_proposal(&url, why);
+                    let size = crate::webtext::ReportSize::Normal;
+                    if let Some(page) = self.read_report(&proposal, tool, size, input, out)? {
+                        pages.push(page);
+                    }
+                }
+            }
+            _ => {}
+        }
+        // The documentation the official page links to, best first.
+        if let Some((url, text)) = self.last_page.take().filter(|_| !pages.is_empty()) {
+            let links = crate::webtext::doc_links(&text, &url, crate::webtext::MAX_DOC_PAGES);
+            if !links.is_empty() {
+                let names: Vec<&str> = links.iter().map(|(name, _)| name.as_str()).collect();
+                let text = format!(
+                    "Its site links to {} documentation page(s): {}. Reading them (each needs y; n stops):",
+                    links.len(),
+                    names.join(" · ")
+                );
+                writeln!(out, "{}", style.say(&text))?;
+            }
+            for (name, url) in links {
+                let why = format!("{tool} documentation: {name}");
+                let proposal = crate::tools::page_proposal(&url, why);
+                let size = crate::webtext::ReportSize::Normal;
+                match self.read_report(&proposal, tool, size, input, out)? {
+                    Some(page) => pages.push(page),
+                    None => break,
+                }
+            }
+        }
+        // One note for all of it; with no page read, the search results (if any) are kept.
+        let body = if pages.is_empty() {
+            let last = self.memory.last_output().trim().to_string();
+            if last != before.trim() {
+                last
+            } else {
+                String::new()
+            }
+        } else {
+            pages.join("\n\n")
+        };
+        if !body.is_empty() {
+            let kept = self.notes.borrow_mut().remember(tool, &body, "research");
+            let text = match kept {
+                Ok(()) if pages.len() > 1 => format!(
+                    "Kept the {} pages in your notebook as \"{tool}\" (recall {tool}).",
+                    pages.len()
+                ),
+                Ok(()) => format!("Kept in your notebook as \"{tool}\" (recall {tool})."),
+                Err(e) => format!("Kept in your notebook for this session, but {e}."),
+            };
+            writeln!(out, "{}", style.dim(&text))?;
+        }
+        Ok(ok)
     }
 
     /// One request: perceive (split into steps), then decide → act → observe for each step.
@@ -1574,7 +1736,16 @@ impl<'r> Agent<'r> {
                     writeln!(out, "{}", self.style().say(&self.help))?;
                     true
                 }
-                Decision::Propose(proposal) => self.act(&proposal, input, out)?,
+                Decision::Propose(proposal) => match wikipedia_topic(&proposal.command) {
+                    // "what is tmux": a Wikipedia search, kept as research (add-device-knowledge).
+                    Some(topic) => {
+                        let before = self.memory.last_output().to_string();
+                        let ok = self.act(&proposal, input, out)?;
+                        self.after_research(&topic, &before, input, out)?;
+                        ok
+                    }
+                    None => self.act(&proposal, input, out)?,
+                },
                 Decision::Plan { intro, steps } => self.run_plan(&intro, &steps, input, out)?,
                 Decision::Save(file) => self.save_output(&file, input, out)?,
                 Decision::WriteFile {
@@ -1588,26 +1759,40 @@ impl<'r> Agent<'r> {
                     size,
                     after,
                 } => {
-                    self.report_topic = Some((topic, size));
+                    let before = self.memory.last_output().to_string();
+                    self.report_topic = Some((topic.clone(), size));
                     let ok = self.act(&proposal, input, out)?;
                     self.report_topic = None;
                     // Said whether or not the page was fetched (`learn` explains how to teach).
                     if let Some(after) = after {
                         writeln!(out, "{}", self.style().say(&after))?;
                     }
+                    self.after_research(&topic, &before, input, out)?;
                     ok
                 }
                 Decision::WebSearch {
                     query,
                     report,
                     size,
-                } => self.web_search(&query, report, size, input, out)?,
+                } => {
+                    let before = self.memory.last_output().to_string();
+                    let ok = self.web_search(&query, report, size, input, out)?;
+                    self.after_research(&query, &before, input, out)?;
+                    ok
+                }
+                Decision::ReadTool { tool, first } => {
+                    let ok = self.read_tool(&tool, *first, input, out)?;
+                    self.offer_manual(&tool, input, out)?;
+                    ok
+                }
                 Decision::Learn {
                     tool,
                     research,
                     read_manual,
                     note,
-                } => self.learn(&tool, research, read_manual, &note, input, out)?,
+                    then,
+                } => self.learn(&tool, research, read_manual, &note, then, input, out)?,
+                Decision::LearnDevice => self.learn_device(input, out)?,
             };
             self.finish_turn();
             if !ok {
@@ -1664,8 +1849,12 @@ impl<'r> Agent<'r> {
             Decision::ChangeDir(target) => Ok(shell_line("cd", &[target])),
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
             Decision::Help => Err("ask that inside cyore".to_string()),
-            Decision::Report { .. } => Err("reports are made inside cyore".to_string()),
-            Decision::Learn { .. } => Err("learning happens inside cyore".to_string()),
+            Decision::Report { .. } | Decision::ReadTool { .. } => {
+                Err("reports are made inside cyore".to_string())
+            }
+            Decision::Learn { .. } | Decision::LearnDevice => {
+                Err("learning happens inside cyore".to_string())
+            }
             Decision::WebSearch { .. } => Err("web search works inside cyore".to_string()),
             Decision::Save(_) => Err("saving output works inside cyore".to_string()),
             Decision::WriteFile { .. } => Err("the graph is written inside cyore".to_string()),
@@ -1870,20 +2059,20 @@ impl<'r> Agent<'r> {
 
     /// `learn <tool>` (add-self-learning): the Wikipedia report (if `research`), then the tool's
     /// manual (if `read_manual`); when the manual gave no commands, how to teach them by hand.
+    #[allow(clippy::too_many_arguments)]
     fn learn(
         &mut self,
         tool: &str,
-        research: Option<Proposal>,
+        research: Option<Box<Decision>>,
         read_manual: bool,
         note: &str,
+        then: Option<String>,
         input: &mut dyn BufRead,
         out: &mut dyn Write,
     ) -> io::Result<bool> {
         let mut ok = true;
-        if let Some(proposal) = research {
-            self.report_topic = Some((tool.to_string(), crate::webtext::ReportSize::Short));
-            ok = self.act(&proposal, input, out)?;
-            self.report_topic = None;
+        if let Some(Decision::ReadTool { tool, first }) = research.map(|r| *r) {
+            ok = self.read_tool(&tool, *first, input, out)?;
         }
         writeln!(out, "{}", self.style().say(note))?;
         let saved = if read_manual {
@@ -1894,8 +2083,185 @@ impl<'r> Agent<'r> {
         if saved == 0 {
             let hint = crate::skills::teaching_hint(tool);
             writeln!(out, "{}", self.style().say(&hint))?;
+            return Ok(ok);
+        }
+        // Learned because a request needed it ("show my tmux sessions"): answer it now. Only
+        // a learned command or a question is followed up; it still needs y.
+        if let Some(step) = then {
+            match self.decide(&step) {
+                Decision::Propose(proposal) => return self.act(&proposal, input, out),
+                Decision::Say(text) => writeln!(out, "{}", self.style().say(&text))?,
+                _ => {}
+            }
         }
         Ok(ok)
+    }
+
+    /// After research on `topic` that ran (its output differs from `before`): keep it in the
+    /// notebook (`recall <topic>`), and if the topic is a program installed here that Cyore has
+    /// not learned, offer to learn it from its manual (shown, needs y) (add-device-knowledge).
+    fn after_research(
+        &mut self,
+        topic: &str,
+        before: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
+        let body = self.memory.last_output().trim().to_string();
+        if body.is_empty() || body == before.trim() {
+            return Ok(()); // declined, a dry run, or nothing found
+        }
+        let style = self.style();
+        // "tmux official site" (a search for a program's own site) is kept as "tmux".
+        let title = topic.trim();
+        let title = title
+            .strip_suffix(crate::tools::OFFICIAL_SITE)
+            .unwrap_or(title);
+        let kept = self.notes.borrow_mut().remember(title, &body, "research");
+        let text = match kept {
+            Ok(()) => format!("Kept in your notebook as \"{title}\" (recall {title})."),
+            Err(e) => format!("Kept in your notebook for this session, but {e}."),
+        };
+        writeln!(out, "{}", style.dim(&text))?;
+        self.offer_manual(&title.to_ascii_lowercase(), input, out)
+    }
+
+    /// After reading about `program`: if it is installed and can be learned, offer to learn its
+    /// commands from its manual (shown, needs y).
+    fn offer_manual(
+        &mut self,
+        program: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
+        let style = self.style();
+        let program = program.to_string();
+        let learnable = dataset::learned::is_tool_name(&program)
+            && crate::safety::not_learnable(&program).is_none()
+            && !self.skills.borrow().is_learning(&program)
+            && crate::skills::installed_at(&program).is_some();
+        if learnable {
+            let text =
+                format!("{program} is installed here: I can learn its commands from its manual.");
+            writeln!(out, "{}", style.say(&text))?;
+            self.learn_from_manual(&program, input, out)?;
+        }
+        Ok(())
+    }
+
+    /// `learn all the commands on this device` (add-device-knowledge): run `man -s 1,8 -k .`
+    /// (checked, shown, needs y; not printed), keep the programs that are installed, and save
+    /// what each is for in the device list.
+    fn learn_device(&mut self, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
+        let style = self.style();
+        let command = "man -s 1,8 -k .";
+        let Some(text) = self.read_quietly(
+            command,
+            "reading the one-line description of every installed manual (not printed)",
+            input,
+            out,
+        )?
+        else {
+            return Ok(true);
+        };
+        let manuals = text.lines().count();
+        let tools =
+            crate::device::parse_apropos(&text, |name| crate::skills::installed_at(name).is_some());
+        let count = tools.len();
+        if count == 0 {
+            let text = "I found no installed programs with a manual.";
+            writeln!(out, "{}", style.say(text))?;
+            return Ok(true);
+        }
+        let saves = self.device.borrow().saves();
+        let saved = self.device.borrow_mut().replace(tools);
+        let ready = crate::safety::ALLOWLIST
+            .iter()
+            .filter(|p| self.device.borrow().purpose(p).is_some())
+            .count();
+        let text = match saved {
+            Ok(()) => format!(
+                "I read {manuals} manual descriptions: {count} programs are installed here, and I now know what each is for{}. I can run {ready} of them already. Ask `which tool can <do something>`; when you ask me to use one I haven't learned (\"show my tmux sessions\"), I offer to learn it from its manual first.",
+                if saves {
+                    ""
+                } else {
+                    " (for this session only)"
+                }
+            ),
+            Err(e) => format!("I learned the {count} programs here for this session, but {e}."),
+        };
+        writeln!(out, "{}", style.say(&text))?;
+        Ok(true)
+    }
+
+    /// Run `command` (a `man` reading) after the safety check, showing it and asking y, without
+    /// printing its output; the output, or `None` if it was refused, declined, a dry run, or
+    /// failed (each said).
+    fn read_quietly(
+        &mut self,
+        command: &str,
+        why: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<Option<String>> {
+        let style = self.style();
+        let checked = match crate::safety::check(
+            command,
+            &std::collections::BTreeMap::new(),
+            self.settings.home.as_deref(),
+        ) {
+            Ok(checked) => checked,
+            Err(refusal) => {
+                let text = format!("Refused `{command}`: {refusal}.");
+                writeln!(out, "{}", style.error(&text))?;
+                return Ok(None);
+            }
+        };
+        let (label, args) = tool_view(&checked);
+        writeln!(out, "{}", style.tool_call(label, &args, why))?;
+        if self.settings.dry_run {
+            writeln!(
+                out,
+                "{}",
+                style.dim(&style.output("Dry run: not running it."))
+            )?;
+            return Ok(None);
+        }
+        if !self.permission(
+            &format!("{label} command"),
+            &checked.to_string(),
+            Some(why),
+            input,
+            out,
+        )? {
+            writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
+            return Ok(None);
+        }
+        let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
+        let result = self.runner.run(&checked, &self.cwd, timeout);
+        let outcome = match &result {
+            RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
+            RunOutcome::TimedOut { .. } => Outcome::TimedOut,
+            RunOutcome::Stopped { .. } => Outcome::Stopped,
+            RunOutcome::FailedToStart(_) => Outcome::FailedToStart,
+        };
+        self.memory.remember(Entry {
+            command: command.to_string(),
+            slots: std::collections::BTreeMap::new(),
+            outcome,
+        });
+        match result {
+            RunOutcome::Finished {
+                code: Some(0),
+                stdout,
+                ..
+            } => Ok(Some(stdout.text)),
+            _ => {
+                let text = format!("`{command}` did not work.");
+                writeln!(out, "{}", style.error(&text))?;
+                Ok(None)
+            }
+        }
     }
 
     /// Read `tool`'s manual (`man -P cat <tool>`: checked, shown, needs y; read whole but not
@@ -1910,64 +2276,9 @@ impl<'r> Agent<'r> {
     ) -> io::Result<usize> {
         let style = self.style();
         let command = format!("man -P cat {tool}");
-        let checked = match crate::safety::check(
-            &command,
-            &std::collections::BTreeMap::new(),
-            self.settings.home.as_deref(),
-        ) {
-            Ok(checked) => checked,
-            Err(refusal) => {
-                let text = format!("Refused `{command}`: {refusal}.");
-                writeln!(out, "{}", style.error(&text))?;
-                return Ok(0);
-            }
-        };
-        let (label, args) = tool_view(&checked);
         let why = format!("reading the {tool} manual to learn its commands (not printed)");
-        writeln!(out, "{}", style.tool_call(label, &args, &why))?;
-        if self.settings.dry_run {
-            writeln!(
-                out,
-                "{}",
-                style.dim(&style.output("Dry run: not running it."))
-            )?;
+        let Some(text) = self.read_quietly(&command, &why, input, out)? else {
             return Ok(0);
-        }
-        if !self.permission(
-            &format!("{label} command"),
-            &checked.to_string(),
-            Some(&why),
-            input,
-            out,
-        )? {
-            writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
-            return Ok(0);
-        }
-        let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
-        let result = self.runner.run(&checked, &self.cwd, timeout);
-        let outcome = match &result {
-            RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
-            RunOutcome::TimedOut { .. } => Outcome::TimedOut,
-            RunOutcome::Stopped { .. } => Outcome::Stopped,
-            RunOutcome::FailedToStart(_) => Outcome::FailedToStart,
-        };
-        self.memory.remember(Entry {
-            command: command.clone(),
-            slots: std::collections::BTreeMap::new(),
-            outcome,
-        });
-        let text = match result {
-            RunOutcome::Finished {
-                code: Some(0),
-                stdout,
-                ..
-            } => stdout.text,
-            _ => {
-                let text =
-                    format!("I couldn't read a manual for {tool} (`{command}` did not work).");
-                writeln!(out, "{}", style.error(&text))?;
-                return Ok(0);
-            }
         };
         let lines = text.lines().count();
         let learned = crate::manual::learn_from(tool, &text);
@@ -2018,7 +2329,13 @@ impl<'r> Agent<'r> {
             return Ok(0);
         }
         let saves = self.skills.borrow().saves();
-        let saved = self.skills.borrow_mut().add_forms(tool, &forms);
+        // Recorded as learned only now (an offer the user declines records nothing).
+        let saved = {
+            let mut skills = self.skills.borrow_mut();
+            skills
+                .start(tool)
+                .and_then(|_| skills.add_forms(tool, &forms))
+        };
         // A listing makes the best first try (`tmux attach` would need a real terminal).
         let example = forms
             .iter()
@@ -2185,13 +2502,18 @@ impl<'r> Agent<'r> {
                     },
                 ) if checked.program() == "lightpanda" => {
                     let url = checked.args().last().cloned().unwrap_or_default();
+                    let mut text = crate::webtext::make_report(&stdout.text, topic, &url, *size);
+                    if stdout.truncated_bytes || stdout.omitted_lines > 0 {
+                        text.push_str("(The page is longer than 512 KB: its start was read.)\n");
+                    }
+                    self.last_page = Some((url, stdout.text.clone()));
                     RunOutcome::Finished {
                         code: Some(0),
                         stdout: Captured {
-                            text: crate::webtext::make_report(&stdout.text, topic, &url, *size),
+                            text,
                             ..Captured::default()
                         },
-                        stderr,
+                        stderr: crate::webtext::without_browser_log(stderr),
                     }
                 }
                 (_, result) => crate::webtext::present(checked.program(), checked.args(), result),
@@ -2238,6 +2560,17 @@ impl<'r> Agent<'r> {
 /// from `input`, so it works at a terminal, in the full-screen frame and when piped.
 fn web_confirm(style: &Style, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<bool> {
     ask_yes(style, "Search the web? (y/n)", input, out)
+}
+
+/// The search words of a Wikipedia search proposal (`lightpanda … Special:Search?search=tmux`).
+fn wikipedia_topic(command: &str) -> Option<String> {
+    if !command.starts_with("lightpanda ") {
+        return None;
+    }
+    let url = command.split_whitespace().last()?;
+    let query = url.strip_prefix(crate::tools::WEB_SEARCH_URL)?;
+    let topic = crate::websearch::percent_decode(&query.replace('+', " "));
+    (!topic.trim().is_empty()).then(|| topic.trim().to_string())
 }
 
 /// Ask a yes/no `question`. Only `y`/`yes` (any case) is yes; anything else, or end of input,
@@ -2530,6 +2863,8 @@ mod tests {
         silent: bool,
         /// What `man` prints, if not the usual "output of …".
         manual: &'static str,
+        /// What `lightpanda` prints, if not the usual "output of …".
+        page: &'static str,
     }
 
     impl Runner for RecordingRunner {
@@ -2555,6 +2890,8 @@ mod tests {
                         String::new()
                     } else if command.program() == "man" && !self.manual.is_empty() {
                         self.manual.to_string()
+                    } else if command.program() == "lightpanda" && !self.page.is_empty() {
+                        self.page.to_string()
                     } else {
                         format!("output of {command}\n")
                     },
@@ -3230,6 +3567,48 @@ mod tests {
 ";
 
     #[test]
+    fn test_read_tool_follows_its_documentation() {
+        let runner = RecordingRunner {
+            page: "**zz** is a tool that does useful things for people who use a terminal every \
+                   day and want it done quickly.\n\n\
+                   Read the [Getting Started](/start/getting-started) page, the \
+                   [Manual](/manual.html) and [Download](/download/).\n",
+            ..RecordingRunner::default()
+        };
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+        let first = Decision::Report {
+            proposal: crate::tools::page_proposal("https://zz.example/", "zz".into()),
+            topic: "zz".into(),
+            size: crate::webtext::ReportSize::Normal,
+            after: None,
+        };
+        // The homepage and its first documentation page; the n stops before the manual.
+        let mut out = Vec::new();
+        agent
+            .read_tool("zz", first, &mut "y\ny\nn\n".as_bytes(), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let ran = runner.ran.borrow();
+        assert_eq!(ran.len(), 2, "{ran:?}");
+        assert!(ran[0].ends_with("https://zz.example/"), "{ran:?}");
+        assert!(
+            ran[1].ends_with("https://zz.example/start/getting-started"),
+            "{ran:?}"
+        );
+        assert!(
+            text.contains("2 documentation page(s): Getting Started · Manual"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Kept the 2 pages in your notebook as \"zz\""),
+            "{text}"
+        );
+        let notes = agent.notes.borrow();
+        let note = notes.notes().find(|n| n.title == "zz").expect("kept");
+        assert_eq!(note.body.matches("Report: zz").count(), 2, "{}", note.body);
+    }
+
+    #[test]
     fn test_learn_from_manual_needs_two_yes() {
         let runner = RecordingRunner {
             manual: MANUAL,
@@ -3244,6 +3623,7 @@ mod tests {
                 None,
                 true,
                 "note",
+                None,
                 &mut "y\ny\n".as_bytes(),
                 &mut out,
             )
@@ -3258,9 +3638,14 @@ mod tests {
             !text.contains("teach tmux version"),
             "no hand-teaching hint when learned"
         );
+        // Its words, its short name and what the manual says it does.
         assert_eq!(
             agent.skills.borrow().forms(),
-            ["tmux list-sessions", "tmux list-sessions"]
+            [
+                "tmux list-sessions",
+                "tmux list-sessions",
+                "tmux list-sessions"
+            ]
         );
         // The short name and the command typed as it is both propose the command, which still
         // needs y; kill-server was not learned, so it never runs.
@@ -3286,6 +3671,101 @@ mod tests {
     }
 
     #[test]
+    fn test_learned_then_answers_the_request() {
+        let runner = RecordingRunner {
+            manual: MANUAL,
+            ..RecordingRunner::default()
+        };
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+        let mut out = Vec::new();
+        // The offer for "show my tmux sessions": y to the manual, y to the list, y to run.
+        agent
+            .learn(
+                "tmux",
+                None,
+                true,
+                "note",
+                Some("show my tmux sessions".to_string()),
+                &mut "y\ny\ny\n".as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(
+            *runner.ran.borrow(),
+            ["man -P cat tmux", "tmux list-sessions"],
+            "{text}"
+        );
+        assert!(text.contains("closest to \"tmux list sessions\""), "{text}");
+        // Recorded as learned only once its forms were saved.
+        assert!(agent.skills.borrow().is_learning("tmux"));
+    }
+
+    #[test]
+    fn test_learn_device_reads_one_index() {
+        let runner = RecordingRunner {
+            manual: "sh (1)               - command interpreter (shell)\n\
+                     cyore-not-installed (1) - nothing\n",
+            ..RecordingRunner::default()
+        };
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+        let mut out = Vec::new();
+        agent
+            .run_interactive(
+                &mut "learn all the commands on this device\ny\n".as_bytes(),
+                &mut out,
+                false,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(*runner.ran.borrow(), ["man -s 1,8 -k ."], "{text}");
+        if cfg!(unix) {
+            assert_eq!(
+                agent.device.borrow().purpose("sh"),
+                Some("command interpreter (shell)")
+            );
+            assert!(text.contains("1 programs are installed here"), "{text}");
+        }
+        assert!(
+            agent
+                .device
+                .borrow()
+                .purpose("cyore-not-installed")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_research_is_kept_in_the_notebook() {
+        let runner = RecordingRunner::default();
+        let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
+        let mut out = Vec::new();
+        // Nothing ran (the output did not change): nothing kept.
+        agent
+            .after_research("rust", "", &mut "".as_bytes(), &mut out)
+            .unwrap();
+        assert!(agent.notes.borrow().is_empty());
+        let cwd = agent.cwd.clone();
+        agent
+            .memory
+            .set_last_output("Rust is a programming language.".to_string(), &cwd);
+        agent
+            .after_research("rust", "", &mut "".as_bytes(), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Kept in your notebook as \"rust\""), "{text}");
+        assert_eq!(agent.notes.borrow().notes().next().unwrap().title, "rust");
+        assert_eq!(
+            wikipedia_topic(
+                "lightpanda --x https://en.wikipedia.org/wiki/Special:Search?search=black+holes"
+            )
+            .as_deref(),
+            Some("black holes")
+        );
+        assert_eq!(wikipedia_topic("ls -la"), None);
+    }
+
+    #[test]
     fn test_learn_from_manual_saves_nothing_without_yes() {
         for (input, ran) in [("n\n", 0), ("y\nn\n", 1)] {
             let runner = RecordingRunner {
@@ -3296,7 +3776,15 @@ mod tests {
             agent.skills.borrow_mut().start("tmux").unwrap();
             let mut out = Vec::new();
             agent
-                .learn("tmux", None, true, "note", &mut input.as_bytes(), &mut out)
+                .learn(
+                    "tmux",
+                    None,
+                    true,
+                    "note",
+                    None,
+                    &mut input.as_bytes(),
+                    &mut out,
+                )
                 .unwrap();
             let text = String::from_utf8(out).unwrap();
             assert_eq!(runner.ran.borrow().len(), ran, "{input:?}");
@@ -3321,6 +3809,7 @@ mod tests {
                 None,
                 true,
                 "note",
+                None,
                 &mut "y\ny\n".as_bytes(),
                 &mut out,
             )

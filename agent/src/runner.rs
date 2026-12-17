@@ -85,6 +85,12 @@ pub trait Runner {
 pub const MANUAL_MAX_BYTES: usize = 1024 * 1024;
 pub const MANUAL_MAX_LINES: usize = 20_000;
 
+/// A web page is read whole, up to 512 KB (add-official-sources), so a report summarises all of
+/// it and its documentation links can be followed; a plain `web open` still prints only its
+/// first `webtext::PAGE_SHOWN_LINES` lines.
+pub const WEB_MAX_BYTES: usize = 512 * 1024;
+pub const WEB_MAX_LINES: usize = 10_000;
+
 pub struct ProcessRunner {
     pub max_lines: usize,
     pub max_bytes: usize,
@@ -273,10 +279,10 @@ impl ProcessRunner {
         };
         // A manual is read whole, to find a tool's commands in it (manual.rs, add-self-learning):
         // the tmux manual is 4,000 lines and 200 KB. Everything else keeps the usual caps.
-        let (max_bytes, max_lines) = if command.program() == "man" {
-            (MANUAL_MAX_BYTES, MANUAL_MAX_LINES)
-        } else {
-            (self.max_bytes, self.max_lines)
+        let (max_bytes, max_lines) = match command.program() {
+            "man" => (MANUAL_MAX_BYTES, MANUAL_MAX_LINES),
+            "lightpanda" => (WEB_MAX_BYTES, WEB_MAX_LINES),
+            _ => (self.max_bytes, self.max_lines),
         };
         // Both pipes exist because we asked for them above. With `live`, both threads send their
         // lines down one channel, so stdout and stderr appear in the order they were written.

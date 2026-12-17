@@ -6,6 +6,31 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [Unreleased]
 
 ### Added
+- Cyore knows the tools on its device (add-device-knowledge). `learn all the commands on this
+  device` reads every installed manual's one-line purpose with one command (`man -s 1,8 -k .`)
+  into `device.txt`; `which tool can convert images` searches it. A request naming an installed
+  tool Cyore hasn't learned ("show my tmux sessions") offers to learn it from its manual, then
+  answers the request. Learned tools are understood in your own words right away ("start a new
+  tmux window" → `tmux new-window`). Research is kept in the notebook (`recall <topic>`), and
+  research on an installed tool offers to learn it. Every step is shown and needs y.
+  "what is jq" about an installed program is research (it proposed `pgrep -a jq`). A command
+  learned from a manual keeps its description as a phrase ("which clients are attached to tmux"
+  → `tmux list-clients`).
+
+- Programs are read about at their original source, not Wikipedia (add-official-sources):
+  `learn X`, "what is X" and "research X" open the homepage X's package names (dpkg, pacman), as
+  a report; with none, a DuckDuckGo search for its official site, pointing at the most likely
+  original (its repository, never an "unofficial" page) and reads it next. Then up to 3
+  documentation pages the official site links to ("getting started", FAQ, wiki), each shown and
+  confirmed, kept together as one note. Pages are read whole (up to 512 KB; before, 200 lines);
+  `web open` still prints 200. Reports from other sites get a clean title, repeated sentences
+  once, no footnotes and no browser log lines.
+
+### Fixed
+- "show the top processes" is the CPU list, not `pgrep -a top`. The router was retrained; dev
+  mean command accuracy over four seeds 91.6% → 90.9% (spread over 13 intents, none to the
+  changed ones: data reshuffling); shipped router 93.5% intent / 91.2% command.
+- `cyore` itself can never be learned (it runs other programs).
 - Cyore learns a tool's commands from its own manual (add-self-learning). `learn tmux` reads about
   it on Wikipedia, then reads `man -P cat tmux` (shown, needs y), lists the commands found with
   their first sentence, and saves them all after one more y. `learn the tmux commands` (or "learn

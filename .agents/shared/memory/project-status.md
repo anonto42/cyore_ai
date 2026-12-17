@@ -2,6 +2,21 @@
 
 Last updated: 2026-12-16
 
+## add-device-knowledge (2026-12-16)
+
+- Only ~7 of 1,806 installed manuals list subcommands the parser can read; most tools have
+  options. So "learn every command" became: `man -s 1,8 -k .` (one confirmed command) →
+  `device.txt` (2,292 installed programs and their purpose here), `which tool can …` (IDF
+  search), an offer to learn a named unlearned tool (then the request is answered),
+  `SkillStore::closest` for own words, and research kept in the notebook.
+- Guard against English words read as programs: router words + every catalog word are skipped
+  ("top", "free"); questions ("what is X") stay research. Off in Windows mode.
+- Fixed: "what is jq" (installed program → research), "show the top processes" (top_cpu
+  phrasing). Router dev mean command (4 seeds, original 483): 92.6 → 91.6 (self-knowledge) →
+  90.9 (top processes); per-sentence diffs are scattered, i.e. the router is sensitive to any
+  data reshuffle. Worth a look: more stable training (seed averaging, longer patience).
+- Training on 52 learned tmux intents: dev 91.2% command, same as without; rewordings learned.
+
 ## add-self-learning (2026-12-16)
 
 - `learn <tool>` reads the tool's manual (`man -P cat <tool>`, the only form of `man` allowed)

@@ -7,6 +7,7 @@ pub mod agent;
 pub mod builtin;
 pub mod clipboard;
 pub mod conversation;
+pub mod device;
 pub mod editor;
 pub mod embedded;
 pub mod explain;

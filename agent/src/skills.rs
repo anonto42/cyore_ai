@@ -26,7 +26,7 @@ use dataset::learned::{LearnedTool, parse, render};
 
 use crate::memory::Memory;
 use crate::safety::{check_with, learned_form_problem, not_learnable};
-use crate::tools::{Decision, Proposal, Tool, WebTool, after_prefix, is_word};
+use crate::tools::{Decision, Proposal, Tool, after_prefix, is_word};
 
 /// The learned tools, optionally backed by a file.
 pub struct SkillStore {
@@ -92,6 +92,70 @@ impl SkillStore {
         })
     }
 
+    /// The learned command a request in other words asks for ("show my tmux sessions" →
+    /// `tmux list-sessions`, add-device-knowledge), with no retraining: the request must name a
+    /// learned tool, and its words (verbs read through `SYNONYMS`) must fit one form's phrase
+    /// better than any other. Forms with `{values}` are left to their exact phrases.
+    pub fn closest(&self, step: &str) -> Closest {
+        if crate::device::asks_about(step) {
+            return Closest::None;
+        }
+        let words: Vec<String> = crate::device::content_words(step)
+            .iter()
+            .map(|w| synonym(w))
+            .collect();
+        let mut best: Vec<(usize, usize, String, String)> = Vec::new();
+        for tool in &self.tools {
+            if !words.contains(&tool.name) {
+                continue;
+            }
+            for (phrase, command) in &tool.forms {
+                if command.contains('{') {
+                    continue;
+                }
+                let wanted: Vec<String> = crate::device::content_words(phrase)
+                    .iter()
+                    .filter(|w| **w != tool.name)
+                    .map(|w| synonym(w))
+                    .collect();
+                let hits = wanted.iter().filter(|w| words.contains(w)).count();
+                // Among equal hits, the phrase with fewer words left unmatched wins: "start a
+                // new tmux session" fits `tmux new session` (all matched) over `tmux new window`.
+                if hits == 0 {
+                    continue;
+                }
+                let missed = wanted.len() - hits;
+                // Each command scores with its best phrase (its words, short name or
+                // description).
+                match best.iter_mut().find(|(_, _, _, c)| c == command) {
+                    Some(seen)
+                        if (hits, std::cmp::Reverse(missed))
+                            > (seen.0, std::cmp::Reverse(seen.1)) =>
+                    {
+                        *seen = (hits, missed, phrase.clone(), command.clone());
+                    }
+                    Some(_) => {}
+                    None => best.push((hits, missed, phrase.clone(), command.clone())),
+                }
+            }
+        }
+        best.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        match best.as_slice() {
+            [] => Closest::None,
+            [one] => Closest::One(one.2.clone(), one.3.clone()),
+            [first, second, ..] if (first.0, first.1) != (second.0, second.1) => {
+                Closest::One(first.2.clone(), first.3.clone())
+            }
+            [first, ..] => Closest::Several(
+                best.iter()
+                    .take_while(|b| (b.0, b.1) == (first.0, first.1))
+                    .take(5)
+                    .map(|b| b.3.clone())
+                    .collect(),
+            ),
+        }
+    }
+
     pub fn saves(&self) -> bool {
         self.save && self.file.is_some()
     }
@@ -155,6 +219,37 @@ impl SkillStore {
             .and_then(|_| fs::rename(&temp, file))
             .map_err(|e| format!("could not save {}: {e}", file.display()))
     }
+}
+
+/// What `SkillStore::closest` found.
+#[derive(Debug, PartialEq)]
+pub enum Closest {
+    None,
+    /// (phrase, command)
+    One(String, String),
+    /// Commands that fit equally well.
+    Several(Vec<String>),
+}
+
+/// Words that ask for the same action, read as the word a manual uses ("show" → "list").
+const SYNONYMS: &[(&str, &[&str])] = &[
+    (
+        "list",
+        &["show", "display", "see", "view", "get", "print", "what"],
+    ),
+    ("new", &["create", "make", "open", "start", "add"]),
+    ("select", &["go", "switch", "focus", "choose", "pick"]),
+    ("split", &["divide"]),
+    ("next", &["following"]),
+    ("previous", &["prior", "back"]),
+];
+
+fn synonym(word: &str) -> String {
+    SYNONYMS
+        .iter()
+        .find(|(_, words)| words.contains(&word))
+        .map_or(word, |(to, _)| to)
+        .to_string()
 }
 
 /// "1 form", "3 forms".
@@ -242,6 +337,11 @@ pub fn manual_forms(
         if let Some(alias) = &f.alias {
             phrases.push(format!("{tool} {alias}"));
         }
+        // What the manual says it does, as one more phrase (add-device-knowledge): more words
+        // for `closest` to match ("which clients are attached to tmux"), and training sentences.
+        if let Some(described) = described(tool, &f.summary) {
+            phrases.push(described);
+        }
         for phrase in phrases {
             let phrase = crate::shortcuts::normalise(&phrase);
             if crate::shortcuts::reserved(&phrase).is_none()
@@ -252,6 +352,26 @@ pub fn manual_forms(
         }
     }
     forms
+}
+
+/// A manual's one-sentence summary as a phrase: "tmux list all sessions managed by the
+/// server". Plain lowercase words only (no `=`, `{` or punctuation that the skills file or a
+/// placeholder would read), at most 12; a conditional ("If -a is given, …") is not a description.
+fn described(tool: &str, summary: &str) -> Option<String> {
+    let words: Vec<String> = summary
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase()
+        })
+        .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .take(12)
+        .collect();
+    let conditional = matches!(
+        words.first().map(String::as_str),
+        Some("if" | "when" | "with")
+    );
+    (words.len() >= 2 && !conditional).then(|| format!("{tool} {}", words.join(" ")))
 }
 
 /// How to teach a tool, shown after `learn <tool>` when its manual gave no commands.
@@ -302,24 +422,16 @@ impl LearnTool {
             format!(" I was already learning {name}; new forms are added to the ones I know.")
         };
         let note = format!("{installed}{again}{session}");
-        // Read about it first (Lightpanda, shown, needs y), unless only its commands were asked
-        // for; then read its manual (shown, needs y) if it is installed (add-self-learning).
-        let research = if commands_only {
-            None
-        } else {
-            match WebTool::search(
-                name,
-                format!("learning {name}: reading about it on Wikipedia"),
-            ) {
-                Decision::Propose(proposal) => Some(proposal),
-                _ => None,
-            }
-        };
+        // Read about it first at its official site (shown, needs y: add-official-sources),
+        // unless only its commands were asked for; then read its manual (shown, needs y) if it is
+        // installed (add-self-learning).
+        let research = (!commands_only).then(|| Box::new(crate::tools::tool_research(name)));
         Decision::Learn {
             tool: name.to_string(),
             research,
             read_manual: path.is_some(),
             note,
+            then: None,
         }
     }
 
@@ -388,16 +500,33 @@ impl Tool for SkillTool {
         "<a learned phrase>: run a learned tool's command (you confirm it)"
     }
     fn claims(&self, step: &str) -> bool {
-        self.skills.borrow().lookup(step).is_some()
+        let skills = self.skills.borrow();
+        skills.lookup(step).is_some() || skills.closest(step) != Closest::None
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
-        match self.skills.borrow().lookup(step) {
-            Some((tool, phrase, command, slots)) => Decision::Propose(Proposal {
+        let skills = self.skills.borrow();
+        if let Some((tool, phrase, command, slots)) = skills.lookup(step) {
+            return Decision::Propose(Proposal {
                 command,
                 slots,
                 why: format!("learned {tool}: \"{phrase}\""),
+            });
+        }
+        match skills.closest(step) {
+            Closest::One(phrase, command) => Decision::Propose(Proposal {
+                command,
+                slots: BTreeMap::new(),
+                why: format!("learned: closest to \"{phrase}\""),
             }),
-            None => Decision::Say("That is not a learned phrase.".to_string()),
+            Closest::Several(commands) => Decision::Say(format!(
+                "Which one do you mean? {} (type it, or say it in other words).",
+                commands
+                    .iter()
+                    .map(|c| format!("`{c}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            Closest::None => Decision::Say("That is not a learned phrase.".to_string()),
         }
     }
 }
@@ -464,12 +593,27 @@ mod tests {
         match tool.decide("learn ssh", &Memory::default()) {
             Decision::Learn { tool, research, .. } => {
                 assert_eq!(tool, "ssh");
-                let command = research.unwrap().command;
-                assert!(command.ends_with("search=ssh"), "{command}");
+                // Its official site (where its package names one), else a web search for it;
+                // never Wikipedia (add-official-sources).
+                let Decision::ReadTool { tool, first } = *research.unwrap() else {
+                    panic!("not ReadTool")
+                };
+                assert_eq!(tool, "ssh");
+                match *first {
+                    Decision::Report { proposal, .. } => {
+                        assert!(
+                            !proposal.command.contains("wikipedia"),
+                            "{}",
+                            proposal.command
+                        );
+                    }
+                    Decision::WebSearch { query, .. } => assert_eq!(query, "ssh official site"),
+                    other => panic!("{other:?}"),
+                }
             }
             other => panic!("{other:?}"),
         }
-        // Only its commands: no Wikipedia report first.
+        // Only its commands: no reading about it first.
         match tool.decide("learn the ssh commands", &Memory::default()) {
             Decision::Learn { research, .. } => assert!(research.is_none()),
             other => panic!("{other:?}"),
@@ -484,6 +628,72 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(!skills.borrow().is_learning("ssh"));
+    }
+
+    #[test]
+    fn test_described() {
+        assert_eq!(
+            described("tmux", "List all clients attached to the server.").as_deref(),
+            Some("tmux list all clients attached to the server")
+        );
+        assert_eq!(described("tmux", "If -a is given, list all panes."), None);
+        assert_eq!(
+            described("x", "Set {a} = b, then (c).").as_deref(),
+            Some("x set a b then c")
+        );
+        assert_eq!(described("x", "Go."), None);
+    }
+
+    #[test]
+    fn test_closest_form() {
+        let skills = store();
+        skills.borrow_mut().start("tmux").unwrap();
+        let forms: Vec<(String, String)> = [
+            ("tmux list sessions", "tmux list-sessions"),
+            ("tmux ls", "tmux list-sessions"),
+            ("tmux list windows", "tmux list-windows"),
+            ("tmux new session", "tmux new-session"),
+            ("tmux new window", "tmux new-window"),
+            ("tmux next window", "tmux next-window"),
+            ("tmux list clients", "tmux list-clients"),
+            (
+                "tmux list all clients attached to the server",
+                "tmux list-clients",
+            ),
+            ("tmux switch client", "tmux switch-client"),
+            ("tmux attach {text}", "tmux attach -t {text}"),
+        ]
+        .iter()
+        .map(|(p, c)| (p.to_string(), c.to_string()))
+        .collect();
+        skills.borrow_mut().add_forms("tmux", &forms).unwrap();
+        let skills = skills.borrow();
+        let one = |step: &str| match skills.closest(step) {
+            Closest::One(_, command) => command,
+            other => panic!("{step}: {other:?}"),
+        };
+        assert_eq!(one("show my tmux sessions"), "tmux list-sessions");
+        assert_eq!(one("start a new tmux session"), "tmux new-session");
+        assert_eq!(one("open another tmux window"), "tmux new-window");
+        assert_eq!(one("go to the next tmux window"), "tmux next-window");
+        // A description phrase counts too.
+        assert_eq!(
+            one("which clients are attached to tmux"),
+            "tmux list-clients"
+        );
+        // Fits two equally: ask which.
+        assert_eq!(
+            skills.closest("tmux windows"),
+            Closest::Several(vec![
+                "tmux list-windows".to_string(),
+                "tmux new-window".to_string(),
+                "tmux next-window".to_string()
+            ])
+        );
+        // No tool named, a question, or nothing in common: not claimed.
+        assert_eq!(skills.closest("show my sessions"), Closest::None);
+        assert_eq!(skills.closest("what is tmux"), Closest::None);
+        assert_eq!(skills.closest("tmux banana"), Closest::None);
     }
 
     #[test]
@@ -510,6 +720,11 @@ mod tests {
                     "tmux list-sessions".to_string()
                 ),
                 ("tmux ls".to_string(), "tmux list-sessions".to_string()),
+                (
+                    "tmux does something".to_string(),
+                    "tmux list-sessions".to_string()
+                ),
+                // The same description again is not a second phrase: a phrase means one command.
                 ("tmux new window".to_string(), "tmux new-window".to_string()),
             ]
         );

@@ -169,6 +169,55 @@ pub struct SearchResult {
     pub snippet: String,
 }
 
+/// Of a search for a program's own site ("zoxide official site"), the result that is most likely
+/// its original source (add-official-sources), as an index into `results`: its repository on a
+/// code host (`github.com/<owner>/zoxide`), else a site named after it (`zoxide.org`). A page
+/// that calls itself unofficial, a release or download page, or a guide is never chosen.
+pub fn official_result(tool: &str, results: &[SearchResult]) -> Option<usize> {
+    let tool = tool.to_ascii_lowercase();
+    let host_and_path = |url: &str| {
+        let rest = url.split_once("://").map_or(url, |(_, r)| r);
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host = host.trim_start_matches("www.").to_ascii_lowercase();
+        let path: Vec<String> = path
+            .split(['/', '?', '#'])
+            .filter(|p| !p.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        (host, path)
+    };
+    let usable = |r: &SearchResult| {
+        let title = r.title.to_ascii_lowercase();
+        !title.contains("unofficial")
+            && !["release", "download", "tutorial", "guide", "cheat"]
+                .iter()
+                .any(|w| r.url.to_ascii_lowercase().contains(w))
+    };
+    let repository = results.iter().position(|r| {
+        let (host, path) = host_and_path(&r.url);
+        usable(r)
+            && [
+                "github.com",
+                "gitlab.com",
+                "codeberg.org",
+                "sr.ht",
+                "git.sr.ht",
+            ]
+            .contains(&host.as_str())
+            && path.len() == 2
+            && path[1] == tool
+    });
+    repository.or_else(|| {
+        results.iter().position(|r| {
+            let (host, path) = host_and_path(&r.url);
+            let named = host.split('.').next() == Some(tool.as_str())
+                || host.starts_with(&format!("{tool}."))
+                || host.contains(&format!(".{tool}."));
+            usable(r) && named && path.len() <= 1
+        })
+    })
+}
+
 /// Run the search with `curl` and return the raw body, or an error message. The query is URL-encoded
 /// into the template; the key is sent in the URL or a header. A generic `User-Agent` is sent (no
 /// personal data). Only the one configured host is contacted.
@@ -408,7 +457,7 @@ fn real_link(href: &str) -> Option<String> {
 }
 
 /// Decode `%XX` escapes (and `+` as a space) of a URL parameter.
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let hex = |b: u8| (b as char).to_digit(16);
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -788,5 +837,34 @@ mod tests {
         assert!(s.ends_with('…'));
         assert!(s.len() <= 18);
         assert_eq!(shorten("short", 100), "short");
+    }
+
+    #[test]
+    fn test_official_result() {
+        let r = |title: &str, url: &str| SearchResult {
+            title: title.to_string(),
+            url: url.to_string(),
+            snippet: String::new(),
+        };
+        let results = [
+            r(
+                "zoxide Guide: Install, Setup & Fix (Unofficial)",
+                "https://zoxide.org/",
+            ),
+            r(
+                "GitHub - ajeetdsouza/zoxide: A smarter cd command",
+                "https://github.com/ajeetdsouza/zoxide",
+            ),
+            r("Zoxide - Faster navigation", "https://zoxide.net/"),
+            r(
+                "Releases · ajeetdsouza/zoxide",
+                "https://github.com/ajeetdsouza/zoxide/releases",
+            ),
+        ];
+        assert_eq!(official_result("zoxide", &results), Some(1));
+        // No repository: a site named after it, not one marked unofficial.
+        assert_eq!(official_result("zoxide", &results[2..3]), Some(0));
+        assert_eq!(official_result("zoxide", &results[..1]), None);
+        assert_eq!(official_result("zoxide", &results[3..]), None);
     }
 }

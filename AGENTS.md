@@ -43,7 +43,7 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   Recon tools: `scan ports|network` and `whois` are built-in programs (`agent/src/builtin/`,
   std only, private scan targets only), link-only `map`/`dork`, passive `shodan` (InternetDB).
   Shell mode: agent-style screen (`ui.rs`), `cd`, typed commands run as typed (`CommandTool`, still checked
-  and confirmed). User shortcuts (`teach`/`forget`/`shortcuts`, re-checked on use), learned tools (`learn <tool>` then `teach`: `skills.rs`, `skills.txt`; or its commands read from its manual, `man -P cat <tool>` + `manual.rs`, saved after one `y`: add-self-learning; a learned program runs only in its learned forms, `safety::check_with`, `NEVER_LEARN`; `make release` trains on them), quoted values with spaces
+  and confirmed). User shortcuts (`teach`/`forget`/`shortcuts`, re-checked on use), learned tools (`learn <tool>` then `teach`: `skills.rs`, `skills.txt`; or its commands read from its manual, `man -P cat <tool>` + `manual.rs`, saved after one `y`: add-self-learning; `device.rs`: what every installed program is for (`man -s 1,8 -k .` → `device.txt`), offers to learn a named tool, `SkillStore::closest` for own words, research kept in notes: add-device-knowledge; a learned program runs only in its learned forms, `safety::check_with`, `NEVER_LEARN`; `make release` trains on them), quoted values with spaces
   (`quoting.rs`, `ARG_SPACE`), Windows translation (`windows.rs`, read-only argument rules).
 - **Stage 4** (done, in `intent/` + `agent/`): `intent quantize-router|quantize-gpt` → int8
   `model-q8.bpk`; `agent/build.rs` embeds the int8 router and GPT in `cyore`, each optional (empty

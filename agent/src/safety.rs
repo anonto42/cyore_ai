@@ -203,6 +203,9 @@ const SHELL_METACHARACTERS: &[&str] = &["|", ">", "<", ";", "&", "$(", "`"];
 /// run scripts as root), schedulers and service managers (run programs later, without a `y`),
 /// and debuggers. The blocklist (`BLOCKED_PROGRAMS`) is never learnable either.
 pub const NEVER_LEARN: &[&str] = &[
+    // Cyore itself: it runs other programs (add-device-knowledge offers to learn installed
+    // programs, and cyore is one).
+    "cyore",
     // Shells.
     "sh",
     "bash",
@@ -938,10 +941,13 @@ fn check_searchsploit(args: &[&str]) -> Result<(), Refusal> {
 
 /// `man` reads a manual through a pager it starts itself (`-P`, `MANPAGER`), can open files
 /// (`man ./page.1`, `-l`) and run a browser (`-H`). Cyore only reads one program's manual as
-/// plain text: exactly `man -P cat <program>`, the program a plain name with no path.
+/// plain text: exactly `man -P cat <program>`, the program a plain name with no path; or list
+/// every manual's one-line description: exactly `man -s 1,8 -k .`.
 fn check_man(args: &[&str]) -> Result<(), Refusal> {
     match args {
         ["-P", "cat", name] if dataset::learned::is_tool_name(name) => Ok(()),
+        // Every manual's one-line description, from man's own index (add-device-knowledge).
+        ["-s", "1,8", "-k", "."] => Ok(()),
         _ => Err(Refusal(
             "man may only show one program's manual as plain text (man -P cat <program>)"
                 .to_string(),
@@ -1346,6 +1352,7 @@ mod tests {
     fn test_man_reads_one_manual_as_text() {
         let c = check("man -P cat tmux", &slots(&[]), None).unwrap();
         assert_eq!(c.args(), ["-P", "cat", "tmux"]);
+        assert!(check("man -s 1,8 -k .", &slots(&[]), None).is_ok());
         for refused in [
             "man tmux",
             "man -P less tmux",
@@ -1355,6 +1362,9 @@ mod tests {
             "man -l tmux.1",
             "man -H tmux",
             "man -P cat -- -x",
+            "man -k .",
+            "man -s 1,8 -k tmux",
+            "man -s 1,8 -k . -H",
         ] {
             assert!(check(refused, &slots(&[]), None).is_err(), "{refused}");
         }

@@ -540,9 +540,9 @@ allowlist. To add a tool, you teach it:
 
 ```text
 cyore> learn ssh
-  $ lightpanda … https://en.wikipedia.org/wiki/Special:Search?search=ssh   (read about it first)
+  $ lightpanda … https://www.openssh.com/   (its official site, from the openssh-client package)
 Run this? (y/n) y
-  … a short report on Secure Shell …
+  … a short report from the OpenSSH site …
 ssh is installed at /usr/bin/ssh.
 I'm ready to learn ssh. Teach me the ways you use it, one at a time, …
 cyore> teach ssh version = ssh -V
@@ -557,10 +557,23 @@ Not saved: a ssh form may name one destination and no command: …
 
 - `learn <tool>` (also `learn the tool X`, `learn to use X`, `learn how to use X`), `learned`
   (list), `unlearn <tool>`.
-- **Learning from the manual (add-self-learning).** After the Wikipedia report, an installed
+- **Reading the original source (add-official-sources).** A program is read about at its own
+  site, not on Wikipedia: `learn X`, "what is X" and "research X" (X a program) open the homepage
+  its package names (dpkg's `Homepage:`, pacman's `%URL%`, read from their records on disk), as a
+  report (shown, needs `y`): tmux → its GitHub wiki, jq → jqlang.github.io/jq. With no package
+  homepage, a web search (DuckDuckGo by default) for "X official site", and Cyore points at the
+  most likely original (`github.com/<owner>/X`, or a site named after X; never one that calls
+  itself unofficial), and proposes reading it straight away. Not Google: its robots.txt forbids
+  `/search`.
+  - **Deeper:** pages are read whole (up to 512 KB, was 200 lines), and after the official page
+    Cyore reads up to 3 documentation pages it links to (same site, or same repository on a code
+    host; "getting started", "features", "docs", "manual", "FAQ", wiki pages, best first; never
+    downloads, releases, pictures or other sites). tmux: its wiki, then Getting Started and the
+    FAQ. Each page is shown and needs `y`; an `n` stops. All of it is one note (`recall tmux`).
+- **Learning from the manual (add-self-learning).** After that report, an installed
   tool's manual is read (`man -P cat <tool>`, shown, needs `y`; read whole, not printed). Its
   subcommands are listed with their first sentence, and **one more `y` saves them all**. `learn
-  the tmux commands` (or "learn about the tmux commands") skips Wikipedia. For tmux 3.5a: 4,130
+  the tmux commands` (or "learn about the tmux commands") skips the report. For tmux 3.5a: 4,130
   lines read, 52 commands learned, 37 left out because they kill, delete, send keys, run other
   programs or change settings. Each is then asked as its words (`tmux list sessions`), its short
   name (`tmux ls`) or typed (`tmux list-sessions`), and runs after `y` like every command.
@@ -568,6 +581,33 @@ Not saved: a ssh form may name one destination and no command: …
   terminal, so they fail inside Cyore. Rewordings ("show my tmux sessions") work after the next
   `make release`. A manual Cyore cannot read into commands (ssh's has none) leaves teaching by
   hand, as below.
+- **Knowing the whole device (add-device-knowledge).** `learn all the commands on this device`
+  runs one command, `man -s 1,8 -k .` (shown, needs `y`), and keeps every installed program with
+  its one-line purpose in `device.txt` (next to `skills.txt`): 2,292 programs on the laptop it
+  was tried on. Then:
+  - `which tool can convert images` lists the best fits (rare words count most) and says what
+    Cyore can do with each (run it already, learned, or `learn <tool>`).
+  - A request naming an installed tool Cyore hasn't learned ("show my tmux sessions") offers to
+    read its manual, saves what it finds after `y`, then answers the request (another `y`).
+    Before, the model guessed (`last -n 20`). Words of the catalog ("top", "free") are never
+    taken as tool names.
+  - A learned tool is understood in your own words at once, no retraining: "show my tmux
+    sessions" → `tmux list-sessions`, "start a new tmux window" → `tmux new-window` (verbs are
+    matched through a few synonyms: show → list, open → new). When several fit, Cyore asks.
+  - Research ("research jq", "what is tmux") is kept in the notebook (`recall jq`); when the
+    topic is an installed tool not yet learned, Cyore offers to learn it from its manual.
+  - "what is jq": a question about a program installed here that Cyore does not run goes to
+    research (before, the model guessed `pgrep -a jq`), and then comes the offer to learn it.
+  - Each command learned from a manual also keeps what the manual says it does as a phrase
+    ("tmux list all clients attached to the server"), so "which clients are attached to tmux"
+    finds `tmux list-clients`.
+  - **Training:** `make release` turns learned commands into router intents (one per command,
+    all its phrases). Tried with tmux's 52: dev unchanged (91.2% command with and without
+    them), and the router then reads rewordings itself: "split the tmux window" →
+    `tmux split-window` (0.98), "can you show the tmux key bindings" → `tmux list-keys` (0.99).
+  Most programs have options, not subcommands (only about 7 of 1,806 manuals here list
+  subcommands Cyore can read), so for `gzip` or `jq` the device list tells Cyore what the tool
+  is for, but its commands are still taught by hand.
 - A learned program runs **only in the forms you taught**, each shown and confirmed with `y`
   (`ssh -v` is refused when only `ssh -V` was taught). Every other safety rule still applies.
 - Some programs can never be learned, because even a fixed form hands control to something
