@@ -59,6 +59,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - "who made you" / "who created you" answer what Cyore is and how it was made (help maker).
 - `remember that the meeting is at 5` saves the sentence as a note (teach-more).
 
+### Changed
+- The GPT was fine-tuned on the current corpus (`train-gpt --from`, 2 epochs, 34 min): dev loss
+  1.327 → 1.238; dev (494, int8) intent 78.1% → 78.5%, command 72.5% → 73.1%, explanations
+  using only their output's numbers 25.3% → 27.5%; router + GPT unchanged at 90.3% command.
+  One scenario became a known gap ("open the pod bay doors" → `ip route`, shown, needs y).
+
 ### Fixed
 - Found by the scenario tests (add-scenarios): typed commands of programs Cyore doesn't run
   were guessed at by the model (`shutdown now` → `touch shutdown`, `mkfs.ext4 /dev/sda1` →
