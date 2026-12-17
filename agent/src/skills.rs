@@ -142,11 +142,15 @@ impl SkillStore {
                     .split_whitespace()
                     .filter(|w| crate::shortcuts::placeholder_word(w).is_none())
                     .collect();
-                let wanted: Vec<String> = crate::device::content_words(&fixed.join(" "))
+                let mut wanted: Vec<String> = crate::device::content_words(&fixed.join(" "))
                     .iter()
                     .filter(|w| **w != tool.name)
                     .map(|w| synonym(w))
                     .collect();
+                // Each word once: "create a new window" is not two "new"s (add-tool-flow: it
+                // beat `tmux new window {text}` for "create a new tmux window in work").
+                wanted.sort();
+                wanted.dedup();
                 let hits = wanted.iter().filter(|w| words.contains(w)).count();
                 // Among equal hits, the phrase with fewer words left unmatched wins: "start a
                 // new tmux session" fits `tmux new session` (all matched) over `tmux new window`.
@@ -158,10 +162,7 @@ impl SkillStore {
                 // description).
                 let entry = (hits, missed, phrase.clone(), command.clone(), values);
                 match best.iter_mut().find(|b| b.3 == *command) {
-                    Some(seen)
-                        if (hits, std::cmp::Reverse(missed))
-                            > (seen.0, std::cmp::Reverse(seen.1)) =>
-                    {
+                    Some(seen) if score(&entry) > score(seen) => {
                         *seen = entry;
                     }
                     Some(_) => {}
@@ -169,17 +170,19 @@ impl SkillStore {
                 }
             }
         }
-        best.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // Best first; among equal fits, the form that uses the request's values wins ("show
+        // the tmux windows in work" → `tmux list-windows -t work`, not `tmux list-windows`).
+        best.sort_by_key(|b| std::cmp::Reverse(score(b)));
         let one = |b: &Candidate| {
             Closest::One(b.2.clone(), crate::shortcuts::fill(&b.3, &b.4), b.4.clone())
         };
         match best.as_slice() {
             [] => Closest::None,
             [only] => one(only),
-            [first, second, ..] if (first.0, first.1) != (second.0, second.1) => one(first),
+            [first, second, ..] if score(first) != score(second) => one(first),
             [first, ..] => Closest::Several(
                 best.iter()
-                    .take_while(|b| (b.0, b.1) == (first.0, first.1))
+                    .take_while(|b| score(b) == score(first))
                     .take(5)
                     .map(|b| b.3.clone())
                     .collect(),
@@ -265,6 +268,12 @@ pub enum Closest {
 /// A learned form `closest` considers: (words matched, words missed, phrase, command as
 /// learned, values from the request).
 type Candidate = (usize, usize, String, String, BTreeMap<String, String>);
+
+/// How well a candidate fits, higher is better: phrase words matched, then fewer left
+/// unmatched, then more of the request's values used.
+fn score(c: &Candidate) -> (usize, std::cmp::Reverse<usize>, usize) {
+    (c.0, std::cmp::Reverse(c.1), c.4.len())
+}
 
 /// The values a request gives a learned phrase with places (`jq raw output {text} in {file}`):
 /// its words that are not the tool, not the phrase's own words (or words that ask for the same
@@ -369,6 +378,8 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("select", &["go", "switch", "focus", "choose", "pick"]),
     ("split", &["divide"]),
     ("next", &["following"]),
+    // "does the session work exist" → `has-session` (tmux, and others' "has" checks).
+    ("has", &["exist", "exists"]),
     ("previous", &["prior", "back"]),
 ];
 
@@ -425,6 +436,36 @@ fn learn_target(step: &str) -> Option<Learning> {
         name: name.to_string(),
         commands_only: false,
     })
+}
+
+/// "do you know tmux", "can you use tmux", "have you learned tmux", "do you know how to use
+/// tmux": the program asked about (add-tool-flow). Only a plain name; the tool decides whether
+/// it is one (installed or learned).
+pub(crate) fn know_target(step: &str) -> Option<String> {
+    let lower = step.trim().trim_end_matches(['?', '!', '.']).to_lowercase();
+    let rest = [
+        "do you know how to use ",
+        "do you know about ",
+        "do you know ",
+        "can you use ",
+        "can you run ",
+        "can you work with ",
+        "have you learned ",
+        "have you learnt ",
+        "are you able to use ",
+        "do you understand ",
+        "you know ",
+    ]
+    .iter()
+    .find_map(|p| lower.strip_prefix(p))?;
+    let name = rest.trim();
+    let plain = !name.is_empty()
+        && !name.contains(char::is_whitespace)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && plain_name(name);
+    plain.then(|| name.to_string())
 }
 
 /// A word that can be a tool's name here, not a word of a sentence ("learn about", "learn more").
@@ -519,10 +560,14 @@ fn described(tool: &str, summary: &str) -> Option<String> {
 
 /// How to teach a tool, shown after `learn <tool>` when its manual gave no commands.
 pub(crate) fn teaching_hint(name: &str) -> String {
+    // The example is the one form nearly every program has; its real options are in its
+    // manual, not invented here (the old examples, `--version` and `--info`, were wrong for
+    // tmux: found in the add-tool-flow test).
     format!(
-        "I'm ready to learn {name}. Teach me the ways you use it, one at a time, for example:
-  teach {name} version = {name} --version
-  teach {name} info for {{file}} = {name} --info {{file}}
+        "I'm ready to learn {name}. Say `learn {name}` again to read its manual, or teach me the
+ways you use it, one at a time (its options: man {name}, or {name} --help), for example:
+  teach {name} help = {name} --help
+  teach <what you say> {{file}} = {name} <its options> {{file}}
 Each command is checked when you teach it, and shown with y every time it runs; {name} may run
 only in the forms you teach. A {{name}} in the phrase is a value you say each time: use the
 dataset's names (file, dir, host, text, pattern, program, process) so the next `make release`
@@ -578,6 +623,67 @@ impl LearnTool {
         }
     }
 
+    /// The program in "do you know tmux", if Cyore has learned it or it is installed here.
+    fn asked_about(&self, step: &str) -> Option<String> {
+        let name = know_target(step)?;
+        let learned = self.skills.borrow().tools().iter().any(|t| t.name == name);
+        (learned || installed_at(&name).is_some()).then_some(name)
+    }
+
+    /// "do you know tmux": yes with a few of its commands, or "not yet" and the learn flow
+    /// (research at its official site, then its manual, each shown and confirmed).
+    fn do_you_know(&self, name: &str) -> Decision {
+        let skills = self.skills.borrow();
+        if let Some(tool) = skills
+            .tools()
+            .iter()
+            .find(|t| t.name == name && !t.forms.is_empty())
+        {
+            // Count and show commands, not phrases: a command has several phrases (its words,
+            // its short name, its description).
+            let mut commands: Vec<&String> = Vec::new();
+            let mut examples: Vec<String> = Vec::new();
+            for (phrase, command) in &tool.forms {
+                if !commands.contains(&command) {
+                    commands.push(command);
+                    if examples.len() < 4 {
+                        examples.push(format!("  {phrase}  →  {command}"));
+                    }
+                }
+            }
+            let count = match commands.len() {
+                1 => "1 command".to_string(),
+                n => format!("{n} commands"),
+            };
+            return Decision::Say(format!(
+                "Yes: I have learned {name} ({count}). For example:\n{}\nSay one in your own words; `learned` lists them all.",
+                examples.join("\n")
+            ));
+        }
+        drop(skills);
+        if let Some(why) = not_learnable(name) {
+            return Decision::Say(format!("{name} is not one I learn: {why}."));
+        }
+        match self.learn(name, false) {
+            Decision::Learn {
+                tool,
+                research,
+                read_manual,
+                note,
+                then,
+            } => Decision::Learn {
+                tool,
+                research,
+                read_manual,
+                note: format!(
+                    "Not yet, but I can learn it: I read about it first, then its manual. {note}"
+                ),
+                then,
+            },
+            other => other,
+        }
+    }
+
     fn list(&self) -> String {
         let skills = self.skills.borrow();
         if skills.tools().is_empty() {
@@ -616,12 +722,16 @@ impl Tool for LearnTool {
     }
     fn claims(&self, step: &str) -> bool {
         learn_target(step).is_some()
+            || self.asked_about(step).is_some()
             || is_word(step, &["learned", "learned tools"])
             || after_prefix(step.trim(), "unlearn").is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
         if let Some(learning) = learn_target(step) {
             return self.learn(&learning.name, learning.commands_only);
+        }
+        if let Some(name) = self.asked_about(step) {
+            return self.do_you_know(&name);
         }
         if let Some(rest) = after_prefix(step.trim(), "unlearn") {
             return Decision::Say(self.unlearn(rest.trim()));
@@ -645,6 +755,12 @@ impl Tool for SkillTool {
     fn claims(&self, step: &str) -> bool {
         let skills = self.skills.borrow();
         skills.lookup(step).is_some() || skills.closest(step) != Closest::None
+    }
+    /// Sure when one learned form fits (add-multi-task): "start a session named dev, create
+    /// a window in dev" fits several, so it may be split into tasks.
+    fn sure(&self, step: &str) -> bool {
+        let skills = self.skills.borrow();
+        skills.lookup(step).is_some() || matches!(skills.closest(step), Closest::One(..))
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
         let skills = self.skills.borrow();
@@ -981,5 +1097,49 @@ mod tests {
             &forms,
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn test_know_target() {
+        for (step, name) in [
+            ("do you know tmux", "tmux"),
+            ("Do you know about tmux?", "tmux"),
+            ("can you use jq", "jq"),
+            ("have you learned tmux", "tmux"),
+            ("do you know how to use tmux", "tmux"),
+        ] {
+            assert_eq!(know_target(step).as_deref(), Some(name), "{step}");
+        }
+        for step in [
+            "do you know the time",
+            "do you know what time it is",
+            "can you use it all",
+        ] {
+            assert_eq!(know_target(step), None, "{step}");
+        }
+    }
+
+    #[test]
+    fn test_no_dataset_sentence_asks_about_a_tool() {
+        use dataset::catalog::INTENTS;
+        use dataset::grammar::expand;
+        let mut wrong = Vec::new();
+        for intent in INTENTS {
+            let mut sentences: Vec<String> = intent.dev.iter().map(|s| s.to_string()).collect();
+            for line in intent.phrasings {
+                let body = line
+                    .strip_prefix("do: ")
+                    .or_else(|| line.strip_prefix("ask: "))
+                    .unwrap_or(line);
+                sentences.extend(expand(body).unwrap());
+            }
+            for sentence in sentences.iter().filter(|s| !s.contains('{')) {
+                if let Some(name) = know_target(sentence) {
+                    wrong.push(format!("{}: {sentence} → {name}", intent.name));
+                }
+            }
+        }
+        wrong.dedup();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

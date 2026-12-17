@@ -319,6 +319,24 @@ fn parse(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
 }
 
 /// `teach <phrase> = <command>` and `forget <phrase>`.
+/// How a routine is kept in the shortcuts file: `dev setup = do: start a new tmux session
+/// named dev, then create a new tmux window in dev` (add-routines).
+pub const ROUTINE: &str = "do: ";
+
+/// The request a saved routine runs, if `command` is one.
+pub fn routine_of(command: &str) -> Option<&str> {
+    command.strip_prefix(ROUTINE).map(str::trim)
+}
+
+/// Is the right side of `teach <phrase> = …` several requests in words ("start a new tmux
+/// session named dev, then create a new tmux window in dev") rather than one command? A
+/// routine has steps: `then`, `;`, or ", " between requests; an explicit `do:` also counts.
+fn looks_like_routine(command: &str) -> bool {
+    command.starts_with(ROUTINE)
+        || crate::steps::split_steps(command).len() > 1
+        || command.contains(", ")
+}
+
 pub struct TeachTool {
     pub store: SharedStore,
     /// Learned tools (skills.rs): a command for a tool being learned is saved there instead.
@@ -341,6 +359,24 @@ impl TeachTool {
         }
         if let Some(why) = placeholder_problem(&phrase, command) {
             return format!("Not saved: {why}.");
+        }
+        // Several requests: a routine. Nothing is checked or run now: each step is decided,
+        // checked and confirmed with y every time the routine runs (add-routines).
+        if looks_like_routine(command) {
+            let request = routine_of(command).unwrap_or(command).to_string();
+            let mut store = self.store.borrow_mut();
+            let saves = store.saves();
+            let kept = if saves {
+                "Saved"
+            } else {
+                "Learned for this session only (not saved to disk):"
+            };
+            return match store.insert(phrase.clone(), format!("{ROUTINE}{request}")) {
+                Ok(()) => format!(
+                    "{kept} routine \"{phrase}\": {request}. Say \"{phrase}\" to run it: each step is shown and needs your y."
+                ),
+                Err(e) => format!("Learned for this session, but {e}."),
+            };
         }
         // The same check every command gets before it may run, with a harmless sample value
         // for each placeholder (the real values are checked again on every use).
@@ -512,6 +548,11 @@ impl Tool for ShortcutTool {
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
         match self.store.borrow().lookup(step) {
+            // A routine is run by the agent as steps; it reaches here only inside a longer
+            // request ("dev setup and show disk space").
+            Some((phrase, command, _)) if routine_of(&command).is_some() => Decision::Say(format!(
+                "\"{phrase}\" is a routine: say it on its own to run its steps."
+            )),
             // The values are slots: the safety check refuses one that starts with `-`.
             Some((phrase, command, values)) => Decision::Propose(Proposal {
                 command,

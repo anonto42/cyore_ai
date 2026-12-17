@@ -45,7 +45,8 @@ pub struct Learned {
 }
 
 /// At most this many forms are offered from one manual, so a huge manual stays reviewable.
-pub const MAX_FORMS: usize = 80;
+/// (120: a subcommand with a target or a name has a second form; tmux's manual gives 91.)
+pub const MAX_FORMS: usize = 120;
 
 /// Words that make a subcommand risky to offer: it ends or deletes something (kill, delete …),
 /// changes the system (install, update …), or runs other code or input (run, shell, source,
@@ -147,13 +148,63 @@ pub fn learn_from(tool: &str, manual: &str) -> Learned {
         if is_risky(&sub) {
             learned.skipped.push(sub);
         } else if learned.forms.len() < MAX_FORMS {
+            let synopsis = synopsis_lines(line, &rest);
+            let description = rest.join(" ");
+            let values = value_options(&synopsis);
+            // Cyore runs a program without a terminal: a subcommand that would attach to the
+            // terminal "unless -d is given" is learned with -d (add-tool-flow: plain
+            // `tmux new-session` fails with "not a terminal").
+            let detach = detach_flag(&description)
+                .filter(|f| synopsis.contains(&format!("{f}]")) || synopsis.contains(f.as_str()));
+            // Cyore shows what a command prints: a subcommand whose output goes elsewhere
+            // "unless -p is given" ("If -p is given, the output goes to stdout") gets the flag.
+            let to_stdout = stdout_flag(&description);
+            let args = [Some(sub.clone()), detach.clone(), to_stdout]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let words = sub.replace('-', " ");
+            // A target (`[-t target-session]`): "tmux list windows work" → `-t work`; a name
+            // the description gives it ("Create a new session with name session-name"):
+            // "tmux new session named work" → `-s work`.
+            let target = values
+                .iter()
+                .find(|(_, name)| name.starts_with("target-"))
+                .map(|(flag, _)| flag.clone());
+            let named = values
+                .iter()
+                .find(|(_, name)| summary.contains(&format!("with name {name}")))
+                .map(|(flag, _)| flag.clone());
             learned.forms.push(Found {
-                words: sub.replace('-', " "),
-                args: sub.clone(),
-                sub,
+                words: words.clone(),
+                args: args.clone(),
+                sub: sub.clone(),
                 alias,
-                summary,
+                summary: summary.clone(),
             });
+            for (extra_words, extra_args) in [
+                named.map(|f| {
+                    (
+                        format!("{words} named {{text}}"),
+                        format!("{args} {f} {{text}}"),
+                    )
+                }),
+                target.map(|f| (format!("{words} {{text}}"), format!("{args} {f} {{text}}"))),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if learned.forms.len() < MAX_FORMS {
+                    learned.forms.push(Found {
+                        words: extra_words,
+                        args: extra_args,
+                        sub: sub.clone(),
+                        alias: None,
+                        summary: summary.clone(),
+                    });
+                }
+            }
         }
     }
     learn_options(tool, &lines, &mut learned);
@@ -745,6 +796,65 @@ fn is_name(word: &str) -> bool {
         })
 }
 
+/// A subcommand's whole synopsis: its entry line and the lines that continue it (an open
+/// bracket, or a line starting with one), before its alias and description.
+fn synopsis_lines(line: &str, rest: &[&str]) -> String {
+    let mut text = line.trim().to_string();
+    for l in rest {
+        let t = l.trim();
+        if t.is_empty() || t.starts_with("(alias") {
+            break;
+        }
+        if depth(&text) > 0 || t.starts_with('[') {
+            text.push(' ');
+            text.push_str(t);
+        } else {
+            break;
+        }
+    }
+    text
+}
+
+/// The options that take a value in a synopsis: `[-t target-session]` → ("-t",
+/// "target-session"), in order.
+fn value_options(synopsis: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for part in synopsis.split('[').skip(1) {
+        let inside = part.split(']').next().unwrap_or("");
+        let words: Vec<&str> = inside.split_whitespace().collect();
+        if let [flag, name] = words.as_slice()
+            && flag.len() == 2
+            && flag.starts_with('-')
+            && flag[1..].chars().all(|c| c.is_ascii_alphabetic())
+            && name.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+        {
+            found.push((flag.to_string(), name.to_string()));
+        }
+    }
+    found
+}
+
+/// The flag a description says keeps a program off the terminal: "is attached to the current
+/// terminal unless -d is given" → `-d`.
+fn detach_flag(description: &str) -> Option<String> {
+    let text = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let at = text.find("attached to the current terminal unless ")?;
+    let flag = text[at..]
+        .split_whitespace()
+        .nth(6)?
+        .trim_end_matches([',', '.']);
+    (flag.len() == 2 && flag.starts_with('-')).then(|| flag.to_string())
+}
+
+/// The flag a description says sends the output to stdout: "If -p is given, the output goes
+/// to stdout" → `-p`.
+fn stdout_flag(description: &str) -> Option<String> {
+    let text = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let at = text.find(" is given, the output goes to stdout")?;
+    let flag = text[..at].rsplit(' ').next()?;
+    (flag.len() == 2 && flag.starts_with('-')).then(|| flag.to_string())
+}
+
 /// `(alias: ls)` → `ls`.
 fn alias_of(line: &str) -> Option<String> {
     let alias = line
@@ -863,7 +973,15 @@ CLIENTS AND SESSIONS
     #[test]
     fn test_tmux_layout() {
         let learned = learn_from("tmux", TMUX_LIKE);
-        let subs: Vec<&str> = learned.forms.iter().map(|f| f.sub.as_str()).collect();
+        // A subcommand with a target has a second form with it (`has-session -t {text}`).
+        let mut subs: Vec<&str> = learned.forms.iter().map(|f| f.sub.as_str()).collect();
+        subs.dedup();
+        assert!(
+            learned
+                .forms
+                .iter()
+                .any(|f| f.args == "has-session -t {text}" && f.words == "has session {text}")
+        );
         assert_eq!(
             subs,
             [
@@ -878,18 +996,19 @@ CLIENTS AND SESSIONS
         assert_eq!(ls.alias.as_deref(), Some("ls"));
         assert_eq!(ls.summary, "List all sessions managed by the server.");
         // The options continue on the next line; the summary skips them.
+        let first = |sub: &str| learned.forms.iter().find(|f| f.sub == sub).unwrap();
         assert_eq!(
-            learned.forms[1].summary,
+            first("new-session").summary,
             "Create a new session with name session-name."
         );
         // Options that wrap onto the next line are not the summary.
         assert_eq!(
-            learned.forms[2].summary,
+            first("attach-session").summary,
             "If run from outside tmux, attach to target-session."
         );
         // A sentence over two lines is joined.
         assert_eq!(
-            learned.forms[3].summary,
+            first("has-session").summary,
             "Report an error and exit with 1 if the specified session does not exist."
         );
         assert_eq!(phrase("tmux", ls), "tmux list sessions");
@@ -1192,5 +1311,59 @@ List information about the FILEs.
         let commands: Vec<String> = learned.forms.iter().map(|f| command("lister", f)).collect();
         assert_eq!(commands, ["lister -a {file}", "lister --version"]);
         assert_eq!(learned.skipped, ["--force"]);
+    }
+
+    #[test]
+    fn test_subcommands_with_targets_names_and_no_terminal() {
+        let manual = "\
+COMMANDS
+       new-session [-AdDEPX] [-c start-directory] [-e environment]  [-f  flags]
+               [-F  format]  [-n window-name] [-s session-name] [-t group-name]
+               [-x width] [-y height] [shell-command]
+                     (alias: new)
+               Create a new session with name session-name.
+
+               The new session is attached to the current terminal unless -d is
+               given.
+
+       list-windows [-a] [-F format] [-f filter] [-t target-session]
+                     (alias: lsw)
+               List windows on the server.
+
+       capture-pane [-aAepPqCJN] [-b buffer-name] [-E end-line] [-S start-line]
+               [-t target-pane]
+                     (alias: capturep)
+               Capture the contents of a pane.  If -p is given, the output goes
+               to stdout, otherwise to the buffer.
+";
+        let learned = learn_from("tmux", manual);
+        let forms: Vec<(String, String)> = learned
+            .forms
+            .iter()
+            .map(|f| (phrase("tmux", f), command("tmux", f)))
+            .collect();
+        let has = |p: &str, c: &str| forms.iter().any(|(fp, fc)| fp == p && fc == c);
+        assert!(has("tmux new session", "tmux new-session -d"), "{forms:?}");
+        assert!(
+            has(
+                "tmux new session named {text}",
+                "tmux new-session -d -s {text}"
+            ),
+            "{forms:?}"
+        );
+        assert!(has("tmux list windows", "tmux list-windows"), "{forms:?}");
+        assert!(
+            has("tmux list windows {text}", "tmux list-windows -t {text}"),
+            "{forms:?}"
+        );
+        assert!(
+            has("tmux capture pane {text}", "tmux capture-pane -p -t {text}"),
+            "{forms:?}"
+        );
+        // A group name is not a target: no `-t` form for new-session.
+        assert!(
+            !forms.iter().any(|(_, c)| c.contains("new-session -d -t")),
+            "{forms:?}"
+        );
     }
 }

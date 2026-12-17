@@ -671,6 +671,45 @@ Summary: 2 ran, 1 skipped.
   At most 6 tasks a sentence. Several steps start with the plan and end with a summary
   (ran, answered, skipped, failed, not run).
 
+## From "do you know tmux" to automating it (add-tool-flow)
+
+```
+cyore> do you know tmux
+  Not yet, but I can learn it: I read about it first, then its manual.
+  Web(https://github.com/tmux/tmux/wiki)  (y)   … 2 documentation pages (one y) … man -P cat tmux (y)
+  Learn these 91 tmux commands? (y)
+cyore> start a new tmux session named work     → tmux new-session -d -s work   (y)
+cyore> create a new tmux window in work        → tmux new-window -t work       (y)
+cyore> does the tmux session work exist        → tmux has-session -t work      (y)
+cyore> start a new tmux session named dev, create a new tmux window in dev and show the tmux windows in dev
+  Plan: 3 steps — …                            (three commands, each y)
+cyore> teach open project {text} = start a new tmux session named {text}, then show the tmux windows in {text}
+cyore> open project web                        → both steps for `web`, each y
+```
+
+- **Asking:** "do you know X", "can you use X", "have you learned X" (X installed or learned):
+  yes with a few of its commands, or "not yet" and the learn flow (official site, documentation
+  pages, manual), each step shown and confirmed.
+- **Learning with values:** from a subcommand's synopsis in the manual, a target
+  (`[-t target-session]` → `tmux list windows {text}` → `-t {text}`) and a name the
+  description gives ("Create a new session with name session-name" → `tmux new session named
+  {text}` → `-s {text}`). Cyore runs programs without a terminal, so a subcommand "attached to
+  the current terminal unless -d is given" is learned with `-d`, and one whose output goes to
+  stdout only "if -p is given" with `-p`. Up to 120 forms a manual (tmux: 91).
+- **Own words:** each phrase word counts once, and among equal fits the form that uses the
+  request's value wins ("show the tmux windows in work" → `list-windows -t work`); "exist"
+  reads as "has".
+- **Automating:** several tasks in one sentence (split also when the learned-tool matcher fits
+  several forms for the whole sentence), the to-do list (`do my todo list`), and routines.
+- **Routines** (add-routines): `teach <phrase> = <request>, then <request>` (or commas, `;`)
+  saves the requests in `shortcuts.txt` as `phrase = do: …`. Saying the phrase runs its steps,
+  each decided, checked and confirmed when it runs (nothing is checked at teach time: a step
+  that would be refused is refused then). `{values}` fill every step.
+- **Several values:** "show the size of src, docs and target", "count the lines in a.txt,
+  b.txt and c.txt": one step per value, when each is a request Cyore is sure of.
+- `send-keys` is never learned by itself (it types into a shell: "send" is risky); teach it by
+  hand if you want it.
+
 ## To-do list (`todo`, add-todo-list)
 
 ```
@@ -683,6 +722,8 @@ cyore> todo                               Your to-do list (1 open, 1 done):
 cyore> todo clear                         Cleared 1 finished item(s).
 ```
 
+- `do my todo list` (or `todo run`): the open items Cyore can do run as steps, each confirmed,
+  and each is marked done once it ran; the others are listed as yours.
 - Also: `todo done <n|words>`, `todo undo <n>`, `todo remove <n|words>`, "what's on my to-do
   list", "remove buy milk from my todo list", "add pay rent to my todo list and show disk space"
   (two tasks). An item is named by its number or by words of its text.

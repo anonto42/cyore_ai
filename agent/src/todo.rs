@@ -60,6 +60,15 @@ impl TodoList {
         &self.items
     }
 
+    /// The texts of the items not done yet, in order.
+    pub fn open_items(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|i| !i.done)
+            .map(|i| i.text.clone())
+            .collect()
+    }
+
     fn write(&self) -> Result<(), String> {
         let Some(path) = self.path.as_ref().filter(|_| self.save) else {
             return Ok(());
@@ -160,6 +169,8 @@ pub enum Action {
     Undone(String),
     Remove(String),
     ClearDone,
+    /// "do my todo list", `todo run`: the agent runs the open items it can do as steps.
+    Run,
 }
 
 /// The names of the list in a sentence ("my todo list", "the to-do list", "my todos").
@@ -206,6 +217,8 @@ pub fn parse(step: &str) -> Option<Action> {
         let arg = |verb: &str| crate::tools::after_prefix(rest, verb).map(str::to_string);
         return Some(if rest.is_empty() || rest_lower == "list" {
             Action::Show
+        } else if matches!(rest_lower.as_str(), "run" | "do" | "go" | "start") {
+            Action::Run
         } else if rest_lower == "clear" || rest_lower == "clear done" {
             Action::ClearDone
         } else if let Some(a) = arg("add") {
@@ -245,6 +258,16 @@ pub fn parse(step: &str) -> Option<Action> {
         if asks_to_show && strip_list_name(step, &["to", "from"]).is_none() {
             return Some(Action::Show);
         }
+    }
+    // "do my todo list", "work through my to-do list", "run everything on my todo list".
+    if names_list
+        && matches!(
+            words.first().copied(),
+            Some("do" | "run" | "work" | "go" | "start" | "complete" | "finish")
+        )
+        && strip_list_name(step, &["to", "from"]).is_none()
+    {
+        return Some(Action::Run);
     }
     // "add buy milk to my todo list", "put call mom on my list".
     for verb in ["add", "put"] {
@@ -338,6 +361,8 @@ impl Tool for TodoTool {
             Action::Remove(which) => list
                 .remove(&which)
                 .map(|text| format!("Removed from your to-do list: {text}{dry}.")),
+            // The agent runs the list before any tool sees the request; here only if it could not.
+            Action::Run => Ok("Say \"do my todo list\" on its own to work through it.".to_string()),
             Action::ClearDone => list.clear_done().map(|n| match n {
                 0 => "Nothing on the list is done yet.".to_string(),
                 n => format!("Cleared {n} finished item(s){dry}."),
@@ -376,6 +401,9 @@ mod tests {
                 Action::Remove("buy milk".into()),
             ),
             ("todo clear", Action::ClearDone),
+            ("todo run", Action::Run),
+            ("do my todo list", Action::Run),
+            ("work through my to-do list", Action::Run),
         ];
         for (step, want) in cases {
             assert_eq!(parse(step), Some(want), "{step}");

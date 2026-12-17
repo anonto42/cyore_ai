@@ -115,6 +115,26 @@ pub fn task_parts(step: &str) -> Vec<String> {
         .collect()
 }
 
+/// "show the size of src, docs and target" → its parts ["show the size of src", "docs",
+/// "target"] as one request per value: ["show the size of src", "show the size of docs",
+/// "show the size of target"] (add-multi-task). Only when the first part is a request of two
+/// or more words and every other part is one word, which takes the place of its last word.
+/// Candidates only: the agent uses them when each is a request it is sure of.
+pub fn with_values(parts: &[String]) -> Option<Vec<String>> {
+    let (first, values) = parts.split_first()?;
+    let words: Vec<&str> = first.split_whitespace().collect();
+    if words.len() < 2 || values.is_empty() {
+        return None;
+    }
+    if values.iter().any(|v| v.split_whitespace().count() != 1) {
+        return None;
+    }
+    let head = words[..words.len() - 1].join(" ");
+    let mut out = vec![first.clone()];
+    out.extend(values.iter().map(|v| format!("{head} {}", v.trim())));
+    Some(out)
+}
+
 fn push(steps: &mut Vec<String>, words: &[&str]) {
     let step = words.join(" ");
     let step = step.trim().trim_end_matches(',').trim();
@@ -196,5 +216,20 @@ mod tests {
             task_parts("search for cats and dogs"),
             ["search for cats", "dogs"]
         );
+    }
+
+    #[test]
+    fn test_with_values() {
+        let parts = task_parts("show the size of src, docs and target");
+        assert_eq!(
+            with_values(&parts).unwrap(),
+            [
+                "show the size of src",
+                "show the size of docs",
+                "show the size of target"
+            ]
+        );
+        let parts = task_parts("show disk space and list the files");
+        assert_eq!(with_values(&parts), None);
     }
 }

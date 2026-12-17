@@ -45,10 +45,22 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - A to-do list (add-todo-list): `todo add buy milk`, `todo`, `todo done 2`, `todo remove 2`,
   `todo clear`, and in plain words ("add call mom to my todo list", "mark 2 as done", "what's
   on my to-do list"). Kept in `todo.txt`; nothing runs.
+- From "do you know tmux" to automating it (add-tool-flow): "do you know X" answers yes (its
+  commands) or "not yet" and learns it (official site, documentation, manual). Manual
+  subcommands are learned with their target and name values (`tmux new session named
+  {text}` → `tmux new-session -d -s {text}`), with `-d` when they would attach to a terminal
+  and `-p` when their output goes to stdout only with it; up to 120 forms. Own words prefer the
+  form that uses the request's value. Routines: `teach open project {text} = start a new tmux
+  session named {text}, then …` runs its steps, each confirmed. `do my todo list` runs the
+  items Cyore can do and marks them done. "show the size of src, docs and target": one step per
+  value.
 - "who made you" / "who created you" answer what Cyore is and how it was made (help maker).
 - `remember that the meeting is at 5` saves the sentence as a note (teach-more).
 
 ### Fixed
+- `teach X = a, then b` was split at `then` before it was taught. The "ready to learn" hint
+  suggested `--version` and `--info`, which tmux does not have: it suggests `--help` and the
+  manual. "do you know tmux" offered the manual before answering.
 - Found by an end-to-end audit of the agent (teach-more): `remove notes.txt`, `delete all
   files`, `format my disk` were answered with an unrelated command the GPT guessed (`cat`, `ls`,
   `df`), `copy a to b` with `exiftool`, nonsense words with `readelf`: Cyore now says what it

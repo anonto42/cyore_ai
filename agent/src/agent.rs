@@ -438,6 +438,10 @@ pub struct Agent<'r> {
     device: crate::device::SharedDevice,
     /// The notebook: research is kept in it (add-device-knowledge).
     notes: crate::notes::SharedNotes,
+    /// The to-do list (add-todo-list): "do my todo list" runs its items as steps.
+    todo: crate::todo::SharedTodo,
+    /// Shortcuts and routines (add-routines): a routine's steps run like a request's.
+    shortcuts: crate::shortcuts::SharedStore,
     runner: &'r dyn Runner,
     memory: Memory,
     settings: Settings,
@@ -486,6 +490,7 @@ impl<'r> Agent<'r> {
         let (store, mut warnings) =
             ShortcutStore::load(settings.shortcuts_file.clone(), !settings.dry_run);
         let store = Rc::new(RefCell::new(store));
+        let shortcut_store = store.clone();
         // Learned tools (`learn ssh`): saved to disk unless this is a dry run.
         let (skills, skill_warnings) =
             SkillStore::load(settings.skills_file.clone(), !settings.dry_run);
@@ -521,7 +526,7 @@ impl<'r> Agent<'r> {
         let mut tools: Vec<Box<dyn Tool>> = vec![
             Box::new(crate::tools::ShellSyntaxTool),
             // Before the change-files tool: "remove 2 from my todo list" is about the list.
-            Box::new(crate::todo::TodoTool { todo }),
+            Box::new(crate::todo::TodoTool { todo: todo.clone() }),
             Box::new(HistoryTool),
             Box::new(AgainTool),
             Box::new(QuitTool),
@@ -558,7 +563,9 @@ impl<'r> Agent<'r> {
             Box::new(ListShortcutsTool {
                 store: store.clone(),
             }),
-            Box::new(ShortcutTool { store }),
+            Box::new(ShortcutTool {
+                store: store.clone(),
+            }),
             // "learn ssh", then "teach ssh version = ssh -V": a learned tool runs only in the
             // forms taught (safety::check_with); "ssh version" then proposes `ssh -V`.
             Box::new(LearnTool {
@@ -654,6 +661,8 @@ impl<'r> Agent<'r> {
             skills,
             device,
             notes,
+            todo,
+            shortcuts: shortcut_store,
             runner,
             memory: Memory::default(),
             cwd: settings.cwd.clone(),
@@ -1806,10 +1815,28 @@ impl<'r> Agent<'r> {
             return self.run_update(input, out);
         }
         // "make a note about X after a web search": research X, then `remember X` (research.rs).
-        let steps = crate::research::expand_notes(split_steps(request), self.memory.last_output());
-        // "show disk space and list the files", "1. … 2. …": several tasks in one sentence
-        // become steps of their own (add-multi-task).
-        let steps: Vec<String> = steps.into_iter().flat_map(|s| self.tasks_in(&s)).collect();
+        // "do my todo list": its open items that Cyore can do become the steps, each marked done
+        // once it has run (add-todo-list).
+        let routine = self.routine_steps(request, out)?;
+        let (steps, marks) = match routine
+            .map_or_else(|| self.todo_steps(request, out), |r| Ok(Some(r)))?
+        {
+            Some(todo) => todo,
+            // `teach <phrase> = …, then …` is one request: its steps are the routine's.
+            None if crate::tools::after_prefix(request.trim(), "teach").is_some() => {
+                (vec![request.trim().to_string()], vec![None])
+            }
+            None => {
+                let steps =
+                    crate::research::expand_notes(split_steps(request), self.memory.last_output());
+                // "show disk space and list the files", "1. … 2. …": several tasks in one
+                // sentence become steps of their own (add-multi-task).
+                let steps: Vec<String> =
+                    steps.into_iter().flat_map(|s| self.tasks_in(&s)).collect();
+                let marks = vec![None; steps.len()];
+                (steps, marks)
+            }
+        };
         // Several steps: the plan first, so you know what is coming (add-multi-task).
         if steps.len() > 1 {
             let plan = format!("Plan: {} steps — {}", steps.len(), steps.join(" · "));
@@ -1906,7 +1933,17 @@ impl<'r> Agent<'r> {
                 Decision::LearnDevice => self.learn_device(input, out)?,
             };
             self.finish_turn();
+            let ran_before = tally.ran;
             tally.count(&self.memory, commands_before, ok);
+            if let Some(item) = &marks[i]
+                && tally.ran > ran_before
+            {
+                let note = match self.todo.borrow_mut().set_done(item, true) {
+                    Ok(_) => format!("Marked done on your to-do list: {item}"),
+                    Err(e) => format!("Could not mark it done: {e}"),
+                };
+                writeln!(out, "{}", self.style().dim(&note))?;
+            }
             if !ok {
                 report.failed = true;
                 let remaining = steps.len() - i - 1;
@@ -2104,24 +2141,105 @@ impl<'r> Agent<'r> {
             return items;
         }
         let whole = vec![step.to_string()];
-        let to_model = |s: &str| {
-            let rewritten = crate::research::rewrite(s, &self.cwd);
-            self.tools
-                .iter()
-                .find(|t| t.claims(&rewritten))
-                .map(|t| (t.name() == "model", t.sure(&rewritten)))
-        };
-        if !matches!(to_model(step), Some((true, _))) {
+        // Split what would go to the model, or to a tool that is not sure of the whole
+        // ("start a session named dev, create a window in dev" fits several learned forms).
+        if !matches!(self.route(step), Some(("model", _)) | Some((_, false))) {
             return whole;
         }
         let parts = crate::steps::task_parts(step);
         if parts.len() < 2 || parts.len() > MAX_TASKS {
             return whole;
         }
-        let all_sure = parts
+        let sure = |p: &String| {
+            p.split_whitespace().count() >= 2 && matches!(self.route(p), Some((_, true)))
+        };
+        if parts.iter().all(sure) {
+            return parts;
+        }
+        // "show the size of src, docs and target": one request, then more values for it.
+        match crate::steps::with_values(&parts) {
+            Some(each) if each.iter().all(sure) => each,
+            _ => whole,
+        }
+    }
+
+    /// A saved routine (`teach dev setup = …, then …`, add-routines): its steps, values
+    /// filled. `None` when the request is not one.
+    #[allow(clippy::type_complexity)]
+    fn routine_steps(
+        &self,
+        request: &str,
+        out: &mut dyn Write,
+    ) -> io::Result<Option<(Vec<String>, Vec<Option<String>>)>> {
+        let found = self.shortcuts.borrow().lookup(request);
+        let Some((phrase, command, _)) = found else {
+            return Ok(None);
+        };
+        let Some(body) = crate::shortcuts::routine_of(&command) else {
+            return Ok(None);
+        };
+        let steps: Vec<String> = split_steps(body)
+            .into_iter()
+            .flat_map(|s| {
+                // ", " between requests in a routine always separates steps.
+                let parts = crate::steps::task_parts(&s);
+                if s.contains(", ") && parts.len() > 1 {
+                    parts
+                } else {
+                    self.tasks_in(&s)
+                }
+            })
+            .collect();
+        let note = format!("Your routine \"{phrase}\":");
+        writeln!(out, "{}", self.style().dim(&note))?;
+        let marks = vec![None; steps.len()];
+        Ok(Some((steps, marks)))
+    }
+
+    /// The tool a step goes to (its name) and whether it is sure of it on its own.
+    fn route(&self, step: &str) -> Option<(&str, bool)> {
+        let rewritten = crate::research::rewrite(step, &self.cwd);
+        self.tools
             .iter()
-            .all(|p| p.split_whitespace().count() >= 2 && matches!(to_model(p), Some((_, true))));
-        if all_sure { parts } else { whole }
+            .find(|t| t.claims(&rewritten))
+            .map(|t| (t.name(), t.sure(&rewritten)))
+    }
+
+    /// For "do my todo list": the open items Cyore can do, as steps, each with the item to mark
+    /// done after it ran. Items it cannot do ("buy milk") are listed as the owner's. `None` when
+    /// the request is not that.
+    #[allow(clippy::type_complexity)]
+    fn todo_steps(
+        &self,
+        request: &str,
+        out: &mut dyn Write,
+    ) -> io::Result<Option<(Vec<String>, Vec<Option<String>>)>> {
+        if crate::todo::parse(request) != Some(crate::todo::Action::Run) {
+            return Ok(None);
+        }
+        let open = self.todo.borrow().open_items();
+        let (mine, yours): (Vec<String>, Vec<String>) = open
+            .into_iter()
+            .partition(|item| matches!(self.route(item), Some((name, true)) if name != "todo"));
+        let style = self.style();
+        if !yours.is_empty() {
+            let text = format!(
+                "Yours to do (not something I can run): {}",
+                yours.join(" · ")
+            );
+            writeln!(out, "{}", style.dim(&text))?;
+        }
+        if mine.is_empty() {
+            let text = if yours.is_empty() {
+                "Nothing open on your to-do list."
+            } else {
+                "Nothing on your to-do list is something I can do."
+            };
+            writeln!(out, "{}", style.say(text))?;
+            return Ok(Some((Vec::new(), Vec::new())));
+        }
+        let marks = mine.iter().cloned().map(Some).collect();
+        Ok(Some((mine, marks)))
     }
 
     fn decide(&self, step: &str) -> Decision {
@@ -2218,12 +2336,14 @@ impl<'r> Agent<'r> {
         out: &mut dyn Write,
     ) -> io::Result<bool> {
         let mut ok = true;
+        // The answer first ("Not yet, but I can learn it …", "tmux is installed at …"), then
+        // the reading it announces (add-tool-flow).
+        writeln!(out, "{}", self.style().say(note))?;
         if let Some(Decision::ReadTool { tool, first }) = research.map(|r| *r) {
             // Declining the reading is not a failure: learning goes on with the manual.
             self.read_tool(&tool, *first, input, out)?;
             ok = true;
         }
-        writeln!(out, "{}", self.style().say(note))?;
         let saved = if read_manual {
             self.learn_from_manual(tool, input, out)?
         } else {
@@ -3050,6 +3170,18 @@ mod tests {
             "where am i".into(),
             prediction("current_dir", 0.9, Some("pwd"), &[], None),
         );
+        for file in ["a.txt", "b.txt"] {
+            m.insert(
+                format!("lines in {file}"),
+                prediction(
+                    "count_lines",
+                    0.95,
+                    Some(&format!("wc -l {file}")),
+                    &[("file", file)],
+                    None,
+                ),
+            );
+        }
         m.insert(
             "show the folder -delete".into(),
             prediction(
@@ -4087,7 +4219,7 @@ mod tests {
             assert_eq!(runner.ran.borrow().len(), ran, "{input:?}");
             assert!(agent.skills.borrow().forms().is_empty(), "{input:?}");
             // Nothing learned: how to teach it by hand instead.
-            assert!(text.contains("teach tmux version"), "{text}");
+            assert!(text.contains("teach tmux help = tmux --help"), "{text}");
         }
     }
 
@@ -4709,5 +4841,52 @@ mod tests {
         // "and" inside one task is not a split: one proposal, no steps.
         let (text, _) = session(&runner, false, "say hello and goodbye\n");
         assert!(!text.contains("Step 1/"), "{text}");
+    }
+
+    #[test]
+    fn test_one_request_with_several_values() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(&runner, false, "lines in a.txt and b.txt\ny\ny\n");
+        assert!(text.contains("Step 2/2: lines in b.txt"), "{text}");
+        assert_eq!(ran, ["wc -l a.txt", "wc -l b.txt"]);
+    }
+
+    #[test]
+    fn test_working_through_the_todo_list() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(
+            &runner,
+            false,
+            "todo add disk space\ntodo add buy milk\ntodo add where am i\ndo my todo list\ny\nn\ntodo\n",
+        );
+        assert!(
+            text.contains("Yours to do (not something I can run): buy milk"),
+            "{text}"
+        );
+        assert!(text.contains("Plan: 2 steps"), "{text}");
+        assert_eq!(ran, ["df -h"]);
+        // Only what ran is marked done: the declined `pwd` stays open.
+        assert!(
+            text.contains("Marked done on your to-do list: disk space"),
+            "{text}"
+        );
+        assert!(text.contains("1. [x] disk space"), "{text}");
+        assert!(text.contains("3. [ ] where am i"), "{text}");
+    }
+
+    #[test]
+    fn test_routines_run_their_steps() {
+        let runner = RecordingRunner::default();
+        let (text, ran) = session(
+            &runner,
+            false,
+            "teach morning check = disk space, then where am i\nmorning check\ny\ny\n",
+        );
+        assert!(text.contains("routine \"morning check\""), "{text}");
+        assert!(text.contains("Your routine \"morning check\":"), "{text}");
+        assert!(text.contains("Step 2/2: where am i"), "{text}");
+        // Each step was shown and confirmed on its own.
+        assert_eq!(ran, ["df -h", "pwd"]);
+        assert_eq!(text.matches("Run this?").count(), 2, "{text}");
     }
 }
