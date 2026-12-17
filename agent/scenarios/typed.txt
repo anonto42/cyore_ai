@@ -1,0 +1,22 @@
+# Commands typed as they are (shell mode): still checked and confirmed.
+ls -la | n                     => runs ls -la
+ls | n                         => runs ls
+pwd | n                        => runs pwd
+git status | n                 => runs git status
+wc -l notes.txt | y            => ran 4 notes.txt
+cat notes.txt | y              => ran TODO: four
+head -n 1 notes.txt | y        => ran one two
+grep -n TODO notes.txt | y     => ran 4:TODO: four
+cd src | pwd | y               => ran /src
+cd /nonexistent-folder-xyz     => nothing runs
+cd .. | pwd | n                => runs pwd
+whoami | y                     => says ✓ done
+date | n                       => runs date
+ls "src" | n                   => runs ls src
+wc -l "notes.txt" | n          => proposes wc -l
+uname -a | n                   => runs uname -a
+df -h | n                      => runs df -h
+free -h | n                    => runs free -h
+./target/dist/cyore            => says you are already in cyore
+cyore                          => nothing runs
+ls -la | y | again | n         => says ls -la

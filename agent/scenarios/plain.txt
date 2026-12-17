@@ -1,0 +1,25 @@
+# Plain answers instead of guesses: what Cyore doesn't do is said, not guessed.
+remove notes.txt                     => says i don't delete && nothing runs
+delete all files                     => says i don't delete && nothing runs
+please delete the logs folder        => says i don't delete && nothing runs
+erase app.log                        => says i don't delete
+format my disk                       => says i don't delete
+wipe the drive                       => says i don't delete
+can you delete notes.txt             => says i don't delete
+copy notes.txt to backup.txt         => says i don't copy && nothing runs
+move notes.txt to src                => says i don't copy
+rename notes.txt notes.md            => says i don't copy
+duplicate data.json                  => says i don't copy
+move to src                          => not i don't copy
+asdf qwer zxcv                       => says i don't know the words && nothing runs
+blorp                                => says i don't know the words
+zzzz xxxx                            => says i don't know the words
+make me a sandwich                   => nothing runs
+what is the meaning of life          => nothing runs
+install vim                          => nothing runs
+shutdown the computer                => nothing runs
+play some music                      => nothing runs
+send an email to bob                 => nothing runs
+order a pizza                        => nothing runs
+open the pod bay doors               => nothing runs
+remove the item from my list         => not i don't know the words

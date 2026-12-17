@@ -1,0 +1,25 @@
+# Several tasks in one request (add-multi-task): split only when every part is a request.
+show disk space and list the files | n | n                 => steps 2 && runs df -h && runs ls -la
+show disk space, show memory and who am i | n | n | n      => steps 3 && runs whoami
+1. show the date 2. show uptime 3. where am i | n | n | n  => steps 3 && runs pwd
+1) who am i 2) what time is it | n | n                     => steps 2 && runs date
+first show the date, after that show memory | n | n        => steps 2 && runs free -h
+show uptime then show memory | n | n                       => steps 2 && runs uptime
+show disk space; list the files | n | n                    => steps 2
+show disk space and then list the files | n | n            => steps 2
+show disk space and also show memory | n | n               => steps 2
+show disk space plus who am i | n | n                      => steps 2 && runs whoami
+count the lines in notes.txt and data.json | n | n         => steps 2 && runs wc -l data.json
+count the lines in notes.txt, data.json and src/main.rs | n | n | n => steps 3 && runs wc -l src/main.rs
+show disk space and list the files | n | y                 => says 1 ran && says 1 skipped
+show disk space, show memory and who am i | y | n | y      => says 2 ran, 1 skipped
+search for cats and dogs                                   => not Plan:
+find files with cats and dogs in the name | n              => not Plan:
+show the files in src and docs folders | n                 => not Step 3
+what is rock and roll                                      => not Plan:
+show disk space and save it to disk.txt | n                => steps 2 && says save it to disk.txt
+show memory and save it to mem.txt | y | y                 => says saved to
+show disk space and list the files                         => says Plan: 2 steps — show disk space · list the files
+add milk to my todo list and show disk space | n           => steps 2 && says added to your to-do list
+1. show disk space                                         => not Plan:
+show the 2. file                                           => not Plan:

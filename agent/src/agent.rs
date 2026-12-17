@@ -1831,8 +1831,13 @@ impl<'r> Agent<'r> {
                     crate::research::expand_notes(split_steps(request), self.memory.last_output());
                 // "show disk space and list the files", "1. … 2. …": several tasks in one
                 // sentence become steps of their own (add-multi-task).
-                let steps: Vec<String> =
-                    steps.into_iter().flat_map(|s| self.tasks_in(&s)).collect();
+                let steps: Vec<String> = steps
+                    .into_iter()
+                    .flat_map(|s| self.tasks_in(&s))
+                    // A routine named among other tasks ("morning and who am i") runs its
+                    // steps there (add-scenarios: it was dropped).
+                    .flat_map(|s| self.routine_body(&s).unwrap_or_else(|| vec![s]))
+                    .collect();
                 let marks = vec![None; steps.len()];
                 (steps, marks)
             }
@@ -2150,8 +2155,12 @@ impl<'r> Agent<'r> {
         if parts.len() < 2 || parts.len() > MAX_TASKS {
             return whole;
         }
-        let sure = |p: &String| {
-            p.split_whitespace().count() >= 2 && matches!(self.route(p), Some((_, true)))
+        // A part is a request on its own: two or more words its tool is sure of, or one word
+        // a tool other than the model claims (a shortcut or routine: "morning").
+        let sure = |p: &String| match self.route(p) {
+            Some(("model", sure)) => sure && p.split_whitespace().count() >= 2,
+            Some((_, sure)) => sure,
+            None => false,
         };
         if parts.iter().all(sure) {
             return parts;
@@ -2194,6 +2203,25 @@ impl<'r> Agent<'r> {
         writeln!(out, "{}", self.style().dim(&note))?;
         let marks = vec![None; steps.len()];
         Ok(Some((steps, marks)))
+    }
+
+    /// The steps of the routine `step` names, values filled; `None` if it names none.
+    fn routine_body(&self, step: &str) -> Option<Vec<String>> {
+        let (_, command, _) = self.shortcuts.borrow().lookup(step)?;
+        let body = crate::shortcuts::routine_of(&command)?;
+        Some(
+            split_steps(body)
+                .into_iter()
+                .flat_map(|s| {
+                    let parts = crate::steps::task_parts(&s);
+                    if s.contains(", ") && parts.len() > 1 {
+                        parts
+                    } else {
+                        vec![s]
+                    }
+                })
+                .collect(),
+        )
     }
 
     /// The tool a step goes to (its name) and whether it is sure of it on its own.
@@ -4650,7 +4678,11 @@ mod tests {
         assert!(text.contains("Learned for ssh"), "{text}");
         assert!(text.contains("learned ssh: \"ssh version\""), "{text}");
         assert_eq!(ran, ["ssh -V"]);
-        assert!(text.contains("not on the allowlist"), "{text}");
+        // A form it was not taught is refused, and says why.
+        assert!(
+            text.contains("`ssh -v` is not one of the ssh commands I learned"),
+            "{text}"
+        );
         assert!(text.contains("ssh version  →  ssh -V"), "{text}");
     }
 

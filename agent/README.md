@@ -710,6 +710,32 @@ cyore> open project web                        → both steps for `web`, each y
 - `send-keys` is never learned by itself (it types into a shell: "send" is risky); teach it by
   hand if you want it.
 
+## Scenario tests (`make scenarios`, add-scenarios)
+
+`agent/scenarios/*.txt` holds 286 cases over 12 features (commands, multi-task, to-do,
+routines, notes, safety, plain answers, self-knowledge, learning, typed commands, search,
+history), 20–30 each, edge cases included. `make scenarios` runs the real `cyore` (embedded
+models) on every case, each in a fresh configuration, a work folder with a few files, and a
+private tmux server, several at a time, then lists what failed with the end of its output.
+
+```
+show disk space | n                           => runs df -h
+todo add buy milk | todo add buy milk | todo  => says already on your to-do list
+learn tmux | n | y | y | tmux kill-server     => not Shell(tmux kill && says not one of the tmux commands i learned
+```
+
+Inputs are separated by ` | ` (`\|` is a literal pipe); checks (`runs`, `proposes`, `ran`,
+`says`, `not`, `nothing runs`, `steps N`) are joined with `&&`. A line starting with `?` is a
+known gap: reported, not failed. `SCENARIOS=todo make scenarios` runs one file. The cases are
+the agent's own (never the dataset's dev, test or human sentences).
+
+Memory, measured with the one-file `cyore` (6.1 MB): 10.8 MB at start, 11 MB for a router
+command, 15–16 MB once the GPT has answered; a 4,800-line session (3,200 requests) peaks at
+16.2 MB (15.5 MB at 600 lines): no growth to speak of. Times: a router command 10 ms, a GPT
+answer in words about 0.3 s (streamed), everything else under 5 ms. The memories: history
+keeps the last 20 commands (tested), the notebook replaces a note with the same title, the
+to-do list keeps at most 200 items and no duplicates.
+
 ## To-do list (`todo`, add-todo-list)
 
 ```

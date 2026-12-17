@@ -1364,7 +1364,36 @@ pub fn looks_like_command(step: &str) -> bool {
         FUNCTION_WORDS.contains(&w.as_str())
             || (program != "git" && DATASET_WORDS.contains(&w.as_str()))
     };
-    known && !sentence_end && !args.iter().any(english)
+    // A blocked program with nothing but options, paths or "now" after it (`shutdown now`,
+    // `mkfs.ext4 /dev/sda1`) is typed: refused by name, never guessed at (add-scenarios: the
+    // model proposed `touch shutdown` and `lynis audit system`).
+    let blocked = BLOCKED_PROGRAMS.contains(&program) || program.starts_with("mkfs.");
+    if blocked
+        && !sentence_end
+        && args
+            .iter()
+            .all(|a| looks_typed(a) || a.eq_ignore_ascii_case("now"))
+    {
+        return true;
+    }
+    // An installed program that is not on the allowlist, with command syntax after it
+    // (`python3 -c print(1)`, `chmod 777 /`): typed, so the safety check refuses it by name
+    // instead of the model guessing (it proposed `tail -n 20 print(1`).
+    let installed = !known
+        && program
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
+        && !FUNCTION_WORDS.contains(&program)
+        && !DATASET_WORDS.contains(&program)
+        && !args.is_empty()
+        && args.iter().any(|a| looks_typed(a))
+        && crate::skills::installed_at(program).is_some();
+    (known || installed) && !sentence_end && !args.iter().any(english)
+}
+
+/// An argument that only a typed command has: an option, a path, a number, an assignment.
+fn looks_typed(arg: &str) -> bool {
+    arg.starts_with('-') || arg.contains(['/', '=', '(']) || arg.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Verbs that start "<verb> <folder> for <word>".

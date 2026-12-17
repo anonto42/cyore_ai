@@ -13,6 +13,9 @@ use crate::tools::{Decision, Tool};
 
 pub type SharedTodo = Rc<RefCell<TodoList>>;
 
+/// The most items the list keeps, so `todo.txt` stays small and readable.
+pub const MAX_ITEMS: usize = 200;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub text: String,
@@ -112,8 +115,28 @@ impl TodoList {
     }
 
     pub fn add(&mut self, text: &str) -> Result<usize, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("What should I add? For example: todo add buy milk".to_string());
+        }
+        // The same open item twice is one item (add-scenarios: 240 copies of one item).
+        if let Some(n) = self
+            .items
+            .iter()
+            .position(|i| !i.done && i.text.eq_ignore_ascii_case(text))
+        {
+            return Err(format!(
+                "\"{text}\" is already on your to-do list, as {}.",
+                n + 1
+            ));
+        }
+        if self.items.len() >= MAX_ITEMS {
+            return Err(format!(
+                "Your to-do list has {MAX_ITEMS} items, the most it keeps: finish or remove some first (todo clear removes the finished ones)."
+            ));
+        }
         self.items.push(Item {
-            text: text.trim().to_string(),
+            text: text.to_string(),
             done: false,
         });
         self.write()?;
@@ -223,6 +246,8 @@ pub fn parse(step: &str) -> Option<Action> {
             Action::ClearDone
         } else if let Some(a) = arg("add") {
             Action::Add(a)
+        } else if rest_lower == "add" {
+            Action::Add(String::new())
         } else if let Some(a) = arg("done")
             .or_else(|| arg("finish"))
             .or_else(|| arg("check"))
@@ -436,6 +461,9 @@ mod tests {
         assert_eq!(again.items().len(), 2);
         assert!(again.items()[0].done);
         assert!(again.find("5").is_err());
+        // The same open item again, or nothing, is not added.
+        assert!(again.add("Call Mom").unwrap_err().contains("already"));
+        assert!(again.add("  ").is_err());
         assert_eq!(again.clear_done(), Ok(1));
         assert_eq!(again.remove("1"), Ok("call mom".into()));
         assert!(again.show().contains("empty"));

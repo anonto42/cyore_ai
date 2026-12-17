@@ -1,0 +1,21 @@
+# The notebook (remember / recall): notes are kept between sessions.
+remember                                                 => says usage
+recall                                                   => says your notebook is empty
+remember that the meeting is at 5                        => says saved to memory: "the meeting is at 5"
+remember that the meeting is at 5 | recall meeting       => says the meeting is at 5
+remember the backup runs on friday | recall backup       => says the backup runs on friday
+remember x                                               => says nothing to remember yet
+show disk space | y | remember disk report | recall disk report => says saved to memory: "disk report" && says filesystem
+who am i | y | remember my name | recall name            => says saved to memory
+remember that a | remember that b | recall               => says a && says b
+remember that the meeting is at 5 | remember that the meeting is at 5 | recall => says the meeting is at 5
+remember that one two three four five six seven | recall => says one two three four five
+recall something never saved                             => not saved to memory
+remember that the server is db01 | recall server         => says db01
+remember that tea is at 4 | recall coffee                => says no notes match "coffee"
+remember that the meeting is at 5 | recall MEETING       => says the meeting is at 5
+remember that   spaced    words   here | recall spaced   => says spaced
+remember that | recall                                   => not saved to memory: ""
+remember that rm -rf / is bad | recall rm                => nothing runs && says rm -rf / is bad
+remember that ls | ls                                    => says saved to memory
+remember that the plan is a, then b                      => says saved to memory

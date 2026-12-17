@@ -1,0 +1,22 @@
+# Searching text in files and folders, and requests with values.
+search for TODO in notes.txt | n          => runs grep -n TODO notes.txt
+search for three in notes.txt | y         => ran 3:three
+look for warning inside logs/app.log | y  => proposes grep - && ran warning: disk
+find TODO in notes.txt | n                => runs grep -n TODO notes.txt
+which lines of notes.txt mention TODO | n => runs grep -n TODO notes.txt
+search src for TODO | n                   => runs grep -rn TODO src
+grep src for TODO | n                     => runs grep -rn TODO src
+look in logs for warning | n              => runs grep -rn warning logs
+search for TODO in src | n                => runs grep -rn TODO src
+search for TODO in ~/Code | n             => proposes grep -rn TODO
+look for warning in the logs folder | n   => runs grep -rn warning logs
+grep for the word main under src | n      => runs grep -rn main src
+search for apache in exploitdb | n        => not Shell(grep
+search for viruses in src | n             => not Shell(grep
+search the web for rust | n               => not Shell(grep
+search for tmux in wikipedia | n          => not Shell(grep
+search for "two words" in notes.txt | n   => proposes grep -n
+search src for -rf                        => not Shell(grep -rn -rf
+show the first 2 lines of data.json | n   => runs head -n 2 data.json
+show the last 1 lines of logs/app.log | n => runs tail -n 1 logs/app.log
+show the size of src, logs and notes.txt | n | n | n => steps 3

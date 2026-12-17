@@ -1,0 +1,31 @@
+# Plain-English requests the router (or GPT) turns into one command. Answered n: nothing runs.
+show disk space | n                          => runs df -h
+how much space is left on my disks | n       => runs df -h
+how much memory is free | n                  => runs free -h
+show my ram usage | n                        => runs free -h
+list the files here | n                      => runs ls -la
+what files are in src | n                    => runs ls -la src
+show the top processes | n                   => proposes ps aux
+which processes use the most memory | n      => runs ps aux --sort=-%mem
+what time is it | n                          => runs date
+show today's date | n                        => runs date
+who am i | n                                 => runs whoami
+where am i | n                               => runs pwd
+how long has this computer been running | n  => runs uptime
+show my ip address | n                       => proposes ip
+count the lines in notes.txt | n             => runs wc -l notes.txt
+how many lines are in data.json | n          => runs wc -l data.json
+show the first 3 lines of notes.txt | n      => runs head -n 3 notes.txt
+show the last 2 lines of notes.txt | n       => runs tail -n 2 notes.txt
+show the end of logs/app.log | n             => proposes tail
+print notes.txt | n                          => runs cat notes.txt
+how big is the src folder | n                => proposes du
+find files named notes | n                   => runs find . -name notes
+find all json files | n                      => proposes find
+show the git status | n                      => runs git status
+show the recent git commits | n              => proposes git log
+how many cpus does this machine have | n     => proposes nproc
+what kernel am i running | n                 => proposes uname
+show the hostname | n                        => runs hostname
+which shell am i using | n                   => runs printenv SHELL
+show the mounted filesystems | n             => proposes

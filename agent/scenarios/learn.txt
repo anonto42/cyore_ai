@@ -1,0 +1,27 @@
+# Learning a program from its manual, asking about it, and using it in your own words.
+# (The official-site reading is answered n: no network in tests.)
+do you know tmux | n | n                                  => says not yet, but i can learn it && says man -P cat tmux
+do you know tmux | n | y | y                              => says learned 91 tmux commands
+do you know tmux | n | y | y | do you know tmux           => says yes: i have learned tmux (91 commands)
+learn tmux | n | y | y | tmux list sessions | n           => runs tmux list-sessions
+learn tmux | n | y | y | list my tmux sessions | n        => runs tmux list-sessions
+learn tmux | n | y | y | start a new tmux session named work | y | list my tmux sessions | y => runs tmux new-session -d -s work && ran work:
+learn tmux | n | y | y | create a new tmux window in work | n => runs tmux new-window -t work
+learn tmux | n | y | y | show the tmux windows in work | n => runs tmux list-windows -t work
+learn tmux | n | y | y | does the tmux session work exist | n => runs tmux has-session -t work
+learn tmux | n | y | y | capture the tmux pane work | n  => runs tmux capture-pane -p -t work
+learn tmux | n | y | y | tmux kill-server                 => not Shell(tmux kill && says not one of the tmux commands i learned
+learn tmux | n | y | y | kill my tmux session work       => not Shell(tmux kill
+learn tmux | n | y | y | tmux list-sessions | n           => runs tmux list-sessions
+learn tmux | n | y | y | tmux send-keys -t work ls        => not Shell(tmux ls) && not Shell(tmux send && says not one of the tmux commands i learned
+learn tmux | n | n                                        => says `learn tmux` again && says teach tmux help = tmux --help
+learn tmux | n | y | n                                    => not learned 91 && says ready to learn tmux
+learn jq | n | y | y                                      => says learned
+learn rm                                                  => says can't learn rm
+learn sudo                                                => says can't learn sudo
+learn cyore                                               => says can't learn
+do you know the time | n                                  => not not yet
+learn tmux | n | y | y | learned                          => says tmux list-sessions
+learn tmux | n | y | y | unlearn tmux | tmux list sessions | n => says forgot tmux && not Shell(tmux list-sessions)
+learn tmux | n | y | y | teach tmux sessions plain = tmux list-sessions | tmux sessions plain | n => runs tmux list-sessions
+learn tmux | n | y | y | start a tmux session named a, list my tmux sessions | y | y => steps 2 && ran a:

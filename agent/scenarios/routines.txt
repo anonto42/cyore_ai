@@ -1,0 +1,23 @@
+# Shortcuts and routines (teach): saved, checked when used, every step confirmed.
+teach disk check = df -h | disk check | n                 => says saved: "disk check" && runs df -h
+teach disk check = df -h | shortcuts                      => says disk check  →  df -h
+teach disk check = df -h | forget disk check | disk check | n => says forgot "disk check" && not your shortcut
+forget nothing here                                       => says there is no shortcut
+teach greet = echo hello                                  => says not saved
+teach wipe = rm -rf /                                     => says not saved && says blocked
+teach become root = sudo ls                               => says not saved
+teach backup {file} = cat {file} | backup notes.txt | n   => runs cat notes.txt
+teach show {file} = cat {file} | show -rf | n             => not Shell(cat -rf)
+teach cd = ls                                             => says not saved
+teach help = ls                                           => says not saved
+teach morning = show disk space, then show memory | morning | n | n => says routine "morning" && steps 2 && runs free -h
+teach morning = show disk space, then show memory | shortcuts => says do: show disk space
+teach morning = show disk space, then show memory | morning | y | y => says 2 ran
+teach morning = show disk space, then show memory | morning | n | n => says 2 skipped
+teach check {file} = count the lines in {file}, then show the first 2 lines of {file} | check notes.txt | n | n => runs wc -l notes.txt && runs head -n 2 notes.txt
+teach danger = show disk space, then rm -rf / | danger | n => says blocked && not Shell(rm
+teach two = who am i; where am i | two | n | n             => steps 2 && runs pwd
+teach morning = show disk space, then show memory | forget morning | morning => says forgot && not Plan:
+teach morning = show disk space, then show memory | morning and who am i | n | n | n => steps 3 && runs whoami
+teach   =   ls                                            => says usage
+teach no equals sign                                      => says usage

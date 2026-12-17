@@ -109,6 +109,14 @@ impl SkillStore {
         if crate::device::asks_about(step) {
             return Closest::None;
         }
+        // An option makes it a typed command: it runs as typed or not at all, never as the
+        // nearest phrase (add-scenarios: `tmux send-keys -t work ls` became `tmux ls`).
+        if step
+            .split_whitespace()
+            .any(|w| w.len() > 1 && w.starts_with('-'))
+        {
+            return Closest::None;
+        }
         let words: Vec<String> = crate::device::content_words(step)
             .iter()
             .map(|w| synonym(w))
@@ -192,6 +200,21 @@ impl SkillStore {
 
     pub fn saves(&self) -> bool {
         self.save && self.file.is_some()
+    }
+
+    /// The learned tool a step starts with when none of its forms fits (`tmux kill-server`):
+    /// said plainly instead of "I don't know the words" (add-scenarios).
+    pub fn unlearned(&self, step: &str) -> Option<String> {
+        let mut words = step.split_whitespace();
+        let first = words.next()?;
+        // Only what looks typed (`kill-server`, `-t`): "ssh settings" is left to the model.
+        if !words.any(|w| w.contains('-')) {
+            return None;
+        }
+        self.tools
+            .iter()
+            .find(|t| t.name == first && !t.forms.is_empty())
+            .map(|t| t.name.clone())
     }
 
     /// Start learning `name`. False if it was already being learned.
@@ -299,10 +322,23 @@ fn request_values(
         .collect();
     let quoted = crate::quoting::extract(step).ok()?;
     let mut left: Vec<(String, bool)> = Vec::new();
+    let mut after_name = false;
     for word in quoted.text.split_whitespace() {
         let real = quoted.values.iter().find(|(stand_in, _)| stand_in == word);
         if let Some((_, value)) = real {
             left.push((value.clone(), true));
+            continue;
+        }
+        // The word after "named" or "called" is the value, even a small one ("named a").
+        if std::mem::take(&mut after_name) {
+            left.push((
+                word.trim_end_matches(['?', '!', ',', '.']).to_string(),
+                true,
+            ));
+            continue;
+        }
+        if matches!(word.to_ascii_lowercase().as_str(), "named" | "called") {
+            after_name = true;
             continue;
         }
         let word = word.trim_end_matches(['?', '!', ',']);
@@ -754,7 +790,9 @@ impl Tool for SkillTool {
     }
     fn claims(&self, step: &str) -> bool {
         let skills = self.skills.borrow();
-        skills.lookup(step).is_some() || skills.closest(step) != Closest::None
+        skills.lookup(step).is_some()
+            || skills.closest(step) != Closest::None
+            || skills.unlearned(step).is_some()
     }
     /// Sure when one learned form fits (add-multi-task): "start a session named dev, create
     /// a window in dev" fits several, so it may be split into tasks.
@@ -785,7 +823,12 @@ impl Tool for SkillTool {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
-            Closest::None => Decision::Say("That is not a learned phrase.".to_string()),
+            Closest::None => Decision::Say(match skills.unlearned(step) {
+                Some(tool) => format!(
+                    "`{step}` is not one of the {tool} commands I learned, so I won't run it. `learned` lists them; to add it, teach it: teach <your phrase> = {step}"
+                ),
+                None => "That is not a learned phrase.".to_string(),
+            }),
         }
     }
 }

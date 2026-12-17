@@ -1,0 +1,23 @@
+# Questions about Cyore itself, and help.
+what can you do                => says kinds of requests && nothing runs
+help                           => says kinds of requests
+how much ram do you use        => says resources
+how big are you                => says resources
+are you safe                   => says safety
+could you damage my files      => says safety
+what can't you do              => says limit
+who made you                   => says learning project
+who created you                => says learning project
+who are you                    => says cyore
+which models do you use        => says router
+how were you trained           => says trained
+can you learn new tools        => says learn
+what version are you           => says version
+help learn                     => says learn
+help safety                    => says safety
+help brains                    => says router
+help scan                      => says scan
+help shortcuts                 => says teach
+what is origin | n             => runs git remote -v
+help nonexistent-topic         => nothing runs
+?                              => nothing runs

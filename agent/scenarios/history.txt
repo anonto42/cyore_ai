@@ -1,0 +1,24 @@
+# The agent's memory of this session: history (20 entries) and again.
+history                                         => says no commands yet
+show disk space | y | history                   => says df -h && says ok
+show disk space | n | history                   => says df -h && says declined
+show disk space | y | again | n                 => says Shell(df -h)
+again                                           => nothing runs
+repeat                                          => nothing runs
+show disk space | y | !! | n                    => says Shell(df -h)
+who am i | y | where am i | y | history         => says whoami && says pwd
+show disk space | y | what does this mean?      => says ✓ done && not i don't know the words
+who am i | y | remember me | recall me          => says saved to memory
+show disk space | n | show memory | n | history     => says df -h && says free -h
+show disk space | y | show memory | y | again | n   => says Shell(free -h)
+rm -rf / | history                                  => says no commands yet
+echo hi > x.txt | history                           => says no commands yet
+who am i | y | again | y | history                  => says whoami
+date | n | history                                  => says date && says declined
+date | y | history                                  => says date && says ok
+todo add x | history                                => says no commands yet
+remember that a | history                           => says no commands yet
+show disk space and list the files | n | n | history => says df -h && says ls -la
+teach dc = df -h | dc | n | history                 => says df -h
+# Only the last 20 commands are kept: the first (date) is gone.
+date | n | whoami | n | pwd | n | uptime | n | hostname | n | df -h | n | free -h | n | ls | n | ls -la | n | uname -a | n | git status | n | id | n | nproc | n | uname -r | n | ls src | n | ls logs | n | wc -l notes.txt | n | wc -l data.json | n | cat notes.txt | n | head -n 1 notes.txt | n | tail -n 1 notes.txt | n | grep -n TODO notes.txt | n | history => says 20. grep -n TODO notes.txt && says 1. pwd && not 21.

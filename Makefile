@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-routed gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-routed gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -33,6 +33,7 @@ help:
 	@printf '%s\n' '  make mnist-data    Download and unpack the MNIST dataset into data/mnist/'
 	@printf '%s\n' '  make mnist         Train the MNIST classifier (release); pass options via ARGS="..."'
 	@printf '%s\n' '  make commands-data Generate the Stage 2 command dataset into data/commands/ (+ learned tools: SKILLS=file)'
+	@printf '%s\n' '  make scenarios      Run the real cyore on agent/scenarios/*.txt (needs the models)'
 	@printf '%s\n' '  make router-train    Train the router, the fast model that reads every request first (about a minute)'
 	@printf '%s\n' '  make router-eval     Score the router on the development set'
 	@printf '%s\n' '  make router-quantize Write the int8 copy of the router and compare it with f32'
@@ -114,6 +115,11 @@ mnist:
 	@$(CARGO) run --release -p mnist -- $(ARGS)
 
 # install.sh and `cyore upgrade` against a fake local release (no network, temporary HOME).
+# Scenario tests (add-scenarios): the real cyore, with its embedded models, on the cases in
+# agent/scenarios/*.txt, each in a fresh configuration. SCENARIOS=todo runs one file.
+scenarios:
+	@$(CARGO) test --release -q -p agent --test scenarios -- --ignored --nocapture
+
 test-install:
 	@$(CARGO) build --release -q -p agent
 	@CYORE_BIN=target/release/cyore sh scripts/test-install.sh
