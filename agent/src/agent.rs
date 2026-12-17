@@ -415,6 +415,10 @@ pub struct Agent<'r> {
     last_page: Option<(String, String)>,
     /// The last web search's results, to find a program's own site among them.
     last_search: Vec<crate::websearch::SearchResult>,
+    /// Commands the user approved together, as a shown list, with one y (a program's
+    /// documentation pages: add-official-sources). Exact checked command lines; each is used
+    /// once, and the list is emptied when that reading ends.
+    approved: Vec<String>,
     /// The accent colour (ANSI code); `/theme` changes it (add-rich-tui).
     accent: u8,
     /// Requests typed this session, for the line editor's ↑ and ↓ (the editor is Unix-only).
@@ -607,6 +611,7 @@ impl<'r> Agent<'r> {
             report_topic: None,
             last_page: None,
             last_search: Vec::new(),
+            approved: Vec::new(),
             accent: crate::ui::DEFAULT_ACCENT,
         }
     }
@@ -1639,22 +1644,54 @@ impl<'r> Agent<'r> {
         // The documentation the official page links to, best first.
         if let Some((url, text)) = self.last_page.take().filter(|_| !pages.is_empty()) {
             let links = crate::webtext::doc_links(&text, &url, crate::webtext::MAX_DOC_PAGES);
-            if !links.is_empty() {
-                let names: Vec<&str> = links.iter().map(|(name, _)| name.as_str()).collect();
-                let text = format!(
-                    "Its site links to {} documentation page(s): {}. Reading them (each needs y; n stops):",
-                    links.len(),
-                    names.join(" · ")
+            // Each page is checked now and shown as the exact command that will run; one y
+            // approves exactly those commands (each is checked again when it runs).
+            let learned = self.skills.borrow().forms();
+            let home = self.settings.home.clone();
+            let pages_to_read: Vec<(String, Proposal, String)> = links
+                .into_iter()
+                .filter_map(|(name, url)| {
+                    let why = format!("{tool} documentation: {name}");
+                    let proposal = crate::tools::page_proposal(&url, why);
+                    let checked = check_with(
+                        &proposal.command,
+                        &proposal.slots,
+                        home.as_deref(),
+                        &learned,
+                    )
+                    .ok()?;
+                    Some((name, proposal, checked.to_string()))
+                })
+                .collect();
+            if !pages_to_read.is_empty() {
+                let mut text = format!(
+                    "Its site links to {} documentation page(s). To read them, I would run:",
+                    pages_to_read.len()
                 );
+                for (i, (name, _, command)) in pages_to_read.iter().enumerate() {
+                    text.push_str(&format!("\n  {}. {name}: {command}", i + 1));
+                }
                 writeln!(out, "{}", style.say(&text))?;
-            }
-            for (name, url) in links {
-                let why = format!("{tool} documentation: {name}");
-                let proposal = crate::tools::page_proposal(&url, why);
-                let size = crate::webtext::ReportSize::Normal;
-                match self.read_report(&proposal, tool, size, input, out)? {
-                    Some(page) => pages.push(page),
-                    None => break,
+                let question = format!("Read these {} pages? (y/n)", pages_to_read.len());
+                if self.settings.dry_run {
+                    writeln!(out, "{}", style.dim("Dry run: not reading them."))?;
+                } else if ask_yes(&style, &question, input, out)? {
+                    self.approved = pages_to_read.iter().map(|p| p.2.clone()).collect();
+                    let mut read = Ok(());
+                    for (_, proposal, _) in &pages_to_read {
+                        let size = crate::webtext::ReportSize::Normal;
+                        match self.read_report(proposal, tool, size, input, out) {
+                            Ok(Some(page)) => pages.push(page),
+                            Ok(None) => {}
+                            Err(e) => {
+                                read = Err(e);
+                                break;
+                            }
+                        }
+                    }
+                    // Approvals end with this reading, used or not, even on an error.
+                    self.approved.clear();
+                    read?;
                 }
             }
         }
@@ -1694,6 +1731,8 @@ impl<'r> Agent<'r> {
     ) -> io::Result<RequestReport> {
         let mut report = RequestReport::default();
         self.took = Duration::ZERO;
+        // An approval given with a shown list never outlives that request.
+        self.approved.clear();
         // Slash commands are about Cyore itself, not requests (claude-code-style-ui).
         if let Some(command) = request.trim().strip_prefix('/') {
             return self.slash(command, input, out);
@@ -2356,6 +2395,22 @@ impl<'r> Agent<'r> {
 
     /// Act on a proposal: safety check → show → confirm → run → observe.
     /// Returns false if the step should stop the rest of the request.
+    /// Was exactly this command approved with the list it was shown in (one y for a program's
+    /// documentation pages)? An approval is used once.
+    fn approved_in_list(&mut self, command: &str, out: &mut dyn Write) -> io::Result<bool> {
+        let Some(i) = self.approved.iter().position(|c| c == command) else {
+            return Ok(false);
+        };
+        self.approved.remove(i);
+        let style = self.style();
+        writeln!(
+            out,
+            "{}",
+            style.dim(&style.output("Approved with the list above."))
+        )?;
+        Ok(true)
+    }
+
     fn act(
         &mut self,
         proposal: &Proposal,
@@ -2417,13 +2472,15 @@ impl<'r> Agent<'r> {
                 style.dim(&style.output("Dry run: not running it."))
             )?;
             (Outcome::DryRun, true)
-        } else if !self.permission(
-            &format!("{} command", tool_view(&checked).0),
-            &checked.to_string(),
-            crate::explain::describe(checked.program()).as_deref(),
-            input,
-            out,
-        )? {
+        } else if !self.approved_in_list(&checked.to_string(), out)?
+            && !self.permission(
+                &format!("{} command", tool_view(&checked).0),
+                &checked.to_string(),
+                crate::explain::describe(checked.program()).as_deref(),
+                input,
+                out,
+            )?
+        {
             writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
             // Declining is the user's choice, not a failure: later steps still run.
             (Outcome::Declined, true)
@@ -3582,30 +3639,58 @@ mod tests {
             size: crate::webtext::ReportSize::Normal,
             after: None,
         };
-        // The homepage and its first documentation page; the n stops before the manual.
+        // The homepage (y), then its two documentation pages, shown as one list (one y).
         let mut out = Vec::new();
         agent
-            .read_tool("zz", first, &mut "y\ny\nn\n".as_bytes(), &mut out)
+            .read_tool("zz", first.clone(), &mut "y\ny\n".as_bytes(), &mut out)
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        let ran = runner.ran.borrow();
-        assert_eq!(ran.len(), 2, "{ran:?}");
-        assert!(ran[0].ends_with("https://zz.example/"), "{ran:?}");
-        assert!(
-            ran[1].ends_with("https://zz.example/start/getting-started"),
-            "{ran:?}"
+        {
+            let ran = runner.ran.borrow();
+            assert_eq!(ran.len(), 3, "{ran:?}");
+            assert!(ran[0].ends_with("https://zz.example/"), "{ran:?}");
+            assert!(
+                ran[1].ends_with("https://zz.example/start/getting-started"),
+                "{ran:?}"
+            );
+            assert!(
+                ran[2].ends_with("https://zz.example/manual.html"),
+                "{ran:?}"
+            );
+            // Every command of the list is shown in full before the one y.
+            let asked = text.find("Read these 2 pages? (y/n)").expect("asked once");
+            for command in &ran[1..] {
+                assert!(text[..asked].contains(command.as_str()), "{text}");
+            }
+        }
+        assert_eq!(
+            text.matches("Run this?").count(),
+            1,
+            "only the homepage asks: {text}"
         );
-        assert!(
-            text.contains("2 documentation page(s): Getting Started · Manual"),
+        assert_eq!(
+            text.matches("Approved with the list above.").count(),
+            2,
             "{text}"
         );
         assert!(
-            text.contains("Kept the 2 pages in your notebook as \"zz\""),
+            text.contains("Kept the 3 pages in your notebook as \"zz\""),
             "{text}"
         );
-        let notes = agent.notes.borrow();
-        let note = notes.notes().find(|n| n.title == "zz").expect("kept");
-        assert_eq!(note.body.matches("Report: zz").count(), 2, "{}", note.body);
+        {
+            let notes = agent.notes.borrow();
+            let note = notes.notes().find(|n| n.title == "zz").expect("kept");
+            assert_eq!(note.body.matches("Report: zz").count(), 3, "{}", note.body);
+        }
+        // An approval is used once: nothing is left approved after the reading.
+        assert!(agent.approved.is_empty());
+        // n to the list: only the homepage is read.
+        runner.ran.borrow_mut().clear();
+        let mut out = Vec::new();
+        agent
+            .read_tool("zz", first, &mut "y\nn\n".as_bytes(), &mut out)
+            .unwrap();
+        assert_eq!(runner.ran.borrow().len(), 1);
     }
 
     #[test]

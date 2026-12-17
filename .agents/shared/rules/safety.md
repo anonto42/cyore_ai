@@ -4,6 +4,11 @@ These rules matter most from Stage 3 onward, when the model's output is executed
 
 1. **Never Execute Unconfirmed Commands:**
    - The agent shows the generated command and asks `Run this? (y/n)` before every execution.
+   - One exception, a shown list: a program's documentation pages (add-official-sources) are
+     checked first and shown together, each as the exact command that will run, under one
+     `Read these N pages? (y/n)`. A `y` approves exactly those command lines: each is checked
+     again before it runs, each approval is used once, and the list is emptied when that reading
+     ends (and at the start of every request). Nothing else is ever approved by a list.
    - Execute via `std::process::Command` with explicit arguments; never pass model output through
      `sh -c` unless the command template was chosen from the allowlist.
 

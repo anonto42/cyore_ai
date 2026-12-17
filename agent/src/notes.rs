@@ -22,7 +22,7 @@ use crate::memory::Memory;
 use crate::tools::{Decision, Tool, after_prefix};
 
 /// Keep at most this many notes; saving a new one past the limit prunes the oldest. A bound so the
-/// notebook never grows without limit on a small machine (reports are already capped at ~20 KB).
+/// notebook never grows without limit on a small machine (a report is a summary of a few KB).
 pub const MAX_NOTES: usize = 200;
 
 /// One saved note.

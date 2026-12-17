@@ -20,5 +20,6 @@ robots.txt forbids it.
 
 #### Scenario: Its documentation is followed
 - **WHEN** the official page links to its Getting Started page and its FAQ
-- **THEN** each is proposed in turn (shown, needs y), an n stops, and all pages read are kept as
-  one note named after the program
+- **THEN** both are shown together as the exact commands that will run, one y reads exactly
+  those two pages (an n reads none), and all pages read are kept as one note named after the
+  program

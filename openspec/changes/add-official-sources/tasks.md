@@ -14,3 +14,7 @@
 - [x] 2.3 Tried: tmux → wiki, Getting Started, FAQ; zoxide → search, its GitHub page, two wiki
       pages (environment variables, the ranking algorithm)
 - [x] 2.4 `make check`
+- [x] 3.1 One y for the shown list of documentation pages (exact commands, used once, cleared
+      per reading and per request); safety rule 1; test
+- [x] 3.2 `--dump-max-bytes` 524288: pages read whole
+- [x] 3.3 `make check`

@@ -29,21 +29,28 @@ homepage (tmux → github.com/tmux/tmux/wiki, jq → jqlang.github.io/jq).
 - `Decision::ReadTool` / `Agent::read_tool`: after the official page, up to 3 documentation pages
   it links to (`webtext::doc_links`: same site, or the same repository on a code host; ranked
   by words such as "getting started", "features", "docs", "FAQ", "wiki"; never downloads,
-  releases, pictures, other sites or anchors). Each page is shown and needs y; an n stops. All
-  pages are kept as one note named after the program.
-- Pages are read whole: the runner keeps up to 512 KB / 10,000 lines of `lightpanda` output
-  (was 64 KB / 200 lines); `web open` still prints the first 200 lines.
+  releases, pictures, other sites or anchors). All pages are kept as one note named after the
+  program.
+- One y for that list (the owner's decision): the documentation pages are checked, then shown
+  together as the exact commands that will run, under `Read these N pages? (y/n)`. A y approves
+  exactly those command lines, each used once and checked again before it runs; the list is
+  emptied when the reading ends and at the start of every request. Safety rule 1 names this as
+  its only exception.
+- Pages are read whole: `--dump-max-bytes` 524288 (was 20000) and the runner keeps up to
+  512 KB / 10,000 lines of `lightpanda` output (was 64 KB / 200 lines); `web open` still prints
+  the first 200 lines.
 
 ### Non-goals
 
 - Google, or any search page a site's robots.txt forbids.
 - Reading a whole documentation site: the official page and at most 3 of its documentation
   pages, each shown and confirmed.
-- One y for several pages: every page is its own command, and every command needs its own y.
+- A list approval for anything else: other commands still need their own y.
 
 ### Invariants
 
-- Every page read is shown and needs y; the package records are only read.
+- Every page read is shown before it runs and confirmed (on its own, or in the one shown list);
+  the package records are only read.
 
 ## Stage
 

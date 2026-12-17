@@ -21,9 +21,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   `learn X`, "what is X" and "research X" open the homepage X's package names (dpkg, pacman), as
   a report; with none, a DuckDuckGo search for its official site, pointing at the most likely
   original (its repository, never an "unofficial" page) and reads it next. Then up to 3
-  documentation pages the official site links to ("getting started", FAQ, wiki), each shown and
-  confirmed, kept together as one note. Pages are read whole (up to 512 KB; before, 200 lines);
-  `web open` still prints 200. Reports from other sites get a clean title, repeated sentences
+  documentation pages the official site links to ("getting started", FAQ, wiki), shown together
+  as their exact commands and read after one y, kept together as one note. Pages are read whole
+  (up to 512 KB; before, 20 KB and 200 lines); `web open` still prints 200 lines. Reports from other sites get a clean title, repeated sentences
   once, no footnotes and no browser log lines.
 
 ### Fixed

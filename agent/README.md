@@ -569,7 +569,9 @@ Not saved: a ssh form may name one destination and no command: …
     Cyore reads up to 3 documentation pages it links to (same site, or same repository on a code
     host; "getting started", "features", "docs", "manual", "FAQ", wiki pages, best first; never
     downloads, releases, pictures or other sites). tmux: its wiki, then Getting Started and the
-    FAQ. Each page is shown and needs `y`; an `n` stops. All of it is one note (`recall tmux`).
+    FAQ. The official page needs its `y`; the documentation pages are shown together, each as
+    the exact command, under one `Read these 2 pages? (y/n)` (safety rule 1's only list). All of
+    it is one note (`recall tmux`).
 - **Learning from the manual (add-self-learning).** After that report, an installed
   tool's manual is read (`man -P cat <tool>`, shown, needs `y`; read whole, not printed). Its
   subcommands are listed with their first sentence, and **one more `y` saves them all**. `learn

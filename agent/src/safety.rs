@@ -169,8 +169,10 @@ pub const WEB_FLAGS: &[&str] = &[
     "ui",
     "--strip-mode",
     "shell",
+    // A page is read whole, up to the runner's limit (runner::WEB_MAX_BYTES, 512 KB), so a
+    // report summarises all of it (add-official-sources; it was 20 KB).
     "--dump-max-bytes",
-    "20000",
+    "524288",
 ];
 
 /// The Windows programs on the allowlist (windows.rs translates to them). Each is allowed only
