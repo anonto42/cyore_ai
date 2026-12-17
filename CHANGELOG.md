@@ -26,6 +26,13 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   (up to 512 KB; before, 20 KB and 200 lines); `web open` still prints 200 lines. Reports from other sites get a clean title, repeated sentences
   once, no footnotes and no browser log lines.
 
+- Learning a program's options from its manual (add-option-learning): options that take no
+  value become forms with the values its SYNOPSIS names (`jq raw output {text} in {file}` →
+  `jq -r {text} {file}`), asked in its phrase, in your own words or as the command typed.
+  Options that delete, force, overwrite or take values, and programs that run code they are
+  given (sed, awk, nice), are never offered. 461 of 2,190 programs here are now learnable by
+  themselves (46 before, through subcommands only).
+
 ### Fixed
 - "show the top processes" is the CPU list, not `pgrep -a top`. The router was retrained; dev
   mean command accuracy over four seeds 91.6% → 90.9% (spread over 13 intents, none to the

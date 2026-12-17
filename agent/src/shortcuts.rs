@@ -97,7 +97,7 @@ pub(crate) fn placeholders(text: &str) -> Option<Vec<String>> {
 }
 
 /// Is `word` exactly one placeholder (`{file}`)? Its name if so.
-fn placeholder_word(word: &str) -> Option<&str> {
+pub(crate) fn placeholder_word(word: &str) -> Option<&str> {
     word.strip_prefix('{')?.strip_suffix('}')
 }
 

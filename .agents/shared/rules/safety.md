@@ -143,14 +143,22 @@ These rules matter most from Stage 3 onward, when the model's output is executed
    - Cyore never adds a tool or form without the owner. A tool is started only by the owner's
      `learn <tool>`. A form is typed by the owner (`teach`), or found in the tool's own manual
      (add-self-learning: `man -P cat <tool>`, shown and confirmed with `y`) and saved only after
-     the owner answers `y` to the full list shown. A form from a manual is a fixed command with
-     no values (`tmux list-sessions`); subcommands that end, delete or change things or run
-     other code (`manual::RISKY`: kill, delete, run, send, source, set, …) are never offered, and
-     every form passes the same checks as a taught one. Each still runs only after its own `y`.
+     the owner answers `y` to the full list shown. A form from a manual is a subcommand with no
+     values (`tmux list-sessions`), or an option that takes no value of its own with the values
+     its SYNOPSIS names, by the dataset's names (add-option-learning: `jq -r {text} {file}`).
+     Subcommands that end, delete or change things or run other code (`manual::RISKY`: kill,
+     delete, run, send, source, set, …) and options that do (`manual::RISKY_OPTION`,
+     `RISKY_SUMMARY`: in-place, force, overwrite, exec, …) are never offered; an option that takes
+     a value of its own is never offered (it could name a file to write or a program to run); a
+     program whose SYNOPSIS takes code to run (a command, script or program: sed, awk, nice,
+     tmux) gets no option forms. Values fill a form like any slot: one word each, never read as
+     an option. Every form passes the same checks as a taught one, and each still runs only
+     after its own `y`.
    - A request naming an installed program Cyore has not learned only *offers* to learn it
      (add-device-knowledge): reading the manual needs `y`, saving the forms another `y`, and
      the request then answered is a proposal that needs its own `y`. A request in other words
-     (`SkillStore::closest`) only ever proposes an existing learned form. `device.txt` (what each
+     (`SkillStore::closest`) only ever proposes an existing learned form; its values are the
+     request's other words, and the filled command is checked and shown before the `y`. `device.txt` (what each
      installed program is for) is knowledge only: it allows nothing.
    - Remote shells (`REMOTE_SHELLS`: ssh, telnet, …) may be learned, so a learned form may reach
      the network (an exception to rule 5), but a form names at most one destination and no

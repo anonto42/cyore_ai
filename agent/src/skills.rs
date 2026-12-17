@@ -89,6 +89,15 @@ impl SkillStore {
                             )
                         })
                 })
+                // The learned command typed with its values (`jq -r .name data.json` for
+                // `jq -r {text} {file}`, add-option-learning).
+                .or_else(|| {
+                    tool.forms.iter().find_map(|(_, command)| {
+                        let values = typed_values(step, command)?;
+                        let filled = crate::shortcuts::fill(command, &values);
+                        Some((tool.name.clone(), command.clone(), filled, values))
+                    })
+                })
         })
     }
 
@@ -104,16 +113,36 @@ impl SkillStore {
             .iter()
             .map(|w| synonym(w))
             .collect();
-        let mut best: Vec<(usize, usize, String, String)> = Vec::new();
+        let mut best: Vec<Candidate> = Vec::new();
         for tool in &self.tools {
             if !words.contains(&tool.name) {
                 continue;
             }
+            // Every word of the tool's phrases: one of them in a request asks for that form.
+            let vocabulary: Vec<String> = tool
+                .forms
+                .iter()
+                .flat_map(|(phrase, _)| phrase.split_whitespace())
+                .filter(|w| crate::shortcuts::placeholder_word(w).is_none())
+                .flat_map(crate::device::content_words)
+                .map(|w| synonym(&w))
+                .collect();
             for (phrase, command) in &tool.forms {
-                if command.contains('{') {
-                    continue;
-                }
-                let wanted: Vec<String> = crate::device::content_words(phrase)
+                // A form with values takes them from the request's other words
+                // (add-option-learning): "jq raw output .name in data.json".
+                let values = if command.contains('{') {
+                    match request_values(step, phrase, &tool.name, &vocabulary) {
+                        Some(values) => values,
+                        None => continue,
+                    }
+                } else {
+                    BTreeMap::new()
+                };
+                let fixed: Vec<&str> = phrase
+                    .split_whitespace()
+                    .filter(|w| crate::shortcuts::placeholder_word(w).is_none())
+                    .collect();
+                let wanted: Vec<String> = crate::device::content_words(&fixed.join(" "))
                     .iter()
                     .filter(|w| **w != tool.name)
                     .map(|w| synonym(w))
@@ -127,25 +156,27 @@ impl SkillStore {
                 let missed = wanted.len() - hits;
                 // Each command scores with its best phrase (its words, short name or
                 // description).
-                match best.iter_mut().find(|(_, _, _, c)| c == command) {
+                let entry = (hits, missed, phrase.clone(), command.clone(), values);
+                match best.iter_mut().find(|b| b.3 == *command) {
                     Some(seen)
                         if (hits, std::cmp::Reverse(missed))
                             > (seen.0, std::cmp::Reverse(seen.1)) =>
                     {
-                        *seen = (hits, missed, phrase.clone(), command.clone());
+                        *seen = entry;
                     }
                     Some(_) => {}
-                    None => best.push((hits, missed, phrase.clone(), command.clone())),
+                    None => best.push(entry),
                 }
             }
         }
         best.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let one = |b: &Candidate| {
+            Closest::One(b.2.clone(), crate::shortcuts::fill(&b.3, &b.4), b.4.clone())
+        };
         match best.as_slice() {
             [] => Closest::None,
-            [one] => Closest::One(one.2.clone(), one.3.clone()),
-            [first, second, ..] if (first.0, first.1) != (second.0, second.1) => {
-                Closest::One(first.2.clone(), first.3.clone())
-            }
+            [only] => one(only),
+            [first, second, ..] if (first.0, first.1) != (second.0, second.1) => one(first),
             [first, ..] => Closest::Several(
                 best.iter()
                     .take_while(|b| (b.0, b.1) == (first.0, first.1))
@@ -225,10 +256,107 @@ impl SkillStore {
 #[derive(Debug, PartialEq)]
 pub enum Closest {
     None,
-    /// (phrase, command)
-    One(String, String),
+    /// (phrase, command with its values filled in, the values)
+    One(String, String, BTreeMap<String, String>),
     /// Commands that fit equally well.
     Several(Vec<String>),
+}
+
+/// A learned form `closest` considers: (words matched, words missed, phrase, command as
+/// learned, values from the request).
+type Candidate = (usize, usize, String, String, BTreeMap<String, String>);
+
+/// The values a request gives a learned phrase with places (`jq raw output {text} in {file}`):
+/// its words that are not the tool, not the phrase's own words (or words that ask for the same
+/// action) and not small words ("in", "the"), in order. Their number must be the number of
+/// places; if there are more, only words that look like values (with `.`, `/`, `~` or a digit,
+/// or quoted) are used. `None` if they do not fit, or if the request uses a word of another of
+/// the tool's phrases (`vocabulary`): "jq raw output …" never fits `jq raw input`.
+fn request_values(
+    step: &str,
+    phrase: &str,
+    tool: &str,
+    vocabulary: &[String],
+) -> Option<BTreeMap<String, String>> {
+    let names: Vec<&str> = phrase
+        .split_whitespace()
+        .filter_map(crate::shortcuts::placeholder_word)
+        .collect();
+    let fixed: Vec<String> = phrase
+        .split_whitespace()
+        .filter(|w| crate::shortcuts::placeholder_word(w).is_none())
+        .flat_map(crate::device::content_words)
+        .map(|w| synonym(&w))
+        .collect();
+    let quoted = crate::quoting::extract(step).ok()?;
+    let mut left: Vec<(String, bool)> = Vec::new();
+    for word in quoted.text.split_whitespace() {
+        let real = quoted.values.iter().find(|(stand_in, _)| stand_in == word);
+        if let Some((_, value)) = real {
+            left.push((value.clone(), true));
+            continue;
+        }
+        let word = word.trim_end_matches(['?', '!', ',']);
+        let word = if word.len() > 1 {
+            word.trim_end_matches('.')
+        } else {
+            word
+        };
+        let content = crate::device::content_words(word);
+        let ordinary = word.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
+        let ours = content
+            .iter()
+            .all(|w| *w == tool || fixed.contains(&synonym(w)));
+        if word.is_empty() || (ordinary && (content.is_empty() || ours)) {
+            continue; // a small word, the tool, or one of the phrase's words
+        }
+        if ordinary && content.iter().any(|w| vocabulary.contains(&synonym(w))) {
+            return None; // it asks for another of the tool's forms
+        }
+        let looks_like_value =
+            word.contains(['.', '/', '~']) || word.chars().any(|c| c.is_ascii_digit());
+        left.push((word.to_string(), looks_like_value));
+    }
+    if left.len() != names.len() {
+        left.retain(|(_, value)| *value);
+    }
+    (left.len() == names.len() && !names.is_empty()).then(|| {
+        names
+            .iter()
+            .map(|n| n.to_string())
+            .zip(left.into_iter().map(|(w, _)| w))
+            .collect()
+    })
+}
+
+/// The values of a learned command typed as it is (`jq -r .name data.json` for
+/// `jq -r {text} {file}`): the fixed words must be equal, each place takes one word.
+fn typed_values(step: &str, command: &str) -> Option<BTreeMap<String, String>> {
+    if !command.contains('{') {
+        return None;
+    }
+    let quoted = crate::quoting::extract(step).ok()?;
+    let typed: Vec<&str> = quoted.text.split_whitespace().collect();
+    let pattern: Vec<&str> = command.split_whitespace().collect();
+    if typed.len() != pattern.len() {
+        return None;
+    }
+    let mut values = BTreeMap::new();
+    for (p, w) in pattern.iter().zip(&typed) {
+        match crate::shortcuts::placeholder_word(p) {
+            Some(name) => {
+                let real = quoted
+                    .values
+                    .iter()
+                    .find(|(stand_in, _)| stand_in == w)
+                    .map_or(w.to_string(), |(_, v)| v.clone());
+                values.insert(name.to_string(), real);
+            }
+            None if p == w => {}
+            None => return None,
+        }
+    }
+    Some(values)
 }
 
 /// Words that ask for the same action, read as the word a manual uses ("show" → "list").
@@ -330,7 +458,17 @@ pub fn manual_forms(
         }
         let mut allowed = existing.to_vec();
         allowed.push(command.clone());
-        if check_with(&command, &BTreeMap::new(), home, &allowed).is_err() {
+        // A form with values (`grep -i {pattern} {file}`) is checked as it would run, with a
+        // plain value in each place.
+        let mut sample = BTreeMap::new();
+        let mut filled = command.clone();
+        for word in command.split_whitespace() {
+            if let Some(name) = word.strip_prefix('{').and_then(|w| w.strip_suffix('}')) {
+                sample.insert(name.to_string(), "example".to_string());
+                filled = filled.replace(word, "example");
+            }
+        }
+        if check_with(&filled, &sample, home, &allowed).is_err() {
             continue;
         }
         let mut phrases = vec![crate::manual::phrase(tool, f)];
@@ -339,7 +477,12 @@ pub fn manual_forms(
         }
         // What the manual says it does, as one more phrase (add-device-knowledge): more words
         // for `closest` to match ("which clients are attached to tmux"), and training sentences.
-        if let Some(described) = described(tool, &f.summary) {
+        // (Not for a form with values: the phrase must name them to fill them in.)
+        // Nor for an option: `version` and `ignore case` say it better than a long sentence.
+        let option = f.sub.starts_with('-');
+        if let Some(described) =
+            described(tool, &f.summary).filter(|_| !command.contains('{') && !option)
+        {
             phrases.push(described);
         }
         for phrase in phrases {
@@ -513,9 +656,9 @@ impl Tool for SkillTool {
             });
         }
         match skills.closest(step) {
-            Closest::One(phrase, command) => Decision::Propose(Proposal {
+            Closest::One(phrase, command, slots) => Decision::Propose(Proposal {
                 command,
-                slots: BTreeMap::new(),
+                slots,
                 why: format!("learned: closest to \"{phrase}\""),
             }),
             Closest::Several(commands) => Decision::Say(format!(
@@ -669,7 +812,7 @@ mod tests {
         skills.borrow_mut().add_forms("tmux", &forms).unwrap();
         let skills = skills.borrow();
         let one = |step: &str| match skills.closest(step) {
-            Closest::One(_, command) => command,
+            Closest::One(_, command, _) => command,
             other => panic!("{step}: {other:?}"),
         };
         assert_eq!(one("show my tmux sessions"), "tmux list-sessions");
@@ -700,6 +843,8 @@ mod tests {
     fn test_manual_forms_are_checked() {
         let found = |sub: &str, alias: Option<&str>| crate::manual::Found {
             sub: sub.to_string(),
+            words: sub.replace('-', " "),
+            args: sub.to_string(),
             alias: alias.map(str::to_string),
             summary: "Does something.".to_string(),
         };
@@ -768,5 +913,73 @@ mod tests {
         assert!(warnings.is_empty());
         assert_eq!(loaded.forms(), ["ssh -V"]);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_forms_with_values() {
+        let skills = store();
+        {
+            let mut s = skills.borrow_mut();
+            s.start("jq").unwrap();
+            s.add_forms(
+                "jq",
+                &[
+                    (
+                        "jq raw output {text} in {file}".into(),
+                        "jq -r {text} {file}".into(),
+                    ),
+                    (
+                        "jq raw input {text} in {file}".into(),
+                        "jq -R {text} {file}".into(),
+                    ),
+                    (
+                        "jq compact output {text} in {file}".into(),
+                        "jq -c {text} {file}".into(),
+                    ),
+                    ("jq version".into(), "jq -V".into()),
+                ],
+            )
+            .unwrap();
+        }
+        let s = skills.borrow();
+        let values = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        // In other words: the values are the request's other words, in order.
+        assert_eq!(
+            s.closest("jq raw output of .name in data.json"),
+            Closest::One(
+                "jq raw output {text} in {file}".into(),
+                "jq -r .name data.json".into(),
+                values(&[("text", ".name"), ("file", "data.json")])
+            )
+        );
+        assert_eq!(
+            s.closest("show the compact output of . for ~/x/data.json with jq"),
+            Closest::One(
+                "jq compact output {text} in {file}".into(),
+                "jq -c . ~/x/data.json".into(),
+                values(&[("text", "."), ("file", "~/x/data.json")])
+            )
+        );
+        // Too few values: not this form.
+        assert_eq!(s.closest("jq raw output data.json"), Closest::None);
+        // The learned command typed with its values.
+        let (_, _, command, slots) = s.lookup("jq -r .name data.json").expect("typed");
+        assert_eq!(command, "jq -r .name data.json");
+        assert_eq!(slots, values(&[("text", ".name"), ("file", "data.json")]));
+        assert!(s.lookup("jq -x .name data.json").is_none());
+        // And it is still checked: a value read as an option is refused.
+        let forms = s.forms();
+        let refused = crate::safety::check_with(
+            "jq -r --arg data.json",
+            &values(&[("text", "--arg"), ("file", "data.json")]),
+            None,
+            &forms,
+        );
+        assert!(refused.is_err());
     }
 }

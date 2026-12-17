@@ -607,9 +607,18 @@ Not saved: a ssh form may name one destination and no command: …
     all its phrases). Tried with tmux's 52: dev unchanged (91.2% command with and without
     them), and the router then reads rewordings itself: "split the tmux window" →
     `tmux split-window` (0.98), "can you show the tmux key bindings" → `tmux list-keys` (0.99).
-  Most programs have options, not subcommands (only about 7 of 1,806 manuals here list
-  subcommands Cyore can read), so for `gzip` or `jq` the device list tells Cyore what the tool
-  is for, but its commands are still taught by hand.
+- **Learning options (add-option-learning).** Most programs have options, not subcommands.
+  The manual's options that take no value of their own become forms, with the values the
+  SYNOPSIS names (`jq [options...] filter [files...]` → `{text}`, `{file}`): "jq raw output
+  .name in data.json" → `jq -r .name data.json`. Your own words work if they name the tool
+  (the other words are the values, in order), and so does the command itself (`jq -c . data.json`).
+  Never offered: options that take a value, options that delete, force, overwrite or change
+  files in place, and any option of a program that runs code it is given (sed, awk, nice,
+  tmux: they get only `version`/`help`). On this machine, of 2,190 programs with manuals:
+  415 are now learnable through options and 46 through subcommands, 629 only `version`/`help`,
+  and 1,100 not at all (mostly old converters and programs that take values Cyore has no name for).
+  For a program in the last two groups (gzip: its operand is a "name"), the device list still
+  tells Cyore what it is for, and its forms are taught by hand (`teach`).
 - A learned program runs **only in the forms you taught**, each shown and confirmed with `y`
   (`ssh -v` is refused when only `ssh -V` was taught). Every other safety rule still applies.
 - Some programs can never be learned, because even a fixed form hands control to something

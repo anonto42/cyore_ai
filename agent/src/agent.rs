@@ -2380,9 +2380,15 @@ impl<'r> Agent<'r> {
             .iter()
             .find(|(_, command)| command.contains(" list"))
             .unwrap_or(&forms[0]);
+        // A form with values: say what the places are (add-option-learning).
+        let values = if example.1.contains('{') {
+            " with your own values in the {places}"
+        } else {
+            ""
+        };
         let text = match saved {
             Ok(()) => format!(
-                "Learned {commands} {tool} commands{}. Type a phrase such as `{}`, or the command itself (`{}`); each is shown and needs your y. `learned` lists them, `unlearn {tool}` forgets them. Other ways of asking work after the next `make release`.",
+                "Learned {commands} {tool} commands{}. Type a phrase such as `{}`, or the command itself (`{}`){values}; each is shown and needs your y. Your own words work too, if they name {tool}. `learned` lists them, `unlearn {tool}` forgets them. The model learns other ways of asking at the next `make release`.",
                 if saves { "" } else { " for this session only" },
                 example.0,
                 example.1
@@ -2393,8 +2399,6 @@ impl<'r> Agent<'r> {
         Ok(forms.len())
     }
 
-    /// Act on a proposal: safety check → show → confirm → run → observe.
-    /// Returns false if the step should stop the rest of the request.
     /// Was exactly this command approved with the list it was shown in (one y for a program's
     /// documentation pages)? An approval is used once.
     fn approved_in_list(&mut self, command: &str, out: &mut dyn Write) -> io::Result<bool> {
@@ -2411,6 +2415,8 @@ impl<'r> Agent<'r> {
         Ok(true)
     }
 
+    /// Act on a proposal: safety check → show → confirm → run → observe.
+    /// Returns false if the step should stop the rest of the request.
     fn act(
         &mut self,
         proposal: &Proposal,
