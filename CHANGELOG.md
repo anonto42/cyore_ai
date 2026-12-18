@@ -74,6 +74,9 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ### Fixed
 - The Windows build compiles again: streaming a GPT answer used the full-screen frame, which
   exists only on Unix (this stopped the v0.12.0 release).
+- Only a real program counts as installed: an executable file on Unix, a `.exe`/`.cmd`/… on
+  Windows. Any file in a PATH folder counted, so a `README.md` there made "what's README.md" a
+  question about a program (found by the Windows release tests).
 - Found by the scenario tests (add-scenarios): typed commands of programs Cyore doesn't run
   were guessed at by the model (`shutdown now` → `touch shutdown`, `mkfs.ext4 /dev/sda1` →
   `lynis audit system`, `python3 -c print(1)` → `tail -n 20 print(1`): they are refused by the

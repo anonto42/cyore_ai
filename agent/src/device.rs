@@ -696,7 +696,10 @@ broken line without a dash
         let info = root.join("var/lib/dpkg/info");
         fs::create_dir_all(&info).unwrap();
         fs::write(info.join("tmux.list"), "/.\n/usr\n/usr/bin/tmux\n").unwrap();
-        fs::write(info.join("jq:amd64.list"), "/usr/bin/jq\n").unwrap();
+        // dpkg's multiarch list name; `:` cannot be in a Windows file name (and dpkg is Linux).
+        if cfg!(unix) {
+            fs::write(info.join("jq:amd64.list"), "/usr/bin/jq\n").unwrap();
+        }
         fs::write(info.join("other.list"), "/usr/bin/other\n").unwrap();
         fs::write(
             root.join("var/lib/dpkg/status"),
@@ -715,7 +718,9 @@ broken line without a dash
         .unwrap();
         let url = |tool: &str| official_homepage(tool, &root).map(|h| h.url);
         assert_eq!(url("tmux").as_deref(), Some("https://tmux.github.io/"));
-        assert_eq!(url("jq").as_deref(), Some("https://jqlang.github.io/jq/"));
+        if cfg!(unix) {
+            assert_eq!(url("jq").as_deref(), Some("https://jqlang.github.io/jq/"));
+        }
         assert_eq!(url("htop").as_deref(), Some("https://htop.dev/"));
         // A homepage a check would refuse, an unknown program, a path: none.
         assert_eq!(url("other"), None);

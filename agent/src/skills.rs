@@ -439,8 +439,27 @@ pub fn count_forms(n: usize) -> String {
 /// Where `program` is installed, from `PATH`.
 pub(crate) fn installed_at(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(program))
+    std::env::split_paths(&path).find_map(|dir| program_in(&dir, program))
+}
+
+/// `program` in `dir` when it is one: any file was taken for a program before, so a `README.md`
+/// that happens to sit in a PATH folder made "what's README.md" a question about a program
+/// (found by the Windows release tests). On Unix a program is an executable file.
+#[cfg(unix)]
+fn program_in(dir: &std::path::Path, program: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let candidate = dir.join(program);
+    let meta = std::fs::metadata(&candidate).ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(candidate)
+}
+
+/// On Windows a program is the name with an executable extension (`jq.exe`), as the shell finds
+/// it; a bare `jq` file is not one.
+#[cfg(not(unix))]
+fn program_in(dir: &std::path::Path, program: &str) -> Option<PathBuf> {
+    ["exe", "com", "cmd", "bat"]
+        .iter()
+        .map(|ext| dir.join(format!("{program}.{ext}")))
         .find(|candidate| candidate.is_file())
 }
 
@@ -836,6 +855,31 @@ impl Tool for SkillTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file in a PATH folder is a program only when it can run (an executable on Unix, a
+    /// `.exe`/`.cmd`/… on Windows): never a README.
+    #[test]
+    fn test_program_in_needs_a_program() {
+        let dir = std::env::temp_dir().join(format!("cyore-program-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), "not a program").unwrap();
+        assert_eq!(program_in(&dir, "readme.md"), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tool = dir.join("mytool");
+            std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+            assert_eq!(program_in(&dir, "mytool"), None, "not executable yet");
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(program_in(&dir, "mytool"), Some(tool));
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(dir.join("mytool.exe"), "").unwrap();
+            assert_eq!(program_in(&dir, "mytool"), Some(dir.join("mytool.exe")));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn store() -> SharedSkills {
         Rc::new(RefCell::new(SkillStore::load(None, false).0))
