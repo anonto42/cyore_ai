@@ -71,12 +71,16 @@ make docker-run CRATE=mnist
 
 Stage 4 targets a **5–30 MB** binary that uses **under 100 MB of RAM**. The shipped `cyore` comes in well under it:
 
-| Build | Size | Peak RAM | One request (load + answer) |
+Measured for v0.13.0 (router + tiny GPT built in):
+
+| Build | Size | Peak RAM | One request |
 |---|---|---|---|
-| `cyore`, `release` profile (`opt-level = 3`), x86_64 | 5.21 MiB | 10.8 MiB | 8 ms |
-| `cyore`, `dist` profile (`opt-level = "z"`), x86_64, both brains | **3.21 MiB** | **10.8 MiB** | 8 ms |
-| `cyore`, `dist`, static musl ARM64, both brains | 2.63 MiB | not measured (no ARM machine) | not measured |
-| int8 model inside it (one scale per row) | 101 KB (f32: 348 KB) | | |
+| `cyore`, `release` profile (`opt-level = 3`), x86_64 | 8.46 MiB | | |
+| `cyore`, `dist` profile (`opt-level = "z"`), x86_64, both brains | **6.09 MiB** | **10.8 MiB** at start, 11 MiB after a router command, 15.7 MiB after a GPT answer; 16.2 MiB after a 4,800-line session | router command 10 ms; GPT answer in words ~0.3 s (streamed) |
+| `cyore`, `dist`, static musl ARM64, both brains | built by the release workflow | not measured (no ARM machine) | not measured |
+| int8 models inside it (one scale per row) | router 136 KB (f32: 480 KB), GPT 2.4 MB (f32: 9.5 MB) | | |
+
+(v0.12.0, router only before add-router-brains: `dist` 3.21 MiB, 10.8 MiB RAM.)
 
 The release profile in the root `Cargo.toml` uses `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. The `dist` profile inherits it with `opt-level = "z"`: 41% smaller with the same speed, so it is used for `cyore`. Training crates keep `opt-level = 3`. Check any build with `make size CRATE=mnist`.
 

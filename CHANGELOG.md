@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-18
+
 ### Added
 - Cyore knows the tools on its device (add-device-knowledge). `learn all the commands on this
   device` reads every installed manual's one-line purpose with one command (`man -s 1,8 -k .`)
@@ -607,7 +609,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/anonto42/cyore_ai/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/anonto42/cyore_ai/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/anonto42/cyore_ai/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/anonto42/cyore_ai/compare/v0.10.0...v0.10.1
