@@ -2286,7 +2286,18 @@ impl<'r> Agent<'r> {
             self.settings.color,
             self.settings.fullscreen,
         );
-        let sink: Box<dyn FnMut(&str)> = match &self.frame {
+        let decision =
+            crate::live::stream(self.live_sink(), cancel, || tool.decide(step, &self.memory));
+        self.clear_live();
+        decision
+    }
+
+    /// Where a GPT answer shows while it is written: the full-screen frame's live line. The frame
+    /// is Unix-only (frame.rs), so elsewhere the text goes nowhere and the spinner alone shows
+    /// Cyore is working; the answer is printed whole when it is done.
+    #[cfg(unix)]
+    fn live_sink(&self) -> Box<dyn FnMut(&str)> {
+        match &self.frame {
             Some(frame) => {
                 let (frame, style) = (frame.clone(), self.style());
                 Box::new(move |text: &str| {
@@ -2299,12 +2310,20 @@ impl<'r> Agent<'r> {
                 })
             }
             None => Box::new(|_: &str| {}),
-        };
-        let decision = crate::live::stream(sink, cancel, || tool.decide(step, &self.memory));
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn live_sink(&self) -> Box<dyn FnMut(&str)> {
+        Box::new(|_: &str| {})
+    }
+
+    /// Empties the frame's live line once the answer is done (nothing to do off Unix).
+    fn clear_live(&self) {
+        #[cfg(unix)]
         if let Some(frame) = &self.frame {
             frame.set_live("");
         }
-        decision
     }
 
     /// A plan (add-tiny-gpt): show every step first, so the user knows where it is going, then

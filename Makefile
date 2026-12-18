@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-routed gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-routed gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -52,6 +52,8 @@ help:
 	@printf '%s\n' '                     (the router is always retrained: seconds; the GPT is fine-tuned when'
 	@printf '%s\n' '                     its corpus changed, e.g. after teach; GPT=1 trains it from scratch,'
 	@printf '%s\n' '                     GPT=0 keeps it, or builds router-only when there is none)'
+	@printf '%s\n' '  make gpt-publish   Upload the local int8 GPT for releases to embed (GitHub pre-release,'
+	@printf '%s\n' '                     not latest) and write release/gpt-model.txt: commit that file'
 	@printf '%s\n' '  make cross-arm64   Cross-compile a static Linux ARM64 cyore (e.g. Raspberry Pi)'
 	@printf '%s\n' '  make docker-build  Build the container image for CRATE'
 	@printf '%s\n' '  make docker-run    Run the container image for CRATE'
@@ -196,6 +198,27 @@ gpt-release: gpt-data
 	else \
 		printf '%s\n' 'GPT: its corpus is unchanged, keeping $(GPT_DIR) (GPT=1 retrains it).'; \
 	fi
+
+# Releases do not train the GPT (hours): they embed the one trained here, uploaded once to its own
+# GitHub pre-release (never "latest", so releases/latest stays the newest cyore) and pinned with
+# SHA-256 sums in release/gpt-model.txt, which the release workflow checks (reuse-gpt-in-releases).
+GPT_FILES := model-q8.bpk meta.json tokenizer.json
+gpt-publish:
+	@cd $(GPT_DIR) && for f in $(GPT_FILES); do test -f $$f || { printf '%s\n' "Missing $(GPT_DIR)/$$f: run make release first"; exit 1; }; done
+	@set -e; hash=$$(cd $(GPT_DIR) && sha256sum model-q8.bpk | cut -c1-8); \
+	tag="gpt-$$(date -u +%Y%m%d)-$$hash"; \
+	gh release view "$$tag" > /dev/null 2>&1 || gh release create "$$tag" --target main --prerelease --latest=false \
+		--title "GPT model $$tag" \
+		--notes "The int8 tiny GPT that cyore releases embed (pinned in release/gpt-model.txt). Not a cyore release." \
+		$(addprefix $(GPT_DIR)/,$(GPT_FILES)); \
+	mkdir -p release; \
+	{ printf '%s\n' '# The int8 GPT every cyore release embeds, written by make gpt-publish (reuse-gpt-in-releases).' \
+		'# The release workflow downloads these files from the GitHub release named on the tag line' \
+		'# and stops if a SHA-256 differs.'; \
+	  printf 'tag %s\n' "$$tag"; \
+	  (cd $(GPT_DIR) && sha256sum $(GPT_FILES)); } > release/gpt-model.txt; \
+	cat release/gpt-model.txt; \
+	printf '%s\n' 'Commit release/gpt-model.txt: the next release embeds this GPT.'
 
 # Asks for requests one at a time and appends checked lines to dataset/human_test.txt.
 human-add:

@@ -14,13 +14,14 @@ env:
   BINS: mnist:mnist:release agent:cyore:dist
 
 jobs:
-  # Cyore's two models are trained once per release from the seeded data, and every platform
-  # build below embeds the same int8 copies (add-router-brains): the router (seconds) and the tiny
-  # GPT (a few hours on a 4-core runner; --max-minutes keeps it inside GitHub's 6-hour limit).
+  # Every platform build below embeds the same int8 models (add-router-brains): the router,
+  # retrained here from the seeded data (seconds), and the tiny GPT, which is NOT trained here
+  # (hours): it is the one trained on the owner's machine and published with `make gpt-publish`,
+  # named and checksummed in release/gpt-model.txt (reuse-gpt-in-releases).
   gpt:
-    name: train the models
+    name: prepare the models
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -43,7 +44,6 @@ jobs:
       - name: Build the corpus
         run: |
           cargo run --release --locked -p dataset
-          cargo run --release --locked -p dataset --bin gpt-corpus
 
       - name: Train and quantize the router
         run: |
@@ -59,13 +59,28 @@ jobs:
             data/models/router/meta.json
           if-no-files-found: error
 
-      - name: Train and quantize the GPT
+      # Downloads the published GPT and checks every file against its pinned SHA-256; with no
+      # release/gpt-model.txt the release is router-only (the agent builds without a GPT).
+      - name: Download and check the GPT
+        id: gpt
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cargo run --release --locked -p intent --features fast-train -- train-gpt --max-minutes 300
-          cargo run --release --locked -p intent --features fast-train -- quantize-gpt
-          cargo run --release --locked -p intent --features fast-train -- eval-gpt --set dev --q8
+          mkdir -p data/models/gpt
+          if [ ! -f release/gpt-model.txt ]; then
+            echo "::warning::no release/gpt-model.txt: this release is router-only"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag=$(sed -n 's/^tag //p' release/gpt-model.txt)
+          gh release download "$tag" --dir data/models/gpt \
+            --pattern model-q8.bpk --pattern meta.json --pattern tokenizer.json
+          cd data/models/gpt
+          grep -v -e '^#' -e '^tag ' ../../../release/gpt-model.txt | sha256sum --check --strict
+          echo "present=true" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the model
+      - name: Upload the GPT
+        if: steps.gpt.outputs.present == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: gpt
@@ -123,8 +138,8 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
-      # Stage 4: cyore embeds the int8 router and GPT at build time (agent/build.rs): the ones
-      # trained above.
+      # Stage 4: cyore embeds the int8 router and GPT at build time (agent/build.rs): the router
+      # trained above and the published GPT checked above (absent in a router-only release).
       - name: Download the router
         uses: actions/download-artifact@v4
         with:
@@ -132,6 +147,7 @@ jobs:
           path: data/models/router
 
       - name: Download the GPT
+        if: hashFiles('release/gpt-model.txt') != ''
         uses: actions/download-artifact@v4
         with:
           name: gpt

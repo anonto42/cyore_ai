@@ -8,6 +8,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 ## [0.13.0] - 2026-12-18
 
 ### Added
+- Releases no longer train the GPT (5 hours on GitHub's runner): they embed the int8 GPT trained
+  and measured locally, uploaded once with `make gpt-publish` to its own pre-release and pinned
+  by SHA-256 in `release/gpt-model.txt`; a release takes about 15 minutes
+  (reuse-gpt-in-releases).
 - Cyore knows the tools on its device (add-device-knowledge). `learn all the commands on this
   device` reads every installed manual's one-line purpose with one command (`man -s 1,8 -k .`)
   into `device.txt`; `which tool can convert images` searches it. A request naming an installed
@@ -68,6 +72,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
   One scenario became a known gap ("open the pod bay doors" → `ip route`, shown, needs y).
 
 ### Fixed
+- The Windows build compiles again: streaming a GPT answer used the full-screen frame, which
+  exists only on Unix (this stopped the v0.12.0 release).
 - Found by the scenario tests (add-scenarios): typed commands of programs Cyore doesn't run
   were guessed at by the model (`shutdown now` → `touch shutdown`, `mkfs.ext4 /dev/sda1` →
   `lynis audit system`, `python3 -c print(1)` → `tail -n 20 print(1`): they are refused by the
