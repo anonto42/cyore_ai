@@ -1,6 +1,6 @@
 [package]
 name = "rust-kb"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 publish = false
 description = "Verified Rust examples (language and DSA) that teach Cyore's GPT; never shipped in cyore"

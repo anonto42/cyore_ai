@@ -5,9 +5,40 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-18
+
 ### Added
 - CI lints and tests on Windows and macOS too (`other-systems`), not only Linux: Windows-only
   breaks used to show first in a release (v0.12.0 never published).
+- Learned tools in your own words (improve-learned-tool-use). Tried on 67 programs and 143
+  everyday requests. A request that names a learned tool never runs another program: when none
+  of its learned commands fits, Cyore says which it learned and how to `teach` one. Matching
+  reads word forms and synonyms ("numerically", "backwards", "without"), counts a word said
+  exactly over a synonym, treats file names as values, uses every number and file you give
+  ("show the last 20 journal lines" → `journalctl -n 20`), and ignores a match on "show" alone.
+  "search with ripgrep" is `rg` (the package that installs it), "according to hostnamectl"
+  asks hostnamectl. Learning a tool again offers to forget saved forms now left out.
+- A request that names a built-in program ("count the words in notes.txt with wc", "according
+  to nproc") gets that program's command, from the router's intents for it, or says it has
+  none; before, `grep -c`, `ps aux` or `readelf` could be proposed.
+- Values learned from manuals (add-value-learning): numbers (`{count}`, digits only) and web
+  addresses (`{url}`, http(s) only), checked on every run; a program's own form (`curl {url}`,
+  `seq {count} {count2}`, `shuf {file}`, `comm {file} {file2}`) when its manual says it only
+  prints; number options (`shuf -n {count} {file}`). The dataset has pools for them, so `make
+  release` trains on these forms too.
+- Commands from a program's other manual pages (add-command-pages): docker's `docker-*` pages
+  and gh's group pages, read after one y; only commands that list, show or view.
+
+### Changed
+- Stricter about what is learned: options that send your logins (`curl -n`,
+  `--location-trusted`), turn off TLS checks (`-k`) or make files (`--create-dirs`); downloads
+  (wget's value forms); subcommands that run something (tmux `display-popup`, gh `copilot`);
+  anything about secrets or tokens; journalctl's maintenance options. tmux learns 87 commands.
+- `what is <tool>` offers the manual even after its site is declined.
+
+### Fixed
+- Learning no longer turns ordinary words into file names (`paste join a.txt`) or a mode's
+  values into every option's (tar learned `tar -x {file}`).
 
 ## [0.13.0] - 2026-12-18
 
@@ -622,7 +653,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/anonto42/cyore_ai/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/anonto42/cyore_ai/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/anonto42/cyore_ai/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/anonto42/cyore_ai/compare/v0.10.1...v0.11.0
