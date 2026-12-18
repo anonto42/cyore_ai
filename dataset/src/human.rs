@@ -75,7 +75,7 @@ fn parse_markup(sentence: &str) -> Result<(String, String, BTreeMap<String, Stri
             .split_once(':')
             .ok_or_else(|| format!("expected [slot: value], got [{inner}]"))?;
         let (name, value) = (name.trim(), value.trim());
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+        if !crate::template::is_slot_name(name) {
             return Err(format!("bad slot name \"{name}\""));
         }
         if tokenize(value) != [value.to_string()] || value.contains(['{', '}', '[', ']']) {

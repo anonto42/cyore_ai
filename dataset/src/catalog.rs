@@ -219,6 +219,49 @@ pub const POOLS: &[SlotPool] = &[
         train: &["5", "10", "3", "50", "100", "2", "15", "30", "40", "8"],
         test: &["7", "25", "12"],
     },
+    // Values the agent learns from manuals (add-value-learning): a second and third number
+    // (`seq {count} {count2} {count3}`), a second file (`diff {file} {file2}`) and a web
+    // address (`curl {url}`). No catalog command uses them; they let `make release` train on
+    // the learned forms that do, which were skipped with a warning before. Only these names
+    // matter to the models: a pool no template uses changes neither the data nor the router.
+    SlotPool {
+        name: "count2",
+        train: &["20", "60", "9", "1", "200", "6", "90", "4"],
+        test: &["11", "35"],
+    },
+    SlotPool {
+        name: "count3",
+        train: &["1000", "16", "80", "500", "24", "70", "18", "64"],
+        test: &["13", "45"],
+    },
+    SlotPool {
+        name: "file2",
+        train: &[
+            "notes2.txt",
+            "old.txt",
+            "new.txt",
+            "copy.csv",
+            "backup.json",
+            "draft.md",
+            "other.rs",
+            "previous.log",
+        ],
+        test: &["v2.txt", "latest.yml"],
+    },
+    SlotPool {
+        name: "url",
+        train: &[
+            "https://example.com",
+            "https://www.rust-lang.org",
+            "http://localhost:8080",
+            "https://wikipedia.org",
+            "https://api.github.com",
+            "http://192.168.1.1",
+            "https://news.ycombinator.com",
+            "https://docs.rs",
+        ],
+        test: &["https://example.org", "http://127.0.0.1:3000"],
+    },
     SlotPool {
         name: "pattern",
         train: &[

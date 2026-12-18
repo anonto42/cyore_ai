@@ -106,7 +106,7 @@ impl Parser<'_> {
             if c == '}' {
                 let name: String = self.chars[start..self.pos].iter().collect();
                 self.pos += 1;
-                if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                if !crate::template::is_slot_name(&name) {
                     return Err(self.error(&format!("bad slot name '{name}'")));
                 }
                 return Ok(Node::Slot(name));

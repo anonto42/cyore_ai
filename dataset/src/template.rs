@@ -58,10 +58,7 @@ impl Template {
                     } else {
                         (inner, SlotKind::Required)
                     };
-                    if name.is_empty()
-                        || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-                        || prefix.contains(['{', '}'])
-                    {
+                    if !is_slot_name(name) || prefix.contains(['{', '}']) {
                         return Err(format!("template \"{source}\": bad slot name in {word}"));
                     }
                     if !prefix.is_empty() && kind != SlotKind::Required {
@@ -220,6 +217,16 @@ impl Template {
     }
 }
 
+/// A slot name: lowercase letters and `_`, then digits for a second or third value of one kind
+/// (`file2`, `count3`, add-value-learning). Shared by templates, phrasings and the human test set.
+pub fn is_slot_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +356,15 @@ mod tests {
         assert!(Template::parse("ls x{dir}y").is_err());
         assert!(Template::parse("ls {dir=}").is_err());
         assert!(Template::parse("").is_err());
+    }
+
+    #[test]
+    fn test_slot_names() {
+        for good in ["file", "file2", "count3", "list_by"] {
+            assert!(is_slot_name(good), "{good}");
+        }
+        for bad in ["", "2count", "File", "_x", "a-b"] {
+            assert!(!is_slot_name(bad), "{bad}");
+        }
     }
 }
