@@ -29,3 +29,8 @@ what kernel am i running | n                 => proposes uname
 show the hostname | n                        => runs hostname
 which shell am i using | n                   => runs printenv SHELL
 show the mounted filesystems | n             => proposes
+# A built-in program the request names is the one that runs (improve-learned-tool-use).
+count the words in notes.txt with wc | n                => runs wc -l notes.txt
+show free memory with free in megabytes | n             => runs free -h
+how many processors do I have according to nproc | n    => runs nproc
+md5 of notes.txt with md5sum | n                        => runs md5sum notes.txt

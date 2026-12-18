@@ -2422,6 +2422,13 @@ impl Tool for ShodanTool {
 pub trait Interpreter {
     fn interpret(&self, text: &str) -> Prediction;
 
+    /// The command this brain would write with `program`, for a request that names it ("count
+    /// the words in notes.txt with wc"), when its best answer used another program. None when
+    /// it has no command with that program (the default: brains without one).
+    fn interpret_for(&self, _text: &str, _program: &str) -> Option<Prediction> {
+        None
+    }
+
     /// The words the model knows (lowercase, sorted), for typo correction (typo.rs). Empty =
     /// no correction (test fakes).
     fn known_words(&self) -> &[String] {
@@ -2547,6 +2554,9 @@ impl Interpreter for RouterInterpreter {
     fn interpret(&self, text: &str) -> Prediction {
         self.predictor.predict(text, self.threshold)
     }
+    fn interpret_for(&self, text: &str, program: &str) -> Option<Prediction> {
+        self.predictor.predict_for(text, program)
+    }
     fn known_words(&self) -> &[String] {
         &self.words
     }
@@ -2626,6 +2636,9 @@ impl Interpreter for RoutedInterpreter {
             return p;
         }
         self.gpt.interpret(text)
+    }
+    fn interpret_for(&self, text: &str, program: &str) -> Option<Prediction> {
+        self.router.interpret_for(text, program)
     }
     fn known_words(&self) -> &[String] {
         &self.words
@@ -2844,6 +2857,28 @@ fn research_report(topic: &str, step: &str) -> Decision {
 }
 
 /// The model as a tool: claims every step no built-in claimed.
+/// A program on the allowlist that the request names as the one to use: the word after "with",
+/// "using", "via", "use", "ask" or "according to" ("show free memory with free", "how many
+/// processors do I have according to nproc"). Only these: a program named like an ordinary word
+/// ("free", "watch", "file") is a program only after such a word.
+pub fn named_program(step: &str) -> Option<String> {
+    let words: Vec<String> = step
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)))
+                .to_ascii_lowercase()
+        })
+        .collect();
+    words.windows(2).enumerate().find_map(|(i, pair)| {
+        let marker = match pair[0].as_str() {
+            "with" | "using" | "via" | "use" | "ask" => true,
+            "to" => i > 0 && words[i - 1] == "according",
+            _ => false,
+        };
+        (marker && crate::safety::ALLOWLIST.contains(&pair[1].as_str())).then(|| pair[1].clone())
+    })
+}
+
 pub struct ModelTool {
     pub interpreter: Box<dyn Interpreter>,
 }
@@ -2934,7 +2969,36 @@ impl Tool for ModelTool {
         }
         let (text, fixes) = crate::typo::correct(&quoted.text, self.interpreter.known_words());
         // The conversation so far goes with the request (add-conversation-context).
-        let answer = self.interpreter.answer_with(&text, &memory.model_turns());
+        let mut answer = self.interpreter.answer_with(&text, &memory.model_turns());
+        // A request that names a built-in program ("… with wc", "according to nproc") gets that
+        // program's command, never another's (improve-learned-tool-use: "count the words in
+        // notes.txt with wc" was `grep -c wc notes.txt`). When the brain has none, Cyore says
+        // so instead of running a different program or answering in words.
+        if let Some(program) = named_program(&text) {
+            let runs_it = |p: &Prediction| {
+                p.command
+                    .as_deref()
+                    .and_then(|c| c.split_whitespace().next())
+                    == Some(program.as_str())
+            };
+            let kept = match &answer {
+                Answer::Command(p) => runs_it(p) || p.command.is_none(),
+                Answer::Plan { commands, .. } => commands
+                    .iter()
+                    .all(|c| c.split_whitespace().next() == Some(program.as_str())),
+                Answer::Words(_) => false,
+            };
+            if !kept {
+                match self.interpreter.interpret_for(&text, &program) {
+                    Some(p) => answer = Answer::Command(p),
+                    None => {
+                        return Decision::Say(format!(
+                            "You asked for {program}, but I don't know how to do that with {program}, so I won't run another program. Type the {program} command itself (it is checked and shown before it runs), or ask in other words."
+                        ));
+                    }
+                }
+            }
+        }
         if crate::live::was_stopped() {
             return Decision::Say("Stopped: the answer was not finished.".to_string());
         }
@@ -4741,5 +4805,27 @@ mod tests {
             let want = want.map(|(d, t)| (d.to_string(), t.to_string()));
             assert_eq!(got, want, "{step}");
         }
+    }
+
+    /// The program a request names to use (improve-learned-tool-use).
+    #[test]
+    fn test_named_program() {
+        assert_eq!(
+            named_program("count the words in notes.txt with wc").as_deref(),
+            Some("wc")
+        );
+        assert_eq!(
+            named_program("how many processors do I have according to nproc").as_deref(),
+            Some("nproc")
+        );
+        assert_eq!(
+            named_program("show block devices using lsblk").as_deref(),
+            Some("lsblk")
+        );
+        // Ordinary words are programs only after "with", "using" …
+        assert_eq!(named_program("show free memory"), None);
+        assert_eq!(named_program("compare notes.txt with a.txt"), None);
+        // … and only programs on the allowlist.
+        assert_eq!(named_program("compress notes.txt with gzip"), None);
     }
 }

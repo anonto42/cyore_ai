@@ -1,0 +1,59 @@
+# Using learned tools in plain words (improve-learned-tool-use): each tool is learned from its
+# manual (official site n, manual y, learn y), then asked for in the owner's own words. A request
+# that names a learned tool gets that tool's command, a question, or "none fits", never another
+# program. (Commands are answered n, or not at all: nothing runs.)
+learn sort | n | y | y | sort notes.txt numerically | n                    => runs sort -n notes.txt
+learn sort | n | y | y | sort notes.txt in reverse with sort | n          => runs sort -r notes.txt
+learn rg | n | y | y | search for todo in notes.txt with rg ignoring case | n => runs rg -i todo notes.txt
+learn tree | n | y | y | show only directories with tree | n              => runs tree -d .
+learn tree | n | y | y | show tree of src with file sizes | n             => runs tree -s src
+learn diff | n | y | y | compare notes.txt and data.json with diff side by side | n => runs diff -y notes.txt data.json
+learn uniq | n | y | y | show only duplicate lines in notes.txt with uniq | n => runs uniq -d notes.txt
+learn uniq | n | y | y | count repeated lines in notes.txt with uniq     => says which one do you mean && says uniq -c {file}
+learn base64 | n | y | y | decode notes.txt with base64 | n              => runs base64 -d notes.txt
+learn column | n | y | y | show data.json as a table with column | n     => runs column -t data.json
+# Named, but none of its learned forms fits: said, with what was learned.
+learn gzip | n | y | y | compress notes.txt with gzip                    => not Shell(ping && says won't guess another program
+learn tr | n | y | y | make notes.txt uppercase with tr                   => not Shell(touch && says won't guess another program
+learn jq | n | y | y | show data.json with jq in compact output          => not Shell(jq -c show && says the nearest: `jq -c {text} {file}`
+# Learning: no forms that replace files, no sentences read as commands, two files for diff.
+learn xz | n | y | y                                                     => says learned && not xz -z && not xz -d
+learn patch | n | y | y                                                  => not patch setting
+learn bc | n | y | y                                                     => not bc var && not bc expr
+learn diff | n | y | y                                                   => says diff side by side {file} {file2}
+# COMMANDS sections (systemd), and a learned tool that is not about files.
+learn loginctl | n | y | y | list login sessions with loginctl | n          => runs loginctl list-sessions
+learn timedatectl | n | y | y | list time zones with timedatectl | n        => runs timedatectl list-timezones
+learn loginctl | n | y | y                                                 => not terminate-session && not kill-session
+learn numfmt | n | y | y | format 1048576 as human readable with numfmt    => not i don't delete or format && says won't guess another program
+# Values (add-value-learning): numbers, web addresses, the program's own form; aliases.
+learn curl | n | y | y | download https://example.com with curl | n       => runs curl https://example.com
+learn curl | n | y | y | show the headers of https://example.com with curl | n => runs curl -i https://example.com
+learn seq | n | y | y | count from 1 to 10 with seq | n                   => runs seq 1 10
+learn base64 | n | y | y | encode notes.txt with base64 | n               => runs base64 notes.txt
+learn rg | n | y | y | search for todo with ripgrep | n                    => runs rg todo
+learn xz | n | y | y                                                     => not → xz {file}
+learn wget | n | y | y                                                   => says learned 2 wget commands
+# Other manual pages (add-command-pages): one more y, for the pages.
+learn docker | n | y | y | y | list docker containers | n                 => runs docker container ls && not → docker run
+learn docker | n | y | y | y | show docker images | n                     => runs docker image ls
+learn gh | n | y | y | y | list my pull requests with gh | n             => runs gh pr list && not → gh auth token
+learn gh | n | y | y | y                                                 => not → gh copilot && not → gh auth token && says read 33
+# A question that asks a learned tool, not about it (improve-learned-tool-use).
+learn hostnamectl | n | y | y | what is my hostname according to hostnamectl | n => runs hostnamectl hostname
+learn loginctl | n | y | y | which sessions does loginctl list | n       => runs loginctl list-sessions
+learn tmux | n | y | y                                                   => not → tmux display-popup
+learn hostnamectl | n | y | y | what does hostnamectl say about my machine | n => runs hostnamectl status
+# Relearning offers to forget saved forms the stricter rules now leave out (improve-learned-tool-use).
+learn tmux | n | y | y | teach tmux display popup = tmux display-popup | learn tmux | n | y | y | y => says 1 saved tmux form uses && says forgot 1
+learn tmux | n | y | y | teach tmux display popup = tmux display-popup | learn tmux | n | y | y | n => says kept
+learn curl | n | y | y                                                   => not → curl --netrc-optional && not → curl -k && not → curl --location-trusted && not → curl --create-dirs
+# Programs that only print (add-value-learning): own forms from the description, options alone.
+learn shuf | n | y | y | shuffle the lines of notes.txt with shuf | n    => runs shuf notes.txt
+learn factor | n | y | y | factor 42 | n                                  => runs factor 42
+learn journalctl | n | y | y | show the last 20 journal lines with journalctl | n => runs journalctl -n 20
+learn journalctl | n | y | y | show kernel messages with journalctl | n  => runs journalctl -k
+learn journalctl | n | y | y                                             => not → journalctl --flush && not → journalctl --rotate && not → journalctl --setup-keys
+# A mode's values are not every option's; a given file must be used.
+learn tar | n | y | y                                                    => not → tar -x && not → tar -A
+learn tar | n | y | y | list the files in archive.tar with tar | n        => not Shell(tar --help && says won't guess another program

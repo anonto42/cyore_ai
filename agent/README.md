@@ -677,7 +677,7 @@ Summary: 2 ran, 1 skipped.
 cyore> do you know tmux
   Not yet, but I can learn it: I read about it first, then its manual.
   Web(https://github.com/tmux/tmux/wiki)  (y)   … 2 documentation pages (one y) … man -P cat tmux (y)
-  Learn these 91 tmux commands? (y)
+  Learn these 87 tmux commands? (y)
 cyore> start a new tmux session named work     → tmux new-session -d -s work   (y)
 cyore> create a new tmux window in work        → tmux new-window -t work       (y)
 cyore> does the tmux session work exist        → tmux has-session -t work      (y)
@@ -695,7 +695,7 @@ cyore> open project web                        → both steps for `web`, each y
   description gives ("Create a new session with name session-name" → `tmux new session named
   {text}` → `-s {text}`). Cyore runs programs without a terminal, so a subcommand "attached to
   the current terminal unless -d is given" is learned with `-d`, and one whose output goes to
-  stdout only "if -p is given" with `-p`. Up to 120 forms a manual (tmux: 91).
+  stdout only "if -p is given" with `-p`. Up to 120 forms a manual (tmux: 87).
 - **Own words:** each phrase word counts once, and among equal fits the form that uses the
   request's value wins ("show the tmux windows in work" → `list-windows -t work`); "exist"
   reads as "has".
@@ -709,6 +709,49 @@ cyore> open project web                        → both steps for `web`, each y
   b.txt and c.txt": one step per value, when each is a request Cyore is sure of.
 - `send-keys` is never learned by itself (it types into a shell: "send" is risky); teach it by
   hand if you want it.
+
+## Using learned tools in your own words (improve-learned-tool-use, add-value-learning, add-command-pages)
+
+Tried on 31 programs with 71 everyday requests (2026-12-18), commands proposed went from 12
+to 36:
+
+```
+cyore> sort notes.txt numerically with sort           → sort -n notes.txt
+cyore> count from 1 to 10 with seq                    → seq 1 10
+cyore> download https://example.com with curl         → curl https://example.com
+cyore> search for hello with ripgrep                  → rg hello        (the ripgrep package installs rg)
+cyore> list docker containers                         → docker container ls
+cyore> list my pull requests with gh                  → gh pr list
+cyore> compress notes.txt with gzip                   → I learned only 1 gzip command: … I won't guess another program.
+```
+
+- **A named tool is kept:** a request that names a learned tool never runs a different
+  program; when none of its learned commands fits, Cyore says which it learned and how to
+  `teach` another.
+- **Matching:** plain stems and synonyms ("numerically" = numeric, "backwards" = reverse,
+  "without" = invert); a word said exactly as the phrase says it (singular or plural alike)
+  counts more than a synonym; file names are values, not words to match; a phrase about files
+  does not fit a request about lines.
+- **Values:** `{count}` (digits only) and `{url}` (one http(s) address), checked on every run.
+  Options whose value is a number are learned (`shuf -n {count} {file}`); options taking any
+  other value are not (it could be a file to write or a program to run). A program's own form
+  (`base64 {file}`, `curl {url}`) only when its NAME line says it prints, shows, lists or
+  searches (or its description's first sentence does: factor, shuf): xz's would compress and
+  delete the file. wget gets no value forms (all download). A number or file you give must be
+  used: "show the last 20 journal lines" is `journalctl -n 20`, and a form that would ignore
+  it does not fit.
+  The dataset has pools for all of them (`count2`, `count3`, `file2`, `url`), so `make
+  release` trains the models on these forms too.
+- **Other manual pages:** docker's commands each have a page (`docker-ps(1)`), gh's are listed
+  on group pages (`gh-pr(1)`). Cyore offers to read them, one list and one y, and learns only
+  those whose description starts with a reading verb (List, Show, View, Inspect …), with no
+  risky word and nothing about tokens, secrets or keys.
+- **Left out:** subcommands that end, delete or change things, or whose description says they
+  run, execute, launch or install something (tmux `display-popup`, gh `copilot`).
+- **Learning again** (`learn <tool>` once more) adds what the manual now offers and lists saved
+  forms that it now leaves out: y forgets them, n keeps them (for one you taught yourself).
+- **Questions that ask a tool** ("what is my hostname according to hostnamectl", "which
+  sessions does loginctl list") run it; "what is hostnamectl" is a question about it.
 
 ## Scenario tests (`make scenarios`, add-scenarios)
 

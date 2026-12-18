@@ -154,6 +154,36 @@ pub fn official_homepage(tool: &str, root: &Path) -> Option<Homepage> {
 /// Where a program can be installed (with and without the merged /usr).
 const BIN_DIRS: &[&str] = &["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin"];
 
+/// The programs the dpkg package `package` installs (`ripgrep` → `rg`, `fd-find` → `fdfind`,
+/// `bat` → `batcat`), from its file list under `root`; empty when there is no such package.
+/// One or two small files are read: no search of every package (improve-learned-tool-use:
+/// "search for hello with ripgrep" names `rg`).
+pub fn package_programs(package: &str, root: &Path) -> Vec<String> {
+    if !dataset::learned::is_tool_name(package) {
+        return Vec::new();
+    }
+    let info = root.join("var/lib/dpkg/info");
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "x86" => "i386",
+        other => other,
+    };
+    let list = [format!("{package}.list"), format!("{package}:{arch}.list")]
+        .iter()
+        .find_map(|name| fs::read_to_string(info.join(name)).ok());
+    let Some(list) = list else {
+        return Vec::new();
+    };
+    list.lines()
+        .filter_map(|line| {
+            let (dir, name) = line.rsplit_once('/')?;
+            BIN_DIRS.contains(&dir).then(|| name.to_string())
+        })
+        .filter(|name| dataset::learned::is_tool_name(name))
+        .collect()
+}
+
 fn dpkg_homepage(tool: &str, root: &Path) -> Option<Homepage> {
     let info = root.join("var/lib/dpkg/info");
     let paths: Vec<String> = BIN_DIRS.iter().map(|d| format!("{d}/{tool}")).collect();
@@ -506,19 +536,32 @@ impl OfferLearnTool {
             return None;
         }
         let skills = self.skills.borrow();
-        step.split_whitespace()
+        // A request that names a learned tool is that tool's: "join the lines of a.txt with
+        // paste" is paste's, not an offer to learn join.
+        if skills.named_tool(step).is_some() {
+            return None;
+        }
+        let words: Vec<String> = step
+            .split_whitespace()
             .map(|w| {
                 w.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || "._+-".contains(c)))
                     .to_ascii_lowercase()
             })
-            .find(|w| {
-                dataset::learned::is_tool_name(w)
-                    && w.len() > 1
-                    && !self.known_words.contains(w)
-                    && crate::safety::not_learnable(w).is_none()
-                    && !skills.is_learning(w)
-                    && crate::skills::installed_at(w).is_some()
-            })
+            .collect();
+        // The program after "with", "using", "via" or "use" first: "convert notes.txt … with
+        // iconv" is about iconv, not ImageMagick's convert.
+        let named = words
+            .windows(2)
+            .filter(|pair| matches!(pair[0].as_str(), "with" | "using" | "via" | "use"))
+            .map(|pair| pair[1].clone());
+        named.chain(words.iter().cloned()).find(|w| {
+            dataset::learned::is_tool_name(w)
+                && w.len() > 1
+                && !self.known_words.contains(w)
+                && crate::safety::not_learnable(w).is_none()
+                && !skills.is_learning(w)
+                && crate::skills::installed_at(w).is_some()
+        })
     }
 }
 
@@ -736,5 +779,21 @@ broken line without a dash
             ["show", "tmux", "session"]
         );
         assert_eq!(content_words("processes and ls"), ["process", "ls"]);
+    }
+
+    #[test]
+    fn test_package_programs() {
+        let root = std::env::temp_dir().join(format!("cyore-pkg-{}", std::process::id()));
+        let info = root.join("var/lib/dpkg/info");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(
+            info.join("ripgrep.list"),
+            "/.\n/usr\n/usr/bin\n/usr/bin/rg\n/usr/share/man/man1/rg.1.gz\n",
+        )
+        .unwrap();
+        assert_eq!(package_programs("ripgrep", &root), ["rg"]);
+        assert!(package_programs("nothing-here", &root).is_empty());
+        assert!(package_programs("../etc", &root).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

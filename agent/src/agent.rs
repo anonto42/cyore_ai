@@ -2228,6 +2228,7 @@ impl<'r> Agent<'r> {
     /// The tool a step goes to (its name) and whether it is sure of it on its own.
     fn route(&self, step: &str) -> Option<(&str, bool)> {
         let rewritten = crate::research::rewrite(step, &self.cwd);
+        let rewritten = self.skills.borrow().with_program_names(&rewritten);
         self.tools
             .iter()
             .find(|t| t.claims(&rewritten))
@@ -2274,23 +2275,60 @@ impl<'r> Agent<'r> {
     fn decide(&self, step: &str) -> Decision {
         // "serch …", "learn about X", "compare X and Y": read as meant (research.rs).
         let rewritten = crate::research::rewrite(step, &self.cwd);
+        // "… with ripgrep": the learned program its package installs (`rg`).
+        let rewritten = self.skills.borrow().with_program_names(&rewritten);
         let step = rewritten.as_str();
         let Some(tool) = self.tools.iter().find(|t| t.claims(step)) else {
             return Decision::Say("I don't know how to do that.".to_string());
         };
-        if tool.name() != "model" || !self.settings.line_editor {
-            return tool.decide(step, &self.memory);
+        let decision = if tool.name() != "model" || !self.settings.line_editor {
+            tool.decide(step, &self.memory)
+        } else {
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let _spinner = crate::activity::Activity::thinking(
+                cancel.clone(),
+                self.settings.color,
+                self.settings.fullscreen,
+            );
+            let decision =
+                crate::live::stream(self.live_sink(), cancel, || tool.decide(step, &self.memory));
+            self.clear_live();
+            decision
+        };
+        self.keep_to_named_tool(step, tool.name(), decision)
+    }
+
+    /// A request that names a learned tool ("compress notes.txt with gzip") is answered by that
+    /// tool's learned forms when the model, the folder tree or the folder search answered it
+    /// with anything else (improve-learned-tool-use): they read the request without knowing
+    /// the tool, and proposed `ping -c 4 notes.txt`. The learned forms propose the fitting
+    /// one, ask which one, or say that none fits. The refusal to change files ("format
+    /// 1048576 as human readable with numfmt" read as formatting a disk) only gives way to
+    /// what the learned forms say, never to a proposal: Cyore does not propose changing files.
+    fn keep_to_named_tool(&self, step: &str, by: &str, decision: Decision) -> Decision {
+        if !matches!(by, "model" | "folders" | "folder search" | "change files") {
+            return decision;
         }
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let _spinner = crate::activity::Activity::thinking(
-            cancel.clone(),
-            self.settings.color,
-            self.settings.fullscreen,
-        );
-        let decision =
-            crate::live::stream(self.live_sink(), cancel, || tool.decide(step, &self.memory));
-        self.clear_live();
-        decision
+        let Some(named) = self.skills.borrow().named_tool(step) else {
+            return decision;
+        };
+        let runs_named = |p: &Proposal| p.command.split_whitespace().next() == Some(&named);
+        let kept = match &decision {
+            Decision::Propose(proposal) => runs_named(proposal),
+            Decision::Plan { steps, .. } => steps.iter().all(runs_named),
+            _ => false,
+        };
+        if kept {
+            return decision;
+        }
+        let learned = SkillTool {
+            skills: self.skills.clone(),
+        }
+        .decide(step, &self.memory);
+        match learned {
+            Decision::Propose(_) if by == "change files" => decision,
+            learned => learned,
+        }
     }
 
     /// Where a GPT answer shows while it is written: the full-screen frame's live line. The frame
@@ -2466,6 +2504,120 @@ impl<'r> Agent<'r> {
         Ok(())
     }
 
+    /// The commands a program's manual leaves to other manual pages (add-command-pages): gh's
+    /// manual lists group pages (`gh-pr(1)`) that list its commands (`gh-pr-list(1)`), docker's
+    /// says "man docker-run" and the manual index lists every `docker-…` page. The man
+    /// commands are shown as one list and approved with one y; each still passes the check.
+    /// Nothing is asked when the manual points to no such pages.
+    fn command_pages(
+        &mut self,
+        tool: &str,
+        manual: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<crate::manual::Learned> {
+        let none = crate::manual::Learned::default();
+        let (groups, by_name) = crate::manual::command_pages(tool, manual);
+        if groups.is_empty() && !by_name {
+            return Ok(none);
+        }
+        let style = self.style();
+        let home = self.settings.home.clone();
+        let index = format!("man -s 1 -k ^{tool}-");
+        // The manual index only when the manual names pages to look up (docker); gh's group
+        // pages list its commands themselves, and its pages are not in the index.
+        let commands: Vec<String> = by_name
+            .then(|| index.clone())
+            .into_iter()
+            .chain(groups.iter().map(|g| format!("man -P cat {g}")))
+            .filter_map(|c| {
+                check_with(&c, &std::collections::BTreeMap::new(), home.as_deref(), &[])
+                    .ok()
+                    .map(|checked| checked.to_string())
+            })
+            .collect();
+        if commands.is_empty() {
+            return Ok(none);
+        }
+        let mut text = format!(
+            "Its manual leaves its commands to other manual pages. To read {} (not printed), I would run:",
+            if commands.len() == 1 { "it" } else { "them" }
+        );
+        const SHOWN: usize = 8;
+        for (i, command) in commands.iter().take(SHOWN).enumerate() {
+            text.push_str(&format!("\n  {}. {command}", i + 1));
+        }
+        if commands.len() > SHOWN {
+            let rest: Vec<&str> = groups.iter().skip(SHOWN - 1).map(String::as_str).collect();
+            text.push_str(&format!(
+                "\n  … and man -P cat for {} more: {}",
+                commands.len() - SHOWN,
+                rest.join(", ")
+            ));
+        }
+        writeln!(out, "{}", style.say(&text))?;
+        if self.settings.dry_run {
+            writeln!(out, "{}", style.dim("Dry run: not reading them."))?;
+            return Ok(none);
+        }
+        let question = match commands.len() {
+            1 => "Read it? (y/n)".to_string(),
+            n => format!("Read these {n}? (y/n)"),
+        };
+        if !ask_yes(&style, &question, input, out)? {
+            return Ok(none);
+        }
+        self.approved = commands.clone();
+        let mut pages: Vec<(String, String)> = Vec::new();
+        let why = format!("reading the manual pages of {tool}'s commands (not printed)");
+        let mut read = Ok(());
+        let (mut done, mut failed) = (0, 0);
+        if commands.contains(&index) {
+            match self.read_quietly(&index, &why, &[], input, out) {
+                Ok(Read::Text(text)) => {
+                    done += 1;
+                    pages.extend(crate::manual::index_pages(&text))
+                }
+                Ok(_) => failed += 1,
+                Err(e) => read = Err(e),
+            }
+        }
+        for group in &groups {
+            if read.is_err() {
+                break;
+            }
+            // A group whose commands the index already listed needs no reading.
+            let children = format!("{group}-");
+            if pages.iter().any(|(page, _)| page.starts_with(&children)) {
+                continue;
+            }
+            let command = format!("man -P cat {group}");
+            if !commands.contains(&command) {
+                continue;
+            }
+            match self.read_quietly(&command, &why, &[], input, out) {
+                Ok(Read::Text(text)) => {
+                    done += 1;
+                    pages.extend(crate::manual::group_pages(tool, &text))
+                }
+                Ok(_) => failed += 1,
+                Err(e) => read = Err(e),
+            }
+        }
+        // Approvals end with this reading, used or not, even on an error.
+        self.approved.clear();
+        read?;
+        // One line for all of them, in place of one per page.
+        let mut text = format!("Read {done}, found {} commands in them.", pages.len());
+        if failed > 0 {
+            text.push_str(&format!(" {failed} did not work."));
+        }
+        writeln!(out, "{}", style.dim(&style.output(&text)))?;
+        let mut known: Vec<String> = pages.iter().map(|(page, _)| page.clone()).collect();
+        known.extend(groups);
+        Ok(crate::manual::learn_from_pages(tool, &pages, &known))
+    }
+
     /// `learn all the commands on this device` (add-device-knowledge): run `man -s 1,8 -k .`
     /// (checked, shown, needs y; not printed), keep the programs that are installed, and save
     /// what each is for in the device list.
@@ -2537,25 +2689,36 @@ impl<'r> Agent<'r> {
                 return Ok(Read::Failed);
             }
         };
-        let (label, args) = tool_view(&checked);
-        writeln!(out, "{}", style.tool_call(label, &args, why))?;
-        if self.settings.dry_run {
-            writeln!(
+        // Approved with a list shown just before (a program's command pages, one y): already
+        // shown there, so it runs without a line of its own; the caller says how it went.
+        let listed = self
+            .approved
+            .iter()
+            .position(|c| *c == checked.to_string())
+            .filter(|_| !self.settings.dry_run);
+        if let Some(i) = listed {
+            self.approved.remove(i);
+        } else {
+            let (label, args) = tool_view(&checked);
+            writeln!(out, "{}", style.tool_call(label, &args, why))?;
+            if self.settings.dry_run {
+                writeln!(
+                    out,
+                    "{}",
+                    style.dim(&style.output("Dry run: not running it."))
+                )?;
+                return Ok(Read::Declined);
+            }
+            if !self.permission(
+                &format!("{label} command"),
+                &checked.to_string(),
+                Some(why),
+                input,
                 out,
-                "{}",
-                style.dim(&style.output("Dry run: not running it."))
-            )?;
-            return Ok(Read::Declined);
-        }
-        if !self.permission(
-            &format!("{label} command"),
-            &checked.to_string(),
-            Some(why),
-            input,
-            out,
-        )? {
-            writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
-            return Ok(Read::Declined);
+            )? {
+                writeln!(out, "{}", style.dim(&style.output("Skipped.")))?;
+                return Ok(Read::Declined);
+            }
         }
         let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
         let result = self.runner.run(&checked, &self.cwd, timeout);
@@ -2616,6 +2779,27 @@ impl<'r> Agent<'r> {
             ),
             Read::Failed => (0, found(crate::manual::Learned::default())),
         };
+        // Its commands' own manual pages (add-command-pages): gh's group pages, docker's
+        // pages in the manual index. Shown as one list, one y.
+        if let Read::Text(text) = &manual {
+            let more = self.command_pages(tool, text, input, out)?;
+            if !more.forms.is_empty() || !more.skipped.is_empty() {
+                // A group (`gh pr`, which only prints its help) gives way to its commands.
+                let deeper: Vec<String> = more
+                    .forms
+                    .iter()
+                    .map(|f| crate::manual::command(tool, f))
+                    .collect();
+                learned.forms.retain(|f| {
+                    let group = format!("{} ", crate::manual::command(tool, f));
+                    !deeper.iter().any(|d| d.starts_with(&group))
+                });
+                learned.forms.extend(more.forms);
+                learned.skipped.extend(more.skipped);
+                learned.left_flags.extend(more.left_flags);
+                (learned, forms) = found(learned);
+            }
+        }
         // No manual, or nothing in it: the program's own `--help` (add-help-learning), which
         // every program made with Rust's clap has. It runs the program, so it is shown and
         // needs y; it passes the check only as exactly `<tool> --help`, for a learnable program.
@@ -2715,7 +2899,58 @@ impl<'r> Agent<'r> {
             Err(e) => format!("Learned {commands} {tool} commands for this session, but {e}."),
         };
         writeln!(out, "{}", style.say(&text))?;
+        self.forget_left_out(tool, &learned, &forms, input, out)?;
         Ok(forms.len())
+    }
+
+    /// After learning `tool` again: the forms saved before that this reading leaves out (the
+    /// rules for what is safe to learn got stricter: tmux `display-popup` runs a shell command)
+    /// are listed, and forgotten after a y. skills.txt does not say who added a form, so one the
+    /// owner taught by hand with such a command is listed too: n keeps them all.
+    fn forget_left_out(
+        &mut self,
+        tool: &str,
+        learned: &crate::manual::Learned,
+        forms: &[(String, String)],
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
+        let offered: Vec<String> = forms.iter().map(|(_, c)| c.clone()).collect();
+        let stale =
+            self.skills
+                .borrow()
+                .left_out(tool, &learned.skipped, &learned.left_flags, &offered);
+        if stale.is_empty() {
+            return Ok(());
+        }
+        let style = self.style();
+        let list: Vec<String> = stale
+            .iter()
+            .map(|(phrase, command)| format!("{phrase} → {command}"))
+            .collect();
+        let text = format!(
+            "{} saved {tool} form{} use{} what I now leave out (it ends, deletes or changes things, or runs other programs). If you taught one yourself, answer n to keep {}.",
+            stale.len(),
+            if stale.len() == 1 { "" } else { "s" },
+            if stale.len() == 1 { "s" } else { "" },
+            if stale.len() == 1 { "it" } else { "them" }
+        );
+        writeln!(out, "{}", style.say(&text))?;
+        writeln!(out, "{}", style.output(&list.join("\n")))?;
+        let question = format!(
+            "Forget {}? (y/n)",
+            if stale.len() == 1 { "it" } else { "them" }
+        );
+        if !ask_yes(&style, &question, input, out)? {
+            writeln!(out, "{}", style.dim(&style.output("Kept.")))?;
+            return Ok(());
+        }
+        let text = match self.skills.borrow_mut().remove_forms(tool, &stale) {
+            Ok(()) => format!("Forgot {}.", list.len()),
+            Err(e) => format!("Forgot them for this session, but {e}."),
+        };
+        writeln!(out, "{}", style.dim(&style.output(&text)))?;
+        Ok(())
     }
 
     /// Was exactly this command approved with the list it was shown in (one y for a program's
@@ -4940,5 +5175,65 @@ mod tests {
         // Each step was shown and confirmed on its own.
         assert_eq!(ran, ["df -h", "pwd"]);
         assert_eq!(text.matches("Run this?").count(), 2, "{text}");
+    }
+
+    /// A request that names a learned tool never gets another program from the model
+    /// (improve-learned-tool-use: "compress notes.txt with gzip" → `ping -c 4 notes.txt`).
+    #[test]
+    fn test_named_learned_tool_is_kept() {
+        let mut fake = model();
+        fake.0.insert(
+            "compress notes.txt with gzip".into(),
+            prediction("ping_host", 0.9, Some("ping -c 4 notes.txt"), &[], None),
+        );
+        fake.0.insert(
+            "gzip version".into(),
+            prediction("ping_host", 0.9, Some("ping -c 4 gzip"), &[], None),
+        );
+        let runner = RecordingRunner::default();
+        let mut agent = Agent::new(Box::new(fake), &runner, settings(false));
+        {
+            let mut skills = agent.skills.borrow_mut();
+            skills.start("gzip").unwrap();
+            skills.add_form("gzip", "gzip version", "gzip -V").unwrap();
+        }
+        let mut out = Vec::new();
+        agent
+            .handle(
+                "compress notes.txt with gzip",
+                &mut "n\n".as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("ping"), "{text}");
+        assert!(text.contains("I learned only 1 gzip command"), "{text}");
+        // A learned phrase is still proposed (and needs y).
+        let mut out = Vec::new();
+        agent
+            .handle("gzip version", &mut "n\n".as_bytes(), &mut out)
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("● Shell(gzip -V)"), "{text}");
+        // Not "I don't delete or format anything" for a learned tool that formats numbers.
+        {
+            let mut skills = agent.skills.borrow_mut();
+            skills.start("numfmt").unwrap();
+            skills
+                .add_form("numfmt", "numfmt version", "numfmt --version")
+                .unwrap();
+        }
+        let mut out = Vec::new();
+        agent
+            .handle(
+                "format 1048576 as human readable with numfmt",
+                &mut "".as_bytes(),
+                &mut out,
+            )
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("I don't delete or format"), "{text}");
+        assert!(text.contains("I learned only 1 numfmt command"), "{text}");
+        assert!(runner.ran.borrow().is_empty());
     }
 }

@@ -950,6 +950,15 @@ fn check_man(args: &[&str]) -> Result<(), Refusal> {
         ["-P", "cat", name] if dataset::learned::is_tool_name(name) => Ok(()),
         // Every manual's one-line description, from man's own index (add-device-knowledge).
         ["-s", "1,8", "-k", "."] => Ok(()),
+        // The manual pages of one program's commands (add-command-pages): `^docker-`.
+        ["-s", "1", "-k", pattern]
+            if pattern
+                .strip_prefix('^')
+                .and_then(|p| p.strip_suffix('-'))
+                .is_some_and(dataset::learned::is_tool_name) =>
+        {
+            Ok(())
+        }
         _ => Err(Refusal(
             "man may only show one program's manual as plain text (man -P cat <program>)"
                 .to_string(),
@@ -981,6 +990,23 @@ pub fn check(
 /// `check`, where `learned` holds the forms the owner taught for learned tools (add-learn-tool,
 /// skills.rs). A program that is not on the allowlist passes step 3 only when the command is
 /// exactly one of those forms and the program can be learned; every other step still applies.
+/// Why `value` cannot be the value `name` names, for the kinds with a shape: `count` (and
+/// `count2` …) is a number, `url` an http(s) address with no spaces.
+fn value_shape_problem(name: &str, value: &str) -> Option<String> {
+    if name.starts_with("count") && name[5..].chars().all(|c| c.is_ascii_digit()) {
+        let digits =
+            !value.is_empty() && value.len() <= 9 && value.chars().all(|c| c.is_ascii_digit());
+        return (!digits).then(|| format!("the {name} \"{value}\" is not a number"));
+    }
+    if name == "url" {
+        let lower = value.to_ascii_lowercase();
+        let web = (lower.starts_with("https://") || lower.starts_with("http://"))
+            && !value.chars().any(char::is_whitespace);
+        return (!web).then(|| format!("the url \"{value}\" is not an http(s) web address"));
+    }
+    None
+}
+
 pub fn check_with(
     command: &str,
     slots: &BTreeMap<String, String>,
@@ -1061,6 +1087,15 @@ pub fn check_with(
         return Err(Refusal(format!(
             "the {name} \"{value}\" starts with `-`, so the program would read it as an option"
         )));
+    }
+    // 5b. A value of a kind with a shape must have it (add-value-learning): a number is
+    // digits, a web address is one http(s) URL. Learned forms take `{count}` and `{url}`
+    // values from the request; nothing else (a file name, an option) may stand in for them.
+    if let Some(why) = slots
+        .iter()
+        .find_map(|(name, value)| value_shape_problem(name, value))
+    {
+        return Err(Refusal(why));
     }
     // 6. Expand ~ in the arguments.
     // 7. Turn the in-argument space marker back into spaces (after splitting, so each quoted
@@ -1732,5 +1767,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Values with a shape (add-value-learning): numbers are digits, URLs are http(s).
+    #[test]
+    fn test_value_shapes() {
+        let forms = vec![
+            "shuf -n {count} {file}".to_string(),
+            "curl {url}".to_string(),
+        ];
+        let ok = |command: &str, pairs: &[(&str, &str)]| {
+            check_with(command, &slots(pairs), None, &forms).is_ok()
+        };
+        assert!(ok(
+            "shuf -n 3 notes.txt",
+            &[("count", "3"), ("file", "notes.txt")]
+        ));
+        assert!(!ok(
+            "shuf -n notes.txt notes.txt",
+            &[("count", "notes.txt"), ("file", "notes.txt")]
+        ));
+        assert!(ok(
+            "curl https://example.com",
+            &[("url", "https://example.com")]
+        ));
+        assert!(!ok(
+            "curl file:///etc/passwd",
+            &[("url", "file:///etc/passwd")]
+        ));
+        assert!(!ok("curl example.com", &[("url", "example.com")]));
     }
 }

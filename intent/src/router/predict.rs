@@ -116,6 +116,26 @@ pub fn decode(
     }
 }
 
+/// The intent probabilities kept to the intents whose command runs `program` (the others set to
+/// 0), for a request that names the program ("count the words in notes.txt with wc"): None when
+/// no intent runs it. The router's best intent for "with wc" may be another program's
+/// (`grep -c`); the best of wc's own is what the user asked for.
+pub fn only_program(
+    intent_probs: &[f32],
+    templates: &[Option<Template>],
+    program: &str,
+) -> Option<Vec<f32>> {
+    let masked: Vec<f32> = intent_probs
+        .iter()
+        .zip(templates)
+        .map(|(&p, t)| match t {
+            Some(t) if t.program() == program => p,
+            _ => 0.0,
+        })
+        .collect();
+    masked.iter().any(|&p| p > 0.0).then_some(masked)
+}
+
 /// Parse the command template for each intent, in label order.
 fn templates_for(meta: &Meta) -> Result<Vec<Option<Template>>, String> {
     meta.labels
@@ -186,10 +206,28 @@ impl Predictor {
     }
 
     pub fn predict(&self, text: &str, threshold: f32) -> Prediction {
+        self.predict_with(text, threshold, None)
+            .expect("an unrestricted prediction always has an answer")
+    }
+
+    /// `predict`, among the intents whose command runs `program` only (`only_program`): the
+    /// command the router would write with that program, if it has one. The user named the
+    /// program, so no confidence threshold applies; every required value must still be found.
+    pub fn predict_for(&self, text: &str, program: &str) -> Option<Prediction> {
+        self.predict_with(text, 0.0, Some(program))
+            .filter(|p| p.command.is_some())
+    }
+
+    fn predict_with(
+        &self,
+        text: &str,
+        threshold: f32,
+        program: Option<&str>,
+    ) -> Option<Prediction> {
         let mut tokens = tokenize(text);
         tokens.truncate(MAX_TOKENS);
         if tokens.is_empty() {
-            return Prediction {
+            return Some(Prediction {
                 tokens,
                 tags: Vec::new(),
                 intent: UNKNOWN.to_string(),
@@ -198,7 +236,7 @@ impl Predictor {
                 slots: BTreeMap::new(),
                 command: None,
                 reason: Some("empty request".to_string()),
-            };
+            });
         }
         let ids: Vec<i64> = self
             .meta
@@ -226,14 +264,18 @@ impl Predictor {
         let n_tags = self.meta.labels.tags.len();
         let flat: Vec<f32> = softmax(slot_logits, 2).into_data().iter::<f32>().collect();
         let tag_probs: Vec<Vec<f32>> = flat.chunks(n_tags).map(|c| c.to_vec()).collect();
-        decode(
+        let intent_probs = match program {
+            Some(program) => only_program(&intent_probs, &self.templates, program)?,
+            None => intent_probs,
+        };
+        Some(decode(
             tokens,
             &intent_probs,
             &tag_probs,
             &self.meta.labels,
             &self.templates,
             threshold,
-        )
+        ))
     }
 }
 
@@ -395,5 +437,23 @@ mod tests {
         assert_eq!(p.intent, "unknown");
         assert_eq!(p.command, None);
         assert!(p.reason.unwrap().contains("not supported"));
+    }
+
+    /// Kept to one program's intents: the best of them wins, whatever the others scored.
+    #[test]
+    fn test_only_program() {
+        let probs = [0.7, 0.2, 0.1];
+        let masked = only_program(&probs, &templates(), "cat").unwrap();
+        assert_eq!(masked, [0.0, 0.2, 0.0]);
+        let p = decode(
+            toks("show notes.txt"),
+            &masked,
+            &[vec![1.0, 0.0, 0.0], vec![0.0, 0.0, 1.0]],
+            &labels(),
+            &templates(),
+            0.0,
+        );
+        assert_eq!(p.command.as_deref(), Some("cat notes.txt"));
+        assert!(only_program(&probs, &templates(), "wc").is_none());
     }
 }

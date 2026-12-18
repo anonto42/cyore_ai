@@ -42,6 +42,9 @@ pub struct Learned {
     /// Subcommands not offered because they end, delete or change things, or run other code
     /// (`RISKY`). The owner can still teach them by hand.
     pub skipped: Vec<String>,
+    /// The options left out as risky, by every name (`-O` and `--remote-name`): a form saved
+    /// under either name is no longer offered (see `SkillStore::left_out`).
+    pub left_flags: Vec<String>,
 }
 
 /// At most this many forms are offered from one manual, so a huge manual stays reviewable.
@@ -111,6 +114,13 @@ const RISKY: &[&str] = &[
     "revert",
     "rebase",
     "merge",
+    // systemd's `loginctl terminate-session`, `flush-devices`, `activate`, `unlock-session`.
+    "terminate",
+    "flush",
+    "activate",
+    "unlock",
+    // docker's `swarm ca`: "Display and rotate the root CA".
+    "rotate",
 ];
 
 /// The indent of entries in a manual rendered by `man` for a terminal.
@@ -123,8 +133,16 @@ pub fn learn_from(tool: &str, manual: &str) -> Learned {
     let lines: Vec<&str> = text.lines().collect();
     let mut learned = Learned::default();
     let mut seen = std::collections::BTreeSet::new();
+    // Inside a COMMANDS section (systemd's `hostnamectl`, `loginctl`), a bare name is a
+    // command: `status`, `list-sessions [ID...]` (improve-learned-tool-use).
+    let mut in_commands = false;
     for (i, line) in lines.iter().enumerate() {
-        let Some(sub) = entry(tool, line) else {
+        if indent(line) == 0 && !line.trim().is_empty() {
+            in_commands = line.split_whitespace().any(|w| w == "COMMANDS");
+        }
+        let command = in_commands && command_entry(tool, line).is_some();
+        let Some(sub) = entry(tool, line).or_else(|| command.then(|| command_entry(tool, line))?)
+        else {
             continue;
         };
         // An entry is followed by its description, indented further.
@@ -138,14 +156,14 @@ pub fn learn_from(tool: &str, manual: &str) -> Learned {
         // command's description (tmux's copy-mode `copy-line`, the layout `even-horizontal`),
         // unless it is a page of its own (`git-add(1)`).
         let page = line.trim_end().ends_with(')');
-        if !page && !has_flags(line) && alias.is_none() {
+        if !page && !has_flags(line) && alias.is_none() && !command {
             continue;
         }
         let summary = summary_of(&rest, depth(line));
         if summary.is_empty() || !seen.insert(sub.clone()) {
             continue;
         }
-        if is_risky(&sub) {
+        if is_risky(&sub) || runs_something(&summary) || about_secrets(&sub) {
             learned.skipped.push(sub);
         } else if learned.forms.len() < MAX_FORMS {
             let synopsis = synopsis_lines(line, &rest);
@@ -208,6 +226,7 @@ pub fn learn_from(tool: &str, manual: &str) -> Learned {
         }
     }
     learn_options(tool, &lines, &mut learned);
+    plain_forms(tool, &lines, &mut learned);
     learned
 }
 
@@ -236,9 +255,12 @@ enum Takes {
 /// The name Cyore gives a value a SYNOPSIS names (`FILE`, `PATTERNS`, `filter`), or `Err(true)`
 /// for a command to run, `Err(false)` for a value it has no name for.
 fn value_name(word: &str) -> Result<&'static str, bool> {
+    // `FILE1`, `FILE2`: a numbered name is the name (the caller numbers the second one).
     let word = word
         .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .to_string();
     let singular = word
         .strip_suffix('s')
         .filter(|w| w.len() > 2)
@@ -249,12 +271,23 @@ fn value_name(word: &str) -> Result<&'static str, bool> {
     let code = [
         "command", "cmd", "script", "program", "prog", "code", "eval",
     ];
-    if (code.iter().any(|c| word.contains(c)) && !word.contains("subcommand"))
-        || is(&["utility", "arg", "argument", "args"])
-    {
+    // `ARG` alone is not code: a program that runs one names it (`timeout DURATION COMMAND
+    // [ARG]...`), and shuf's `-e [ARG]...` are lines to shuffle.
+    if (code.iter().any(|c| word.contains(c)) && !word.contains("subcommand")) || is(&["utility"]) {
         return Err(true);
     }
-    if is(&["file", "filename", "path", "input", "infile", "source"]) {
+    // objdump's `objfile`. Only these: "…file" is as often a file to write or apply (zip's
+    // `zipfile`, patch's `originalfile`) or patterns (rg's `PATTERNFILE`).
+    if is(&[
+        "file",
+        "filename",
+        "path",
+        "input",
+        "infile",
+        "source",
+        "objfile",
+        "inputfile",
+    ]) {
         Ok("file")
     } else if is(&["dir", "directory", "folder"]) {
         Ok("dir")
@@ -266,6 +299,24 @@ fn value_name(word: &str) -> Result<&'static str, bool> {
         Ok("host")
     } else if is(&["pid", "process"]) {
         Ok("process")
+    } else if is(&["url", "uri"]) {
+        // One web address; the safety check accepts only http(s) (add-value-learning).
+        Ok("url")
+    } else if is(&[
+        "num",
+        "number",
+        "n",
+        "count",
+        "integer",
+        "int",
+        "first",
+        "last",
+        "increment",
+        // fold's and fmt's `WIDTH` (not `COLUMNS`: column and htop name columns with it).
+        "width",
+    ]) {
+        // A number; the safety check accepts only digits (add-value-learning).
+        Ok("count")
     } else {
         Err(false)
     }
@@ -274,14 +325,22 @@ fn value_name(word: &str) -> Result<&'static str, bool> {
 /// Read the SYNOPSIS: the first form of the program whose values all have names. A program
 /// that takes a command in any form gets `Command`.
 fn synopsis_of(tool: &str, lines: &[&str]) -> Takes {
+    synopsis_forms(tool, lines).0
+}
+
+/// `synopsis_of`, and the values of every form whose values all have names (`seq LAST`,
+/// `seq FIRST LAST`): the program's own forms (`plain_forms`).
+fn synopsis_forms(tool: &str, lines: &[&str]) -> (Takes, Vec<Vec<&'static str>>) {
+    let mut all: Vec<Vec<&'static str>> = Vec::new();
     let Some(start) = lines.iter().position(|l| l.trim() == "SYNOPSIS") else {
-        return Takes::Unknown;
+        return (Takes::Unknown, all);
     };
     // Each form starts with the program's name; a long one continues on the next lines, until
     // a blank line. A sentence that starts with the name ("jq can transform JSON …") is not a
     // form: a form has at most 3 plain words outside brackets.
     let mut forms: Vec<String> = Vec::new();
     let mut open = false;
+    let mut form_indent = 0;
     for line in lines[start + 1..]
         .iter()
         .take_while(|l| l.trim().is_empty() || l.starts_with(' '))
@@ -292,6 +351,17 @@ fn synopsis_of(tool: &str, lines: &[&str]) -> Takes {
         } else if text.split_whitespace().next() == Some(tool) {
             forms.push(text);
             open = true;
+            form_indent = indent(line);
+        } else if indent(line) <= form_indent
+            && text.split_whitespace().next().is_some_and(|w| {
+                w.chars().any(|c| c.is_ascii_lowercase())
+                    && w.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            })
+        {
+            // Another program's form (`traceroute6 [options]` under traceroute's). tree's own
+            // continues at the same indent, with `[…]` and `file[=]file]`.
+            open = false;
         } else if open && let Some(last) = forms.last_mut() {
             last.push(' ');
             last.push_str(&text);
@@ -312,6 +382,15 @@ fn synopsis_of(tool: &str, lines: &[&str]) -> Takes {
     };
     forms.retain(|form| plain_words(form) <= 3);
     let mut best = Takes::Unknown;
+    // A form that starts with a required option is that mode's: tar's `tar -c [-f ARCHIVE]
+    // [FILE...]` gives files to `-c`, not to every option (add-value-learning: tar learned
+    // `tar -x {file}` from it); shuf's `shuf -e [ARG]...` are lines, not files.
+    forms.retain(|form| {
+        !form
+            .split_whitespace()
+            .nth(1)
+            .is_some_and(|w| w.starts_with('-') && w.len() > 1)
+    });
     for form in &forms {
         // Top-level groups: `[-c shell-command]`, `[FILE...]`, `PATTERNS`.
         let mut groups: Vec<String> = Vec::new();
@@ -329,6 +408,7 @@ fn synopsis_of(tool: &str, lines: &[&str]) -> Takes {
         }
         let mut values: Vec<&'static str> = Vec::new();
         let mut usable = true;
+        let mut repeated = false;
         // An optional value without a name (`[options / URLs]`): flags alone would not do
         // what the program is for.
         let mut unnamed = false;
@@ -348,24 +428,385 @@ fn synopsis_of(tool: &str, lines: &[&str]) -> Takes {
                 continue;
             }
             match value_name(first) {
+                // Numbers are numbered: `seq FIRST LAST` → `{count} {count2}`.
+                Ok("count") => {
+                    let n = values.iter().filter(|v| v.starts_with("count")).count();
+                    match n {
+                        0 => values.push("count"),
+                        1 => values.push("count2"),
+                        2 => values.push("count3"),
+                        _ => usable = false,
+                    }
+                }
+                // `comm FILE1 FILE2`: the second file is `file2`.
+                Ok("file") if values.contains(&"file") && !values.contains(&"file2") => {
+                    values.push("file2");
+                }
                 Ok(name) => {
                     if !values.contains(&name) {
                         values.push(name);
                     }
+                    // `[FILE]...`: one file or several (paste's "merge a.txt and b.txt").
+                    if name == "file" && group.ends_with("...") {
+                        repeated = true;
+                    }
+                    // `diff [OPTION]... FILES`: a required plural with no `...` is two files
+                    // (improve-learned-tool-use: `diff -q {file}` could never work).
+                    if name == "file" && !optional && first == "FILES" {
+                        values.push("file2");
+                    }
                 }
-                Err(true) => return Takes::Command,
+                Err(true) => return (Takes::Command, Vec::new()),
                 Err(false) if optional => unnamed = true,
                 Err(false) => usable = false,
             }
         }
-        if usable && values.is_empty() && unnamed {
+        // … unless the program only prints: journalctl's `[MATCHES...]`, lsof's `[names]`.
+        if usable && values.is_empty() && unnamed && !prints_only(lines) {
             usable = false;
+        }
+        if usable && !values.is_empty() && !all.contains(&values) {
+            all.push(values.clone());
+        }
+        if usable && repeated && values == ["file"] {
+            let two = vec!["file", "file2"];
+            if !all.contains(&two) {
+                all.push(two);
+            }
         }
         if usable && best == Takes::Unknown {
             best = Takes::Values(values);
         }
     }
-    best
+    (best, all)
+}
+
+/// The other manual pages a program's manual points to for its commands (add-command-pages):
+/// group pages listed as entries (gh's `gh-pr(1)`, `gh-issue(1)`), and whether the manual names
+/// pages to look up by name ("see man docker-run"), which the manual index lists
+/// (`man -s 1 -k ^docker-`).
+pub fn command_pages(tool: &str, manual: &str) -> (Vec<String>, bool) {
+    let prefix = format!("{tool}-");
+    let mut groups = Vec::new();
+    for line in manual.lines() {
+        if indent(line) != ENTRY_INDENT {
+            continue;
+        }
+        let Some(name) = line.trim().strip_suffix("(1)") else {
+            continue;
+        };
+        if name.strip_prefix(&prefix).is_some_and(is_name) && !groups.contains(&name.to_string()) {
+            groups.push(name.to_string());
+        }
+    }
+    let by_name = manual.contains(&format!("man {prefix}"));
+    (groups, by_name)
+}
+
+/// Commands from other manual pages (add-command-pages): `pages` are (page, description)
+/// pairs, from the manual index (`docker-ps (1) - List containers`) or a group page (gh's
+/// `gh-pr-list(1)` entry, "List pull requests in a repository"); `known` is every page name
+/// seen, to tell groups from commands with a hyphen (`gh-repo-set-default` is `gh repo
+/// set-default`: `gh-repo` is a page, `gh-repo-set` is not). Only commands whose description
+/// starts with a reading verb are offered ("List containers", "Show status", "View an
+/// issue"); those that create, change, delete, run, log in … are left out: a word list could
+/// never name them all.
+pub fn learn_from_pages(tool: &str, pages: &[(String, String)], known: &[String]) -> Learned {
+    let mut learned = Learned::default();
+    let prefix = format!("{tool}-");
+    for (page, description) in pages {
+        let Some(rest) = page.strip_prefix(&prefix) else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.split('-').collect();
+        if parts.iter().any(|p| !is_name(p)) {
+            continue;
+        }
+        // A hyphen is a space where what comes before it is a page of its own (a group).
+        let mut words: Vec<String> = Vec::new();
+        let mut start = 0;
+        for k in 1..parts.len() {
+            if known.contains(&format!("{prefix}{}", parts[..k].join("-"))) {
+                words.push(parts[start..k].join("-"));
+                start = k;
+            }
+        }
+        words.push(parts[start..].join("-"));
+        let args = words.join(" ");
+        if learned.forms.iter().any(|f| f.args == args) {
+            continue;
+        }
+        let first = description
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        // "View or set the default repository", "Display and rotate the root CA": every verb
+        // must read.
+        let lower = description.to_ascii_lowercase();
+        let verbs: Vec<&str> = lower
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphabetic()))
+            .collect();
+        let also = matches!(verbs.get(1), Some(&"and") | Some(&"or"))
+            && !verbs.get(2).is_some_and(|v| READS.contains(v));
+        if about_secrets(&args)
+            || also
+            || words.iter().any(|w| is_risky(w))
+            || !READS.contains(&first.as_str())
+        {
+            learned.skipped.push(args);
+            continue;
+        }
+        if learned.forms.len() >= MAX_FORMS {
+            break;
+        }
+        learned.forms.push(Found {
+            sub: args.clone(),
+            words: args.replace('-', " "),
+            args,
+            alias: None,
+            summary: summary_of(&[description.as_str()], 0),
+        });
+    }
+    learned
+}
+
+/// A command about secrets (gh's `auth token`, `secret`, `ssh-key`): left out, since what Cyore
+/// runs is shown, kept in its history and may reach its model.
+fn about_secrets(command: &str) -> bool {
+    command
+        .split([' ', '-'])
+        .any(|w| ["token", "secret", "password", "credential", "key"].contains(&w))
+}
+
+/// How the description of a command that only reads starts (add-command-pages).
+const READS: &[&str] = &[
+    "list", "lists", "show", "shows", "view", "views", "display", "displays", "print", "prints",
+    "inspect", "search", "return", "returns", "fetch", "get", "status",
+];
+
+/// The (page, description) pairs of the manual index's lines (`man -s 1 -k ^docker-`):
+/// `docker-ps (1)          - List containers`.
+pub fn index_pages(index: &str) -> Vec<(String, String)> {
+    index
+        .lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once(" (")?;
+            let (_, description) = rest.split_once(" - ")?;
+            Some((name.trim().to_string(), description.trim().to_string()))
+        })
+        .collect()
+}
+
+/// The (page, description) pairs a group page lists (gh's `gh-pr` page: `gh-pr-list(1)`, then
+/// "List pull requests in a repository" on the next line).
+pub fn group_pages(tool: &str, page: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = page.lines().collect();
+    let prefix = format!("{tool}-");
+    let mut found = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if indent(line) != ENTRY_INDENT {
+            continue;
+        }
+        let Some(name) = line.trim().strip_suffix("(1)") else {
+            continue;
+        };
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let description = lines[i + 1..]
+            .iter()
+            .find(|l| !l.trim().is_empty())
+            .filter(|l| indent(l) > ENTRY_INDENT)
+            .map_or("", |l| l.trim());
+        found.push((name.to_string(), description.to_string()));
+    }
+    found
+}
+
+/// Words in a NAME line that say a program only reads and prints (add-value-learning): its own
+/// form (`base64 {file}`) is offered only then.
+const SAFE_ACTIONS: &[&str] = &[
+    "print",
+    "prints",
+    "display",
+    "displays",
+    "show",
+    "shows",
+    "list",
+    "lists",
+    "output",
+    "outputs",
+    "report",
+    "reports",
+    "search",
+    "searches",
+    "count",
+    "counts",
+    "compare",
+    "compares",
+    "generate",
+    "generates",
+    "transfer",
+    "concatenate",
+    "calculate",
+    "lookup",
+    "query",
+];
+
+/// Words in a NAME line that say a program changes things: no own form, whatever else it says
+/// ("Compress or decompress .xz files", "write to standard output and files").
+const RISKY_ACTIONS: &[&str] = &[
+    "compress",
+    "decompress",
+    "uncompress",
+    "remove",
+    "removes",
+    "delete",
+    "deletes",
+    "write",
+    "writes",
+    "modify",
+    "modifies",
+    "change",
+    "changes",
+    "create",
+    "creates",
+    "copy",
+    "copies",
+    "move",
+    "moves",
+    "rename",
+    "install",
+    "kill",
+    "shrink",
+    "extend",
+    "split",
+    "overwrite",
+    "truncate",
+    "link",
+    "set",
+    "sets",
+    "update",
+    "updates",
+    "send",
+    "sends",
+    "upload",
+    "edit",
+    "edits",
+    "encrypt",
+    "sign",
+    "run",
+    "runs",
+    "execute",
+    "executes",
+    "mount",
+    "format",
+    "wipe",
+    "shred",
+    "download",
+    "downloader",
+    "translate",
+];
+
+/// The program's own forms (add-value-learning): what it does with its values and no option,
+/// for each SYNOPSIS form whose values all have names (`base64 {file}`, `curl {url}`,
+/// `seq {count} {count2}`), phrased with the NAME line's words ("base64 encode decode data
+/// {file}"). Only for a program whose NAME line says it prints or shows (`SAFE_ACTIONS`) and
+/// nothing that changes things (`RISKY_ACTIONS`): xz's own form would compress and delete.
+/// Whether a program only prints what it finds (add-value-learning): its NAME line says it
+/// prints, shows or lists, or else its description's first sentence does ("Print the prime
+/// factors …", factor; "Write a random permutation … to standard output", shuf); neither says
+/// it compresses, deletes, writes (other than to standard output) or changes anything.
+fn prints_only(lines: &[&str]) -> bool {
+    let words = name_words(lines);
+    let risky = |words: &[String]| words.iter().any(|w| RISKY_ACTIONS.contains(&w.as_str()));
+    if risky(&words) {
+        return false;
+    }
+    if words.iter().any(|w| SAFE_ACTIONS.contains(&w.as_str())) {
+        return true;
+    }
+    let Some(start) = lines.iter().position(|l| l.trim() == "DESCRIPTION") else {
+        return false;
+    };
+    let mut sentence = String::new();
+    for line in lines[start + 1..].iter().map(|l| l.trim()) {
+        if line.is_empty() && !sentence.is_empty() {
+            break;
+        }
+        sentence.push(' ');
+        sentence.push_str(line);
+        if line.contains(". ") || line.ends_with('.') {
+            break;
+        }
+    }
+    let first = sentence
+        .trim()
+        .split(". ")
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut said: Vec<String> = first
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    // "Write … to standard output" only prints.
+    let to_stdout = first.contains("to standard output");
+    if to_stdout {
+        said.retain(|w| w != "write" && w != "writes");
+    }
+    // "Print the prime factors …"; or anything that goes to standard output ("The rev utility
+    // copies the specified files to standard output").
+    let verb = said.first().map(String::as_str).unwrap_or("");
+    !risky(&said) && (SAFE_ACTIONS.contains(&verb) || to_stdout)
+}
+
+fn plain_forms(tool: &str, lines: &[&str], learned: &mut Learned) {
+    let words = name_words(lines);
+    if !prints_only(lines) {
+        return;
+    }
+    const SMALL: &[&str] = &[
+        "a", "an", "the", "and", "or", "of", "to", "from", "in", "on", "for", "with", "by", "its",
+        "it", "standard",
+    ];
+    let phrase: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| *w != tool && !SMALL.contains(w))
+        .take(4)
+        .collect();
+    if phrase.is_empty() {
+        return;
+    }
+    let summary = words.join(" ");
+    for values in synopsis_forms(tool, lines).1 {
+        if values.len() > 3 || learned.forms.len() >= MAX_FORMS {
+            continue;
+        }
+        let placeholders: Vec<String> = values.iter().map(|v| format!("{{{v}}}")).collect();
+        let mut place_words = placeholders.clone();
+        if values.last() == Some(&"file2") {
+            // "paste merge lines of files a.txt and b.txt".
+            place_words.insert(place_words.len() - 1, "and".to_string());
+        } else if place_words.len() > 1 && matches!(values.last(), Some(&"file") | Some(&"dir")) {
+            place_words.insert(place_words.len() - 1, "in".to_string());
+        }
+        let args = placeholders.join(" ");
+        if learned.forms.iter().any(|f| f.args == args) {
+            continue;
+        }
+        learned.forms.push(Found {
+            sub: String::new(),
+            words: format!("{} {}", phrase.join(" "), place_words.join(" ")),
+            args,
+            alias: None,
+            summary: summary.clone(),
+        });
+    }
 }
 
 /// Words in an option's name that make it risky to offer: it deletes, changes files in place,
@@ -406,10 +847,43 @@ const RISKY_OPTION: &[&str] = &[
     "follow",
     "load",
     "source",
+    // Compressing or decompressing replaces the file with another (`xz -z notes.txt` leaves
+    // only notes.txt.xz): improve-learned-tool-use.
+    "compress",
+    "decompress",
+    "uncompress",
+    // curl's `--remote-name`, `--remote-header-name`, `--remote-name-all`, `--remote-time`:
+    // they save the download as a local file (add-value-learning).
+    "remote",
+    // Making or adding to files and folders (curl's `--create-dirs`, `--append`).
+    "create",
+    "append",
+    // Sending the user's credentials: curl's `--netrc` (the logins in ~/.netrc),
+    // `--location-trusted` (the password to every redirected host), and the system login used
+    // by `--negotiate`, `--ntlm-wb` and `--socks5-gssapi`.
+    "netrc",
+    "trusted",
+    "negotiate",
+    "ntlm",
+    "gssapi",
+    "kerberos",
+    // Turning off or weakening TLS checks (`--insecure`, `--ssl-allow-beast`).
+    "insecure",
+    "beast",
+    // journalctl's maintenance actions: `--flush`, `--rotate`, `--sync`, `--relinquish-var`,
+    // `--setup-keys` (makes a sealing key; not "keys": jq's `--sort-keys` only sorts).
+    "flush",
+    "rotate",
+    "sync",
+    "relinquish",
+    "setup",
 ];
 
 /// Phrases in an option's description that make it risky to offer.
 const RISKY_SUMMARY: &[&str] = &[
+    "local file",
+    "password",
+    "credential",
     "delete",
     "remove",
     "overwrite",
@@ -446,7 +920,10 @@ fn option_entry(line: &str) -> Option<(Option<String>, Option<String>, bool, Str
         let bare = word.trim_end_matches([',', ':']);
         // A name: the first word, one after `,` or `/`, or one right after another name
         // (`-a --ascii`, gzip's style without commas).
-        let looks_like_name = word.starts_with('-') && word.len() > 1 && !word.starts_with("-[");
+        // `--` alone ends the options (lsof's entry for it): not a name. `-#` (curl's
+        // `--progress-bar`) and `-?` (tar's `--help`) are.
+        let looks_like_name =
+            word.starts_with('-') && word.len() > 1 && bare != "--" && !word.starts_with("-[");
         if looks_like_name && (after_comma || all_names || i == 0 || !value) {
             if bare.contains('=') || bare.contains('[') {
                 value = true;
@@ -510,22 +987,117 @@ fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
                 .copied()
                 .take_while(|l| l.trim().is_empty() || indent(l) > ENTRY_INDENT),
         );
-        entries.push((short, long, value, summary_of(&rest, 0)));
+        // A value without a name (systemd's `-n, --lines=`) is a number when the description
+        // says so: "The argument is a positive integer …".
+        let unnamed = line.trim_end().ends_with('=');
+        let value_kind = value
+            .then(|| option_value(line))
+            .flatten()
+            .or_else(|| (value && unnamed && says_number(&rest.join(" "))).then_some("count"));
+        entries.push((short, long, value, summary_of(&rest, 0), value_kind));
     }
-    offer_options(&synopsis_of(tool, lines), entries, learned);
+    // A program whose own action downloads or uploads (wget, "the network downloader") writes or
+    // sends with every form: only its version and help (add-value-learning).
+    let takes = if name_words(lines)
+        .iter()
+        .any(|w| ["download", "downloader", "downloads", "upload", "uploads"].contains(&w.as_str()))
+    {
+        Takes::Unknown
+    } else {
+        synopsis_of(tool, lines)
+    };
+    offer_options(&takes, entries, learned);
 }
 
-/// One option: (short name, long name, takes a value, its description's first sentence).
-type OptionEntry = (Option<String>, Option<String>, bool, String);
+/// The words of the NAME line's description ("tree - list contents of directories" → `list`,
+/// `contents`, `of`, `directories`), lowercase.
+fn name_words(lines: &[&str]) -> Vec<String> {
+    let Some(name_at) = lines.iter().position(|l| l.trim() == "NAME") else {
+        return Vec::new();
+    };
+    let Some(line) = lines[name_at + 1..].iter().find(|l| !l.trim().is_empty()) else {
+        return Vec::new();
+    };
+    let line = line
+        .trim()
+        .replace(['\u{2010}', '\u{2014}', '\u{2013}'], "-");
+    let Some((_, said)) = line.split_once(" - ") else {
+        return Vec::new();
+    };
+    said.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|w| w.to_ascii_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// One option: (short name, long name, takes a value, its description's first sentence, the
+/// kind of value it takes if Cyore has a name for it: `count`).
+type OptionEntry = (
+    Option<String>,
+    Option<String>,
+    bool,
+    String,
+    Option<&'static str>,
+);
+
+/// The kind of value an option line takes, by its name (`-n, --lines=[-]NUM` → `count`): only
+/// a number (add-value-learning). Other values could be a file to write or a program to run.
+/// Whether an option's description says its value is a number ("The argument is a positive
+/// integer", "takes a number").
+fn says_number(description: &str) -> bool {
+    let text = description
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    [
+        "argument is a positive integer",
+        "argument is an integer",
+        "argument is a number",
+        "takes a number",
+        "takes an integer",
+    ]
+    .iter()
+    .any(|p| text.contains(p))
+}
+
+fn option_value(line: &str) -> Option<&'static str> {
+    let text = line.trim().replace(['\u{2010}', '\u{2212}'], "-");
+    let mut words = text.split_whitespace();
+    let raw = words.find_map(|w| {
+        let w = w.trim_end_matches(',');
+        if w.starts_with('-') {
+            // `--lines=NUM`; an optional value (`--context[=NUM]`) is not taken.
+            w.split_once('=')
+                .filter(|_| !w.contains("[="))
+                .map(|(_, v)| v.to_string())
+        } else {
+            Some(w.to_string())
+        }
+    })?;
+    let clean: String = raw.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    match value_name(&clean) {
+        Ok("count") => Some("count"),
+        _ => None,
+    }
+}
 
 /// Offer each option as a form (see the top of the file), with the values `takes` names.
 fn offer_options(takes: &Takes, entries: Vec<OptionEntry>, learned: &mut Learned) {
     let mut seen: std::collections::BTreeSet<String> =
         learned.forms.iter().map(|f| f.args.clone()).collect();
-    for (short, long, value, summary) in entries {
-        if value {
-            continue; // a value could be a file to write or a program to run
-        }
+    for (short, long, value, summary, value_kind) in entries {
+        // A value could be a file to write or a program to run: only a number is taken, and
+        // only when the program's own values have no number of their own (add-value-learning).
+        let number = match (value, value_kind, takes) {
+            (false, _, _) => false,
+            (true, Some("count"), Takes::Values(values))
+                if !values.iter().any(|v| v.starts_with("count")) =>
+            {
+                true
+            }
+            _ => continue,
+        };
         let flag = short.clone().or_else(|| long.clone()).expect("a name");
         if summary.is_empty() {
             continue;
@@ -536,12 +1108,14 @@ fn offer_options(takes: &Takes, entries: Vec<OptionEntry>, learned: &mut Learned
         // `--version`, `--help`, or a short `-V` that reports the version: no values needed.
         let lower = summary.to_ascii_lowercase();
         let alone = match long_name.as_deref() {
+            _ if number => None,
             Some("version") => Some("version"),
             Some("help") => Some("help"),
             // It must say it prints the version ("Output version information", "Report the
             // tmux version"), not use one (curl's `-0`: "use HTTP version 1.0").
             None if lower.contains("version")
                 && lower
+                    .trim_start_matches("this option ")
                     .split_whitespace()
                     .next()
                     .is_some_and(|w| REPORTS.contains(&w)) =>
@@ -562,15 +1136,30 @@ fn offer_options(takes: &Takes, entries: Vec<OptionEntry>, learned: &mut Learned
                     .is_some_and(|n| n.split('-').any(|p| RISKY_OPTION.contains(&p)));
                 if risky_name || RISKY_SUMMARY.iter().any(|w| lower.contains(w)) {
                     learned.skipped.push(long.clone().unwrap_or(flag.clone()));
+                    learned
+                        .left_flags
+                        .extend(short.iter().chain(long.iter()).cloned());
                     continue;
                 }
                 if name_words.is_empty() {
                     continue;
                 }
-                let placeholders: Vec<String> = values.iter().map(|v| format!("{{{v}}}")).collect();
+                let mut placeholders: Vec<String> =
+                    values.iter().map(|v| format!("{{{v}}}")).collect();
+                // A number option's value comes right after it: `shuf -n {count} {file}`.
+                if number {
+                    placeholders.insert(0, "{count}".to_string());
+                }
+                let kinds: Vec<&str> = if number {
+                    std::iter::once("count")
+                        .chain(values.iter().copied())
+                        .collect()
+                } else {
+                    values.clone()
+                };
                 let mut said = placeholders.clone();
                 // "… {pattern} in {file}": the last place is read as where.
-                if said.len() > 1 && matches!(values.last(), Some(&"file") | Some(&"dir")) {
+                if said.len() > 1 && matches!(kinds.last(), Some(&"file") | Some(&"dir")) {
                     said.insert(said.len() - 1, "in".to_string());
                 }
                 let join = |first: &str, rest: &[String]| {
@@ -695,7 +1284,16 @@ pub fn learn_from_help(tool: &str, help: &str) -> Learned {
         } else {
             description
         };
-        entries.push((short, long, value, summary_of(&[description], 0)));
+        let value_kind = value
+            .then(|| option_value(&format!("       {head}")))
+            .flatten();
+        entries.push((
+            short,
+            long,
+            value,
+            summary_of(&[description], 0),
+            value_kind,
+        ));
     }
     offer_options(&takes, entries, &mut learned);
     learned
@@ -712,7 +1310,8 @@ fn split_description(line: &str) -> (&str, &str) {
 
 /// A description's first words as a phrase, for an option with only a short name: "Show the
 /// tree view." → `show the tree view` (at most 5 plain words, up to a condition, without a
-/// dangling small word: "Follows symbolic links if they …" → `follows symbolic links`).
+/// dangling small word: "Follows symbolic links if they …" → `follows symbolic links`;
+/// without "This option indicates …"; hyphenated words kept: `stay on the current file-system`).
 fn described_words(summary: &str) -> String {
     let mut words: Vec<String> = summary
         .split_whitespace()
@@ -720,7 +1319,13 @@ fn described_words(summary: &str) -> String {
             w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
                 .to_ascii_lowercase()
         })
-        .take_while(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric()))
+        // "This option indicates that only IPv4 …" (dig) is not a phrase: what the option is
+        // called comes after "this option" and a verb that only introduces it.
+        .skip_while(|w| ["this", "option", "flag", "switch"].contains(&w.as_str()))
+        .skip_while(|w| {
+            ["indicates", "specifies", "causes", "tells", "means"].contains(&w.as_str())
+        })
+        .take_while(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         .take_while(|w| !["if", "when", "that", "which", "unless", "instead"].contains(&w.as_str()))
         .take(5)
         .collect();
@@ -759,9 +1364,28 @@ fn entry(tool: &str, line: &str) -> Option<String> {
     }
     // `list-sessions [-F format]`, `start-server`: a name, then nothing or its flags. A word
     // followed by `[on | off]` is an option's value, and one followed by prose is a sentence.
-    let flags_follow = rest.starts_with("[-") || rest.starts_with('-');
-    let ok = is_name(first) && first != tool && (flags_follow || rest.is_empty());
+    let ok = is_name(first) && first != tool && (flags_follow(rest) || rest.is_empty());
     ok.then(|| first.to_string())
+}
+
+/// A command in a COMMANDS section (improve-learned-tool-use): a name alone or with optional values
+/// only (`status`, `hostname [NAME]`, `session-status [ID...]`). One that needs a value
+/// (`revert INTERFACE`) is not learned: its bare form would not work.
+fn command_entry(tool: &str, line: &str) -> Option<String> {
+    if indent(line) != ENTRY_INDENT {
+        return None;
+    }
+    let body = line.trim();
+    let (first, rest) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+    let mut depth = 0i32;
+    for word in rest.split_whitespace() {
+        if depth == 0 && !word.starts_with('[') {
+            return None; // a value it needs, or prose
+        }
+        depth =
+            (depth + word.matches('[').count() as i32 - word.matches(']').count() as i32).max(0);
+    }
+    (is_name(first) && first != tool).then(|| first.to_string())
 }
 
 /// Whether an entry line has flags after its name (`[-F format]`, `-a`).
@@ -770,8 +1394,60 @@ fn has_flags(line: &str) -> bool {
         .trim()
         .split_once(char::is_whitespace)
         .map_or("", |(_, r)| r);
+    flags_follow(rest)
+}
+
+/// Whether `rest`, what follows a name on an entry line, is its flags: it starts with a real
+/// flag (`-a`, `[-F format]`; not a lone `-` or `--`) and has no prose outside brackets (a
+/// word only sentences use: "the", "gives" …; `key command [argument ...]` is a synopsis).
+/// Sentences in a manual that start with a word and a dash are not entries
+/// (improve-learned-tool-use): lsof's "output - requested with …", patch's "setting -p0 gives
+/// the entire file name", bc's "var -- The result …".
+fn flags_follow(rest: &str) -> bool {
     let rest = rest.trim_start();
-    rest.starts_with("[-") || rest.starts_with('-')
+    let is_flag = |word: &str| {
+        let word = word.trim_start_matches('[');
+        word.starts_with('-')
+            && word
+                .trim_start_matches('-')
+                .starts_with(|c: char| c.is_ascii_alphanumeric())
+    };
+    if !rest.split_whitespace().next().is_some_and(is_flag) {
+        return false;
+    }
+    const PROSE: &[&str] = &[
+        "the",
+        "a",
+        "an",
+        "is",
+        "are",
+        "be",
+        "of",
+        "to",
+        "with",
+        "gives",
+        "give",
+        "that",
+        "which",
+        "this",
+        "it",
+        "and",
+        "when",
+        "if",
+        "for",
+        "by",
+        "as",
+        "requested",
+    ];
+    let mut depth = 0i32;
+    for word in rest.split_whitespace() {
+        if depth == 0 && PROSE.contains(&word.to_ascii_lowercase().as_str()) {
+            return false;
+        }
+        depth =
+            (depth + word.matches('[').count() as i32 - word.matches(']').count() as i32).max(0);
+    }
+    true
 }
 
 /// How many `[` are still open at the end of `line` (options that continue on the next line).
@@ -908,6 +1584,18 @@ fn summary_of(rest: &[&str], open: i32) -> String {
         summary.push('…');
     }
     summary
+}
+
+/// A subcommand whose summary says it runs, executes, launches or installs something, or
+/// names a risky action (gh's `copilot`: "Run the GitHub Copilot CLI", `preview`: "Execute
+/// previews"): its name alone does not say so.
+fn runs_something(summary: &str) -> bool {
+    let lower = summary.to_ascii_lowercase();
+    let first = lower.split_whitespace().next().unwrap_or("");
+    const RUNS: &[&str] = &[
+        "run", "runs", "execute", "executes", "launch", "launches", "install", "installs",
+    ];
+    RUNS.contains(&first) || RISKY_SUMMARY.iter().any(|w| lower.contains(w))
 }
 
 fn is_risky(sub: &str) -> bool {
@@ -1211,8 +1899,32 @@ INVOKING JQ
         ] {
             assert_eq!(takes(tool, synopsis), Takes::Command, "{synopsis}");
         }
+        // A form that starts with a required option is that mode's (add-value-learning): tar's
+        // modes give no values to its other options; shuf's `-e` lines are not files.
+        assert_eq!(
+            takes(
+                "tar",
+                "tar {A|c|d|r|t|u|x}[GnSkUWOmpsMBiajJzZhPlRvwo] [ARG...]\n\n       tar -c [-f ARCHIVE] [OPTIONS] [FILE...]\n\n       tar -x [-f ARCHIVE] [OPTIONS] [MEMBER...]"
+            ),
+            Takes::Unknown
+        );
+        assert_eq!(
+            takes(
+                "shuf",
+                "shuf [OPTION]... [FILE]\n       shuf -e [OPTION]... [ARG]...\n       shuf -i LO-HI [OPTION]..."
+            ),
+            Takes::Values(vec!["file"])
+        );
+        // URLs and numbers have names (add-value-learning).
+        assert_eq!(
+            takes("curl", "curl [options / URLs]"),
+            Takes::Values(vec!["url"])
+        );
+        assert_eq!(
+            takes("seq", "seq [OPTION]... FIRST INCREMENT LAST"),
+            Takes::Values(vec!["count", "count2", "count3"])
+        );
         // A value without a name: only version and help.
-        assert_eq!(takes("curl", "curl [options / URLs]"), Takes::Unknown);
         assert_eq!(takes("gzip", "gzip [ -acd ] [ name ...  ]"), Takes::Unknown);
         assert_eq!(takes("zoxide", "zoxide <SUBCOMMAND>"), Takes::Unknown);
         // A sentence that starts with the name is not a form.
@@ -1226,7 +1938,7 @@ INVOKING JQ
     fn test_only_version_and_help_without_values() {
         let manual = "\
 SYNOPSIS
-       curl [options / URLs]
+       gzip [ -acdfhklLnNrtvV19 ] [ name ...  ]
 
 OPTIONS
        -0, --http1.0
@@ -1236,11 +1948,11 @@ OPTIONS
               (HTTP) Request a compressed response.
 
        -V, --version
-              Displays information about curl and the libcurl version it uses.
+              Displays information about gzip and the zlib version it uses.
 ";
-        let learned = learn_from("curl", manual);
-        let commands: Vec<String> = learned.forms.iter().map(|f| command("curl", f)).collect();
-        assert_eq!(commands, ["curl -V"]);
+        let learned = learn_from("gzip", manual);
+        let commands: Vec<String> = learned.forms.iter().map(|f| command("gzip", f)).collect();
+        assert_eq!(commands, ["gzip -V"]);
     }
 
     #[test]
@@ -1365,5 +2077,298 @@ COMMANDS
             !forms.iter().any(|(_, c)| c.contains("new-session -d -t")),
             "{forms:?}"
         );
+    }
+
+    /// Sentences that start with a word and a dash are not subcommands
+    /// (improve-learned-tool-use): lsof, patch and bc manuals gave `lsof output`, `patch
+    /// setting`, `bc var`.
+    #[test]
+    fn test_sentences_with_a_dash_are_not_entries() {
+        for (tool, line) in [
+            (
+                "lsof",
+                "       output - requested with the -h or -? options",
+            ),
+            (
+                "patch",
+                "       setting -p0 gives the entire file name unmodified, -p1 gives",
+            ),
+            (
+                "bc",
+                "       var -- The result of the expression is the value",
+            ),
+            ("bc", "       expr - expr"),
+        ] {
+            assert_eq!(entry(tool, line), None, "{line:?}");
+            assert!(!has_flags(line), "{line:?}");
+        }
+        for line in [
+            "       list-sessions [-F format] [-f filter]",
+            "       attach-session [-dErx] [-c working-directory] [-t target-session]",
+            "       send-keys [-FHKlMRX] [-t target-pane] key ...",
+            "       bind-key [-nr] [-N note] [-T key-table] key command [argument ...]",
+            "       has-session -t target",
+        ] {
+            assert!(has_flags(line), "{line:?}");
+        }
+    }
+
+    /// xz's options that replace the file are never offered; reading ones are.
+    #[test]
+    fn test_compress_options_are_risky() {
+        let manual = "\
+SYNOPSIS
+       xz [option...] [file...]
+
+OPTIONS
+       -z, --compress
+              Compress.  This is the default operation mode.
+
+       -d, --decompress, --uncompress
+              Decompress.
+
+       -l, --list
+              Print information about compressed files.
+";
+        let learned = learn_from("xz", manual);
+        let commands: Vec<String> = learned.forms.iter().map(|f| command("xz", f)).collect();
+        assert_eq!(commands, ["xz -l {file}"]);
+        assert_eq!(learned.skipped.len(), 2, "{:?}", learned.skipped);
+    }
+
+    /// A short option's phrase leaves out "This option indicates"; hyphenated words stay (at
+    /// most 5 words).
+    #[test]
+    fn test_described_words() {
+        assert_eq!(
+            described_words("This option enables memory usage debugging."),
+            "enables memory usage debugging"
+        );
+        assert_eq!(
+            described_words("This option indicates that only IPv4 should be used."),
+            ""
+        );
+        assert_eq!(
+            described_words("Stay on the current file-system only."),
+            "stay on the current file-system"
+        );
+        assert_eq!(described_words("Show the tree view."), "show the tree view");
+    }
+
+    /// `diff [OPTION]... FILES` takes two files.
+    #[test]
+    fn test_plural_files_are_two() {
+        let manual = "\
+SYNOPSIS
+       diff [OPTION]... FILES
+
+DESCRIPTION
+       -q, --brief
+              report only when files differ
+
+       -y, --side-by-side
+              output in two columns
+";
+        let learned = learn_from("diff", manual);
+        let forms: Vec<(String, String)> = learned
+            .forms
+            .iter()
+            .map(|f| (phrase("diff", f), command("diff", f)))
+            .collect();
+        assert_eq!(
+            forms[0],
+            (
+                "diff brief {file} {file2}".to_string(),
+                "diff -q {file} {file2}".to_string()
+            )
+        );
+        assert_eq!(forms[1].1, "diff -y {file} {file2}");
+    }
+
+    /// systemd's layout: a COMMANDS section of bare names (improve-learned-tool-use).
+    #[test]
+    fn test_command_sections() {
+        let manual = "\
+NAME
+       loginctl - Control the systemd login manager
+
+COMMANDS
+       The following commands are understood:
+
+   Session Commands
+       list-sessions
+           List current sessions.
+
+       session-status [ID...]
+           Show terse runtime status information about one or more sessions.
+
+       terminate-session ID...
+           Kill all processes of a session.
+
+       revert INTERFACE
+           Revert the settings.
+
+OPTIONS
+       status
+           Not a command: outside COMMANDS.
+";
+        let learned = learn_from("loginctl", manual);
+        let commands: Vec<String> = learned
+            .forms
+            .iter()
+            .map(|f| command("loginctl", f))
+            .collect();
+        assert_eq!(
+            commands,
+            ["loginctl list-sessions", "loginctl session-status"]
+        );
+    }
+
+    /// A subcommand that runs another program is left out by what it says, not its name.
+    #[test]
+    fn test_subcommands_that_run_things() {
+        assert!(runs_something("Run the GitHub Copilot CLI (preview)"));
+        assert!(runs_something("Execute previews for gh features"));
+        assert!(runs_something("Delete a cache"));
+        assert!(!runs_something("List all sessions"));
+        assert!(!runs_something("Show the status of a pull request"));
+        assert!(about_secrets("secret") && about_secrets("ssh-key") && about_secrets("auth token"));
+        assert!(!about_secrets("pr list"));
+    }
+
+    /// Options that send credentials, weaken TLS or make files are left out (curl).
+    #[test]
+    fn test_curl_risky_options() {
+        for name in [
+            "netrc-optional",
+            "location-trusted",
+            "insecure",
+            "doh-insecure",
+            "create-dirs",
+            "append",
+            "negotiate",
+            "socks5-gssapi",
+        ] {
+            assert!(name.split('-').any(|p| RISKY_OPTION.contains(&p)), "{name}");
+        }
+        for name in ["flush", "rotate", "setup-keys", "relinquish-var", "sync"] {
+            assert!(name.split('-').any(|p| RISKY_OPTION.contains(&p)), "{name}");
+        }
+        for name in ["compressed", "location", "silent", "include", "head"] {
+            assert!(
+                !name.split('-').any(|p| RISKY_OPTION.contains(&p)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_says_number() {
+        assert!(says_number(
+            "Show the most recent journal events. The argument is a positive\n   integer or \"all\""
+        ));
+        assert!(!says_number("The argument is a unit name"));
+    }
+
+    /// A program that only prints, from its NAME line or its description's first sentence.
+    #[test]
+    fn test_prints_only() {
+        let manual = |name: &str, description: &str| {
+            format!("NAME\n       {name}\n\nDESCRIPTION\n       {description}\n\n")
+        };
+        let only = |name: &str, description: &str| {
+            let text = manual(name, description);
+            let lines: Vec<&str> = text.lines().collect();
+            prints_only(&lines)
+        };
+        assert!(only(
+            "lsof - list open files",
+            "Lsof revision 4.95 lists on its standard output"
+        ));
+        assert!(only(
+            "factor - factor numbers",
+            "Print the prime factors of each specified integer NUMBER."
+        ));
+        assert!(only(
+            "shuf - generate random permutations",
+            "Write a random permutation of the input lines to standard output."
+        ));
+        assert!(!only(
+            "tr - translate or delete characters",
+            "Translate, squeeze, and/or delete characters from standard input, writing to standard output."
+        ));
+        assert!(!only(
+            "xz - Compress or decompress .xz and .lzma files",
+            "Print nothing."
+        ));
+        assert!(!only(
+            "sponge - soak up input",
+            "Write standard input to a file."
+        ));
+    }
+
+    /// docker's commands from the manual index, gh's from its group pages (add-command-pages).
+    #[test]
+    fn test_command_pages() {
+        let gh = "\
+CORE COMMANDS
+       gh-pr(1)
+              Manage pull requests
+
+       gh-repo(1)
+              Manage repositories
+";
+        assert_eq!(
+            command_pages("gh", gh),
+            (vec!["gh-pr".to_string(), "gh-repo".to_string()], false)
+        );
+        assert_eq!(
+            command_pages("docker", "       Run man docker-run for more.\n"),
+            (vec![], true)
+        );
+        assert_eq!(
+            command_pages("curl", "SEE ALSO\n       curl-config(1), wget(1)\n")
+                .0
+                .len(),
+            0
+        );
+        let index = "\
+docker-container (1) - Manage containers
+docker-container-ls (1) - List containers
+docker-container-rm (1) - Remove one or more containers
+docker-ps (1)        - List containers
+docker-run (1)       - Create and run a new container from an image
+docker-swarm-ca (1)  - Display and rotate the root CA
+docker-system (1)    - Manage Docker
+docker-system-df (1) - Show docker disk usage
+";
+        let pages = index_pages(index);
+        let known: Vec<String> = pages.iter().map(|(p, _)| p.clone()).collect();
+        let learned = learn_from_pages("docker", &pages, &known);
+        let commands: Vec<String> = learned.forms.iter().map(|f| command("docker", f)).collect();
+        assert_eq!(
+            commands,
+            ["docker container ls", "docker ps", "docker system df"]
+        );
+        assert!(learned.skipped.contains(&"swarm-ca".to_string()));
+        assert!(learned.skipped.contains(&"run".to_string()));
+        let pr = "\
+GENERAL COMMANDS
+       gh-pr-create(1)
+              Create a pull request
+
+       gh-pr-list(1)
+              List pull requests in a repository
+";
+        // A hyphen inside a command's own name stays (made up: `show-default`); a command
+        // with a risky word is left out even when its description starts with "View".
+        let repo = "       gh-repo-show-default(1)\n              Show the default repository\n\n       gh-repo-set-default(1)\n              View or set the default repository\n";
+        let mut pages = group_pages("gh", pr);
+        pages.extend(group_pages("gh", repo));
+        let known = vec!["gh-pr".to_string(), "gh-repo".to_string()];
+        let learned = learn_from_pages("gh", &pages, &known);
+        let commands: Vec<String> = learned.forms.iter().map(|f| command("gh", f)).collect();
+        assert_eq!(commands, ["gh pr list", "gh repo show-default"]);
+        assert!(learned.skipped.contains(&"repo set-default".to_string()));
     }
 }

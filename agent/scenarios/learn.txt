@@ -1,8 +1,8 @@
 # Learning a program from its manual, asking about it, and using it in your own words.
 # (The official-site reading is answered n: no network in tests.)
 do you know tmux | n | n                                  => says not yet, but i can learn it && says man -P cat tmux
-do you know tmux | n | y | y                              => says learned 91 tmux commands
-do you know tmux | n | y | y | do you know tmux           => says yes: i have learned tmux (91 commands)
+do you know tmux | n | y | y                              => says learned 87 tmux commands
+do you know tmux | n | y | y | do you know tmux           => says yes: i have learned tmux (87 commands)
 learn tmux | n | y | y | tmux list sessions | n           => runs tmux list-sessions
 learn tmux | n | y | y | list my tmux sessions | n        => runs tmux list-sessions
 learn tmux | n | y | y | start a new tmux session named work | y | list my tmux sessions | y => runs tmux new-session -d -s work && ran work:
@@ -14,11 +14,11 @@ learn tmux | n | y | y | tmux kill-server                 => not Shell(tmux kill
 learn tmux | n | y | y | kill my tmux session work       => not Shell(tmux kill
 learn tmux | n | y | y | tmux list-sessions | n           => runs tmux list-sessions
 learn tmux | n | y | y | tmux send-keys -t work ls        => not Shell(tmux ls) && not Shell(tmux send && says not one of the tmux commands i learned
-what is tmux | n | n                                      => says tmux is installed here: i can learn && says man -P cat tmux && not learned 91
-what is tmux | n | y | y                                  => says learned 91 tmux commands
+what is tmux | n | n                                      => says tmux is installed here: i can learn && says man -P cat tmux && not learned 87
+what is tmux | n | y | y                                  => says learned 87 tmux commands
 what is tmux | n | y | y | start a new tmux session named work | y | list my tmux sessions | y => runs tmux new-session -d -s work && ran work:
 learn tmux | n | n                                        => says `learn tmux` again && says teach tmux help = tmux --help
-learn tmux | n | y | n                                    => not learned 91 && says ready to learn tmux
+learn tmux | n | y | n                                    => not learned 87 && says ready to learn tmux
 learn jq | n | y | y                                      => says learned
 learn rm                                                  => says can't learn rm
 learn sudo                                                => says can't learn sudo
