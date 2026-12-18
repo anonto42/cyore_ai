@@ -1677,11 +1677,10 @@ impl<'r> Agent<'r> {
         first: Decision,
         input: &mut dyn BufRead,
         out: &mut dyn Write,
-    ) -> io::Result<bool> {
+    ) -> io::Result<()> {
         let style = self.style();
         let before = self.memory.last_output().to_string();
         let mut pages: Vec<String> = Vec::new();
-        let mut ok = true;
         match first {
             Decision::Report { proposal, size, .. } => {
                 if let Some(page) = self.read_report(&proposal, tool, size, input, out)? {
@@ -1694,7 +1693,7 @@ impl<'r> Agent<'r> {
                 size,
             } => {
                 self.last_search.clear();
-                ok = self.web_search(&query, report, size, input, out)?;
+                self.web_search(&query, report, size, input, out)?;
                 let found = crate::websearch::official_result(tool, &self.last_search)
                     .map(|i| self.last_search[i].url.clone());
                 if let Some(url) = found {
@@ -1787,8 +1786,7 @@ impl<'r> Agent<'r> {
             };
             writeln!(out, "{}", style.dim(&text))?;
         }
-        // Whether anything was read: after an n there is nothing to follow up.
-        Ok(ok && !body.is_empty())
+        Ok(())
     }
 
     /// One request: perceive (split into steps), then decide → act → observe for each step.
@@ -1923,11 +1921,12 @@ impl<'r> Agent<'r> {
                     ok
                 }
                 Decision::ReadTool { tool, first } => {
-                    // The offer to learn it comes only after something was read (an n to the
-                    // reading is not a wish to learn it).
-                    if self.read_tool(&tool, *first, input, out)? {
-                        self.offer_manual(&tool, input, out)?;
-                    }
+                    // "what is tmux": its site first, then the offer to learn it from its
+                    // manual, even after an n to the site or with no network: the manual is
+                    // on this machine, and reading it is shown and needs its own y (the same
+                    // as `do you know tmux`, which goes on to the manual after an n).
+                    self.read_tool(&tool, *first, input, out)?;
+                    self.offer_manual(&tool, input, out)?;
                     true
                 }
                 Decision::Learn {
