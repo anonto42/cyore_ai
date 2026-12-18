@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Added
+- CI lints and tests on Windows and macOS too (`other-systems`), not only Linux: Windows-only
+  breaks used to show first in a release (v0.12.0 never published).
+
 ## [0.13.0] - 2026-12-18
 
 ### Added

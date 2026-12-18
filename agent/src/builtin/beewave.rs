@@ -17,13 +17,18 @@ use std::time::{Duration, Instant};
 
 use super::Output;
 
+// The capture below runs only on Linux (`read_device`) and in the tests; elsewhere `run` refuses,
+// so these items are unused there, which is expected.
 /// Never keep more than this from one snapshot (telemetry is a trickle of short lines).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const MAX_BYTES: usize = 64 * 1024;
 /// Once some telemetry has arrived, this much silence ends the snapshot.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const IDLE_QUIET: Duration = Duration::from_millis(700);
 /// Even a chatty device is snapshotted for at most this long.
 const CAPTURE_CAP: Duration = Duration::from_secs(5);
 /// How long to wait between reads while the device is momentarily quiet.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const POLL: Duration = Duration::from_millis(50);
 
 /// Read a BeeWave snapshot from `path` (already safety-checked to be a serial-device path).
@@ -76,6 +81,7 @@ fn read_device(path: &str, until: Instant) -> Output {
 /// or `until`. Returns the bytes gathered and whether the byte cap was hit. Generic over the
 /// reader so the loop can be tested without a real device. A `WouldBlock` error means "nothing
 /// right now" (the non-blocking device is momentarily quiet), not a failure.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn capture<R: Read>(reader: &mut R, until: Instant, idle: Duration) -> (Vec<u8>, bool) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -109,6 +115,7 @@ fn capture<R: Read>(reader: &mut R, until: Instant, idle: Duration) -> (Vec<u8>,
 }
 
 /// Present the captured bytes (lossy UTF-8) with a short header, or say the device was silent.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn format_snapshot(path: &str, bytes: &[u8], hit_cap: bool) -> Output {
     if bytes.is_empty() {
         return Output::ok(format!(

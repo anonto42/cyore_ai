@@ -1484,6 +1484,8 @@ impl<'r> Agent<'r> {
 
     /// Record a typed request for ↑/↓ recall and the history file, as the line editor does.
     /// `quit` and friends are not worth recalling (they would be the first thing ↑ shows).
+    /// Used by the Unix-only full-screen session (`run_framed`).
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn record_history(&mut self, line: &str) {
         if crate::tools::is_word(line, &["quit", "exit", "bye"]) {
             return;

@@ -23,3 +23,25 @@ jobs:
       # install.sh and `cyore upgrade` against a fake local release (add-easy-install)
       - run: shellcheck -s sh install.sh scripts/test-install.sh
       - run: nix develop -c make test-install
+
+  # The release builds on Windows and macOS too, but `check` above runs on Linux only, so a
+  # Windows-only break used to surface first in a release (v0.12.0 never published; v0.13.0
+  # needed two fixes). The release's own tests and lints, on those systems, on every push.
+  other-systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # The version pinned in rust-toolchain.toml, as the release workflow installs it
+      - name: Setup Rust
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustc --version
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --workspace --locked

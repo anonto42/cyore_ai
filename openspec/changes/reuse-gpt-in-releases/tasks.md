@@ -7,3 +7,5 @@
 - [x] Docs: `docs/RELEASES.md`, Makefile help, CHANGELOG.
 - [x] Publish the fine-tuned GPT (`gpt-20261218-2c206a5d`) and release v0.13.0 with it.
 - [x] Fix the Windows build (the full-screen frame is Unix-only), which stopped v0.12.0.
+- [x] CI `other-systems`: clippy and the workspace tests on Windows and macOS on every push, so
+      a break on those systems shows before a release; their dead-code warnings fixed.

@@ -37,7 +37,8 @@ struct Shared {
     drawn: Mutex<bool>,
     /// Draw on the full-screen frame's hint row instead of the current line (and never go quiet).
     pinned: bool,
-    /// The word on the line: "Working" or "Thinking".
+    /// The word on the line: "Working" or "Thinking" (drawn by the Unix-only spinner).
+    #[cfg_attr(not(unix), allow(dead_code))]
     label: &'static str,
 }
 
