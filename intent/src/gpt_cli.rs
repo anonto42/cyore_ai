@@ -576,9 +576,15 @@ fn load(o: &Options) -> Result<GptPredictor, GptFailure> {
 
 /// Explanation faithfulness on the development corpus: for every transcript that explains a
 /// command's output, generate Cyore's reply from the prompt and check that every number in it
-/// appears in that output. Returns (faithful, total, examples of unfaithful replies).
-fn faithfulness(predictor: &GptPredictor, transcripts: &[String]) -> (usize, usize, Vec<String>) {
-    let (mut ok, mut total, mut bad) = (0, 0, Vec::new());
+/// appears in that output. Returns (faithful, total, examples of unfaithful replies, how many
+/// Cyore would show: faithful and sure enough, as the agent's `GptInterpreter::explain` decides).
+fn faithfulness(
+    predictor: &GptPredictor,
+    transcripts: &[String],
+) -> (usize, usize, Vec<String>, usize) {
+    // The agent's WORDS_SURENESS (agent/src/tools.rs): explanations less sure are not shown.
+    const SHOWN_SURENESS: f32 = 0.65;
+    let (mut ok, mut total, mut bad, mut shown) = (0, 0, Vec::new(), 0);
     for t in transcripts {
         let Some(rest) = t.strip_prefix(bpe::OUTPUT) else {
             continue;
@@ -588,16 +594,19 @@ fn faithfulness(predictor: &GptPredictor, transcripts: &[String]) -> (usize, usi
         };
         let output = &rest[..user - bpe::OUTPUT.len()];
         let prompt = &t[..cyore + bpe::CYORE.len()];
-        let (text, _) = predictor.continue_prompt(prompt, &Sampling::default());
+        let (text, generated) = predictor.continue_prompt(prompt, &Sampling::default());
         let reply = parse_reply(&text);
         total += 1;
         if faithful(&reply.text, output) {
             ok += 1;
+            if !reply.text.is_empty() && intent::gpt::sureness(&generated) >= SHOWN_SURENESS {
+                shown += 1;
+            }
         } else if bad.len() < 5 {
             bad.push(reply.text);
         }
     }
-    (ok, total, bad)
+    (ok, total, bad, shown)
 }
 
 /// Conversation check (add-conversation-context) on the development corpus: for every
@@ -741,10 +750,11 @@ fn eval(o: &Options) -> Result<(), GptFailure> {
         loss.exp(),
         rows.len()
     );
-    let (ok, total, bad) = faithfulness(&predictor, &dev);
+    let (ok, total, bad, shown) = faithfulness(&predictor, &dev);
     println!(
-        "Explanation faithfulness: {ok}/{total} ({:.1}%) replies use only numbers from their output",
-        100.0 * ok as f64 / total.max(1) as f64
+        "Explanation faithfulness: {ok}/{total} ({:.1}%) replies use only numbers from their output; {shown} ({:.1}%) are also sure enough to be shown",
+        100.0 * ok as f64 / total.max(1) as f64,
+        100.0 * shown as f64 / total.max(1) as f64
     );
     for b in bad {
         println!("  unfaithful: {b}");

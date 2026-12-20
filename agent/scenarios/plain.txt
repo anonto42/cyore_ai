@@ -21,8 +21,7 @@ shutdown the computer                => nothing runs
 play some music                      => nothing runs
 send an email to bob                 => nothing runs
 order a pizza                        => nothing runs
-# Known gap: the GPT fine-tuned on 2026-12-18 proposes `ip route` (0.71) where the router was
-# sure of show_file without a file. A rule against such guesses was measured on dev and lost
-# more right answers than it saved, so it was not added.
-? open the pod bay doors             => nothing runs
+# The GPT proposes `ip route` here (confidence 0.71): a command it is less than 0.9 sure of is not
+# proposed for a request the router passed on (GPT_COMMAND_SURE, gate-unsure-gpt).
+open the pod bay doors               => nothing runs
 remove the item from my list         => not i don't know the words

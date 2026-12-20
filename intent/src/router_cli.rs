@@ -5,7 +5,7 @@
 // Restored from the joint model's commands that use-gpt-only removed (git history), without the
 // bag-of-words baseline.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -509,5 +509,43 @@ fn eval_routed(o: &Options) -> Result<(), RouterFailure> {
         examples.len(),
         100.0 * answered as f64 / n
     );
+    // What the GPT did with what it got: a catalog command, a command of its own (`<new: …>`,
+    // none of the catalog's), words, or nothing. Commands of its own are the garbled ones seen
+    // in use (`exiftool between between -n.txt`): how often are they right?
+    let mut kinds: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for ((r, g), e) in by_router.iter().zip(&by_gpt).zip(&examples) {
+        if router_answers(r, o.threshold) {
+            continue;
+        }
+        let kind = if g.intent.starts_with("<new") {
+            "its own command"
+        } else if g.command.is_some() {
+            "a catalog command"
+        } else if g.intent == e.intent {
+            "no command, right intent"
+        } else {
+            "no command, other intent"
+        };
+        let right = g.command.is_some() && g.command == e.command;
+        if g.command.is_some() {
+            let band = if g.confidence >= 0.9 {
+                "  command, sure ≥ 0.9"
+            } else if g.confidence >= 0.7 {
+                "  command, sure 0.7–0.9"
+            } else {
+                "  command, sure < 0.7"
+            };
+            let entry = kinds.entry(band).or_default();
+            entry.0 += 1;
+            entry.1 += usize::from(right);
+        }
+        let entry = kinds.entry(kind).or_default();
+        entry.0 += 1;
+        entry.1 += usize::from(right);
+    }
+    println!("What the GPT answered (command right / answers):");
+    for (kind, (all, right)) in kinds {
+        println!("  {kind:<26} {right:>3} / {all}");
+    }
     Ok(())
 }

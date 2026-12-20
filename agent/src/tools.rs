@@ -2630,6 +2630,12 @@ impl RoutedInterpreter {
 /// not turn it into a command (teach-more): "delete all files" made the GPT write `ls -la`.
 pub const SURE_UNKNOWN: f32 = 0.8;
 
+/// How sure the GPT must be of a command for a request the router passed on (it was unsure of
+/// it). On the development set, the GPT's commands for those were right 17 of 29 times at 0.9 or
+/// more, 5 of 22 between 0.7 and 0.9, and 0 of 5 below: under 0.9 Cyore says it is not sure
+/// instead of proposing a command that is most often wrong (`intent eval-routed` prints these).
+pub const GPT_COMMAND_SURE: f32 = 0.9;
+
 /// Said instead of a command for a request the router is sure Cyore does not do.
 pub const NOT_A_COMMAND: &str = "That is not something I do as a command: I don't delete, copy, move or format things, install software or control the computer for you. Ask in other words, or type `help` to see what I can do.";
 
@@ -2677,6 +2683,16 @@ impl Interpreter for RoutedInterpreter {
                 Answer::Words(NOT_A_COMMAND.to_string())
             }
             Answer::Plan { .. } if sure_unknown => Answer::Words(NOT_A_COMMAND.to_string()),
+            Answer::Command(mut gpt)
+                if gpt.command.is_some() && gpt.confidence < GPT_COMMAND_SURE =>
+            {
+                gpt.command = None;
+                gpt.reason = Some(format!(
+                    "not sure enough of a command (confidence {:.2})",
+                    gpt.confidence
+                ));
+                Answer::Command(gpt)
+            }
             answer => answer,
         }
     }
@@ -2779,8 +2795,13 @@ impl Interpreter for GptInterpreter {
             .explain_streaming(command, output, question, &mut |so_far| {
                 crate::live::emit(&so_far.text)
             });
-        // Like an answer: an explanation the model was unsure of is not shown.
-        (!reply.text.is_empty() && reply.sureness >= WORDS_SURENESS).then_some(reply.text)
+        // Like an answer: an explanation the model was unsure of is not shown. Nor is one with a
+        // number the output does not have: "3G free out of 3G, so it is 3% full" read from a
+        // `df -h` that says 40G and 61% (on the development set most explanations had one).
+        (!reply.text.is_empty()
+            && reply.sureness >= WORDS_SURENESS
+            && dataset::gpt::outputs::faithful(&reply.text, output))
+        .then_some(reply.text)
     }
 }
 
@@ -2971,12 +2992,17 @@ impl Tool for ModelTool {
             if crate::live::was_stopped() {
                 return Decision::Say("Stopped: the explanation was not finished.".to_string());
             }
-            if let Some(text) = explained {
-                return Decision::Say(format!(
+            return Decision::Say(match explained {
+                Some(text) => format!(
                     "{text}\n(The GPT's reading of the output of {}: check it against the output.)",
                     last.command
-                ));
-            }
+                ),
+                // Unsure, or it gave numbers the output does not have: not shown.
+                None => format!(
+                    "I can't explain the output of {} reliably: my reading of it was unsure or gave numbers that are not in it, so I don't show it.",
+                    last.command
+                ),
+            });
         }
         if step.trim().starts_with("/explain") {
             return Decision::Say(
@@ -3381,6 +3407,83 @@ mod tests {
         assert!(words.windows(2).all(|w| w[0] < w[1]), "{words:?}");
         for word in ["disk", "files", "list", "space"] {
             assert!(words.iter().any(|w| w == word), "{word}");
+        }
+    }
+
+    /// A command the GPT is not sure of, for a request the router passed on, is not proposed:
+    /// on the development set most of those were wrong (`GPT_COMMAND_SURE`).
+    #[test]
+    fn test_unsure_gpt_command_is_not_proposed() {
+        struct CommandGpt(f32);
+        impl Interpreter for CommandGpt {
+            fn interpret(&self, _: &str) -> Prediction {
+                Table(Vec::new()).interpret("")
+            }
+            fn answer_with(&self, _: &str, _: &[intent::gpt::Turn]) -> Answer {
+                let mut p = Table(Vec::new()).interpret("");
+                p.intent = "disk_free".into();
+                p.confidence = self.0;
+                p.command = Some("df -h".into());
+                p.reason = None;
+                Answer::Command(p)
+            }
+            fn known_words(&self) -> &[String] {
+                CountingGpt(std::cell::Cell::new(0))
+                    .known_words()
+                    .to_vec()
+                    .leak()
+            }
+        }
+        for (confidence, command) in [(0.95, Some("df -h")), (0.8, None)] {
+            let routed =
+                RoutedInterpreter::new(Box::new(FakeRouter), Box::new(CommandGpt(confidence)), 0.7);
+            match routed.answer_with("how much space is left", &[]) {
+                Answer::Command(p) => {
+                    assert_eq!(p.command.as_deref(), command, "{confidence}");
+                    if command.is_none() {
+                        assert!(p.reason.unwrap().contains("not sure"));
+                    }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// A question about output the GPT cannot explain reliably (unsure, or numbers that are not
+    /// in the output) is answered with that, not passed on to the command brains.
+    #[test]
+    fn test_unexplained_output_says_so() {
+        struct NoExplanation;
+        impl Interpreter for NoExplanation {
+            fn interpret(&self, _: &str) -> Prediction {
+                panic!("an output question is not a command request")
+            }
+            fn known_words(&self) -> &[String] {
+                &[]
+            }
+            fn can_explain(&self) -> bool {
+                true
+            }
+            fn explain(&self, _: &str, _: &str, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let tool = ModelTool {
+            interpreter: Box::new(NoExplanation),
+        };
+        let mut memory = Memory::default();
+        memory.remember(crate::memory::Entry {
+            command: "df -h".into(),
+            slots: BTreeMap::new(),
+            outcome: crate::memory::Outcome::Ran(Some(0)),
+        });
+        memory.set_last_output(
+            "/dev/sda1 40G 24G 16G 61% /\n".into(),
+            std::path::Path::new("/tmp"),
+        );
+        match tool.decide("what does this mean?", &memory) {
+            Decision::Say(words) => assert!(words.contains("can't explain the output of df -h")),
+            other => panic!("{other:?}"),
         }
     }
 

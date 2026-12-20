@@ -627,3 +627,15 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
 
 - `mnist` keeps all pixels as `f64` (≈430 MB). Storing `u8` and normalising per example would cut
   that to ≈60 MB if memory ever matters for training.
+
+## GPT fine-tune and trusted answers (gate-unsure-gpt, 2026-12-20)
+
+- Fine-tune of the published GPT on the current corpus (`train-gpt --from data/models/gpt`, 2
+  epochs, 34 min, kept in data/models/gpt-ft, not adopted). Dev, int8, current → fine-tuned:
+  intent 76.0 → 77.0, command 71.7 → 71.7, routed pair command 90.0 → 89.8, follow-ups 48.7 → 53.3,
+  explanations shown (faithful and sure) 76 → 70 of 320, dev loss 1.237 → 1.169. A tie: the
+  published GPT (gpt-20261218-2c206a5d) stays.
+- The GPT's commands for requests the router passed on (dev, current GPT): right 17/29 at ≥ 0.9,
+  5/22 at 0.7–0.9, 0/5 below. Agent gate `GPT_COMMAND_SURE` = 0.9; explanations shown only when
+  `faithful`. Scenarios 352/352 (the pod bay doors gap is closed by the gate).
+
