@@ -861,3 +861,190 @@ built-in description, and SHALL NOT make the tool runnable.
 #### Scenario: Action request still declined
 - **WHEN** the request is "run sqlmap against that login form"
 - **THEN** Cyore does not describe or run it; it is `unknown`
+
+### Requirement: Learning a program after asking what it is
+When the user asks what an installed program is and Cyore has not learned it, the agent SHALL
+offer to learn it from its manual after the reading of its official site, whether that reading
+ran, was declined or found nothing. Reading the manual SHALL be shown and SHALL need its own
+confirmation.
+
+#### Scenario: Site declined
+- **WHEN** the user asks "what is tmux" and answers `n` to reading tmux's official site
+- **THEN** reading the tmux manual (`man -P cat tmux`) is proposed
+
+#### Scenario: Manual declined too
+- **WHEN** the user answers `n` to the site and `n` to the manual
+- **THEN** nothing is learned and nothing else is proposed
+
+### Requirement: A named learned tool is used or explained
+A request that names a learned tool (its first word, or after "with", "using", "via" or "use")
+SHALL be answered by that tool's learned forms whenever another part of the agent would answer
+it with a different program; when no form fits, the agent SHALL say so and name the nearest
+forms.
+
+#### Scenario: No other program
+- **WHEN** gzip is learned and the user asks "compress notes.txt with gzip"
+- **THEN** no program other than gzip is proposed, and the agent says which gzip commands it learned
+
+#### Scenario: Learned form over the folder tree
+- **WHEN** tree is learned and the user asks "show only directories with tree"
+- **THEN** `tree -d .` is proposed
+
+### Requirement: Learned forms in other words
+Matching a request to a learned form SHALL compare words by their stem, SHALL let a word of
+another form lower that form's fit instead of ruling out every form, and SHALL NOT take a
+request verb ("show", "list", "find", "search" …) as a value.
+
+#### Scenario: Word endings
+- **WHEN** sort is learned and the user asks "sort notes.txt numerically"
+- **THEN** `sort -n notes.txt` is proposed
+
+#### Scenario: Words of two forms
+- **WHEN** rg is learned and the user asks "search for todo in notes.txt with rg ignoring case"
+- **THEN** `rg -i todo notes.txt` is proposed
+
+### Requirement: Safer and cleaner forms from a manual
+Learning from a manual SHALL NOT offer options named compress, decompress or uncompress, SHALL
+read an entry as a subcommand only when real flags and no prose follow its name, SHALL NOT start
+an option's phrase with "this option", and SHALL give a program whose SYNOPSIS takes `FILES`
+two file places.
+
+#### Scenario: xz
+- **WHEN** the user learns xz
+- **THEN** `xz -z` and `xz -d` are not among the learned forms, and `xz -l {file}` is
+
+#### Scenario: diff
+- **WHEN** the user learns diff
+- **THEN** `diff side by side {file} {file2}` = `diff -y {file} {file2}` is learned
+
+### Requirement: Commands from a COMMANDS section
+Learning from a manual SHALL read a bare name in a section headed COMMANDS as a command when
+nothing but optional values follows it, and SHALL NOT learn one that needs a value.
+
+#### Scenario: loginctl
+- **WHEN** the user learns loginctl
+- **THEN** `loginctl list-sessions` is learned, and `loginctl terminate-session` is not
+
+### Requirement: Questions that ask a learned tool
+A question that names a learned tool as the source of its answer SHALL be matched against that
+tool's learned forms; a question about the tool itself SHALL NOT.
+
+#### Scenario: According to hostnamectl
+- **WHEN** hostnamectl is learned and the user asks "what is my hostname according to hostnamectl"
+- **THEN** `hostnamectl hostname` is proposed
+
+### Requirement: Subcommands that run other things
+Learning from a manual SHALL leave out a subcommand whose summary starts with run, execute,
+launch or install, or names a risky action.
+
+#### Scenario: tmux display-popup
+- **WHEN** the user learns tmux
+- **THEN** `display-popup` ("Display a popup running shell-command") is not learned
+
+### Requirement: Relearning drops what is now left out
+Learning a tool again SHALL list the saved forms of it that run a subcommand or option the new
+reading leaves out, and SHALL forget them only after the user's y.
+
+#### Scenario: tmux display-popup saved before
+- **WHEN** `tmux display-popup` is saved and the user learns tmux again and answers y
+- **THEN** that form is forgotten, and with n it is kept
+
+### Requirement: A named built-in program is the one that runs
+When a request names an allowlisted program after "with", "using", "via", "use", "ask" or
+"according to", and the brain's answer runs another program or is words, the agent SHALL
+propose the router's best command among those running the named program, or say it has none;
+it SHALL NOT propose another program.
+
+#### Scenario: wc
+- **WHEN** the user asks "count the words in notes.txt with wc"
+- **THEN** a `wc` command is proposed, never `grep`
+
+### Requirement: Files are paths
+When a request contains words that look like paths, a learned form's file places SHALL be filled
+only from them.
+
+#### Scenario: paste
+- **WHEN** paste is learned and the user asks "join the lines of a.txt with paste"
+- **THEN** `paste join a.txt` is never proposed
+
+### Requirement: Values with a shape
+A learned form's `{count}` value SHALL be digits only and its `{url}` value one http(s) address,
+checked by the safety check on every run.
+
+#### Scenario: Not a number
+- **WHEN** a learned form `shuf -n {count} {file}` would run with `count` = `notes.txt`
+- **THEN** it is refused
+
+### Requirement: A program's own form
+Learning from a manual SHALL offer the program's own form (no option, its SYNOPSIS values) only
+when its NAME line says it prints, shows, lists or searches and says nothing that changes
+things.
+
+#### Scenario: curl
+- **WHEN** the user learns curl and asks "download https://example.com with curl"
+- **THEN** `curl https://example.com` is proposed
+
+#### Scenario: xz
+- **WHEN** the user learns xz
+- **THEN** no form `xz {file}` is learned
+
+### Requirement: No credentials or weakened security
+Learning SHALL NOT offer an option that sends the user's stored credentials, turns off or
+weakens TLS checks, or makes or adds to files.
+
+#### Scenario: curl
+- **WHEN** the user learns curl
+- **THEN** none of `curl -n`, `--location-trusted`, `-k`, `--create-dirs` is learned
+
+### Requirement: Number options
+An option whose value is a number SHALL be offered with a `{count}` place; an option whose value
+is anything else SHALL NOT be offered.
+
+#### Scenario: seq
+- **WHEN** the user learns seq and asks "count from 1 to 10 with seq"
+- **THEN** `seq 1 10` is proposed
+
+### Requirement: Learned value forms are trained on
+The dataset SHALL have slot pools for every value kind the agent learns (`count`, `count2`,
+`count3`, `file2`, `url`), so that `make release` trains on learned forms that use them, without
+changing the data generated from the catalog.
+
+#### Scenario: Two numbers
+- **WHEN** `seq from {count} to {count2} = seq {count} {count2}` is learned and the dataset is
+  generated with the learned tools
+- **THEN** it is a training intent whose sentences tag both numbers, and the catalog's own data
+  is unchanged
+
+### Requirement: Values the request gives are used
+A learned form SHALL NOT fit a request whose number or file it would not use, unless its phrase
+says that word.
+
+#### Scenario: journalctl
+- **WHEN** journalctl is learned and the user asks "show the last 20 journal lines with journalctl"
+- **THEN** `journalctl -n 20` is proposed
+
+#### Scenario: tar
+- **WHEN** tar is learned with only its help and version forms and the user asks "list the files in archive.tar with tar"
+- **THEN** no command is proposed and Cyore says which tar commands it learned
+
+### Requirement: A mode's values are its own
+A SYNOPSIS line that starts with a required option SHALL NOT decide which values the program's
+other options take.
+
+#### Scenario: tar
+- **WHEN** the user learns tar
+- **THEN** neither `tar -x {file}` nor `tar -A {file}` is learned
+
+### Requirement: Commands from other manual pages
+When a program's manual points to other manual pages for its commands, learning it SHALL offer,
+as one list approved with one y, to read the manual index for those pages and the group pages it
+lists, and SHALL offer from them only commands whose description starts with a reading verb,
+with no risky word and nothing about secrets.
+
+#### Scenario: docker
+- **WHEN** the user learns docker and approves reading its pages
+- **THEN** "list docker containers" proposes `docker container ls`, and `docker run` is not learned
+
+#### Scenario: gh
+- **WHEN** the user learns gh and approves reading its pages
+- **THEN** "list my pull requests with gh" proposes `gh pr list`, and `gh auth token` is not learned
