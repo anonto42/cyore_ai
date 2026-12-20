@@ -57,3 +57,10 @@ learn journalctl | n | y | y                                             => not 
 # A mode's values are not every option's; a given file must be used.
 learn tar | n | y | y                                                    => not → tar -x && not → tar -A
 learn tar | n | y | y | list the files in archive.tar with tar | n        => not Shell(tar --help && says won't guess another program
+# Learning fixes (improve-manual-reading): od's one-letter formats, fold's width named as columns,
+# rev's own form, objdump's forms with the file, and no phrase from a "do not" description.
+learn od | n | y | y | dump notes.txt as hex with od | n                  => runs od -x notes.txt
+learn fold | n | y | y | wrap notes.txt at 20 columns with fold | n       => runs fold -w 20 notes.txt
+learn rev | n | y | y | reverse each line of notes.txt with rev | n      => runs rev notes.txt
+learn objdump | n | y | y | disassemble src/main.rs with objdump | n      => runs objdump --disassemble-all src/main.rs
+learn nl | n | y | y | show notes.txt with line numbers using nl | n     => runs nl notes.txt

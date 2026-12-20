@@ -902,6 +902,11 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("invert", &["without", "exclude", "excluding"]),
     // "what does hostnamectl say about my machine" → "Show system hostname …".
     ("system", &["machine", "computer"]),
+    // "dedupe notes.txt" → `sort -u` ("duplicates" stays with "repeat" above: "show the
+    // duplicate lines" is `uniq -d`); "wrap at 20 columns" → `fold -w`; "as hex" → `od -x`.
+    ("unique", &["dedupe", "deduplicate", "distinct"]),
+    ("width", &["column", "columns", "wide"]),
+    ("hexadecimal", &["hex"]),
 ];
 
 /// A word as the matcher compares it: its stem, read through `SYNONYMS` ("showing" → "list").
@@ -949,6 +954,9 @@ fn generic(word: &str) -> bool {
 const REQUEST_VERBS: &[&str] = &[
     "show", "list", "display", "view", "print", "get", "run", "start", "stop", "open", "check",
     "find", "search", "count", "make", "create",
+    // "dump a.txt as hex with od" is `od -x` ("select hexadecimal …"), not od's own form
+    // ("dump files in octal and other formats") on "dump" alone.
+    "dump",
 ];
 
 /// Words that ask for something and are never a learned form's value ("show data.json with jq
@@ -1112,8 +1120,10 @@ pub fn manual_forms(
         }
         // What the manual says it does, as one more phrase (add-device-knowledge): more words
         // for `closest` to match ("which clients are attached to tmux"), and training sentences.
-        // (Not for a form with values: the phrase must name them to fill them in.)
-        // Nor for an option: `version` and `ignore case` say it better than a long sentence.
+        // A form with values gets them after it, since a phrase must name them to fill them in
+        // ("objdump print the symbol table entries of the file {file}": without it, "show the
+        // symbols of /bin/ls" was `--show-all-symbols`).
+        // Not for an option whose name says it: `version` and `ignore case` say it better.
         // An option whose name its description does not use is described too: `--dmesg`,
         // "Show only kernel messages" (journalctl).
         let option = f.sub.starts_with('-');
@@ -1125,10 +1135,17 @@ pub fn manual_forms(
             && !crate::device::content_words(&f.words)
                 .iter()
                 .any(|w| summary_words.contains(&stem(w)));
-        if let Some(described) =
-            described(tool, &f.summary).filter(|_| !command.contains('{') && (!option || cryptic))
-        {
-            phrases.push(described);
+        if let Some(described) = described(tool, &f.summary).filter(|_| !option || cryptic) {
+            let places: Vec<&str> = f
+                .words
+                .split_whitespace()
+                .filter(|w| crate::shortcuts::placeholder_word(w).is_some())
+                .collect();
+            if places.is_empty() {
+                phrases.push(described);
+            } else {
+                phrases.push(format!("{described} {}", places.join(" ")));
+            }
         }
         for phrase in phrases {
             let phrase = crate::shortcuts::normalise(&phrase);
@@ -1159,7 +1176,20 @@ fn described(tool: &str, summary: &str) -> Option<String> {
         words.first().map(String::as_str),
         Some("if" | "when" | "with")
     );
-    (words.len() >= 2 && !conditional).then(|| format!("{tool} {}", words.join(" ")))
+    // A negation says the opposite of its words: nl's `-p` "do not reset line numbers …" is not
+    // what "show notes.txt with line numbers" asks for, and jq's "Don´t read any input at all"
+    // lost its apostrophe word and read "read any input at all".
+    let first_two: Vec<String> = summary
+        .split_whitespace()
+        .take(2)
+        .map(|w| w.to_lowercase().replace(['´', '’', '\''], "'"))
+        .collect();
+    let negative = matches!(
+        first_two.first().map(String::as_str),
+        Some("don't" | "doesn't" | "never" | "not" | "no")
+    ) || (matches!(first_two.first().map(String::as_str), Some("do" | "does"))
+        && first_two.get(1).is_some_and(|w| w == "not"));
+    (words.len() >= 2 && !conditional && !negative).then(|| format!("{tool} {}", words.join(" ")))
 }
 
 /// How to teach a tool, shown after `learn <tool>` when its manual gave no commands.
@@ -1848,6 +1878,18 @@ mod tests {
             ),
             ("base64", "base64 decode {file}", "base64 -d {file}"),
             (
+                "fold",
+                "fold width {count} in {file}",
+                "fold -w {count} {file}",
+            ),
+            ("fold", "fold wrap each input line {file}", "fold {file}"),
+            (
+                "od",
+                "od select hexadecimal 2-byte units {file}",
+                "od -x {file}",
+            ),
+            ("od", "od dump files octal other {file}", "od {file}"),
+            (
                 "diff",
                 "diff side by side {file} {file2}",
                 "diff -y {file} {file2}",
@@ -1859,6 +1901,17 @@ mod tests {
             other => panic!("{step}: {other:?}"),
         };
         assert_eq!(one("sort notes.txt numerically"), "sort -n notes.txt");
+        assert_eq!(
+            one("wrap notes.txt at 20 columns with fold"),
+            "fold -w 20 notes.txt"
+        );
+        assert_eq!(one("dump a.txt as hex with od"), "od -x a.txt");
+        // A description that says "do not" is no phrase.
+        assert_eq!(
+            described("nl", "do not reset line numbers for each section"),
+            None
+        );
+        assert_eq!(described("jq", "Don´t read any input at all."), None);
         assert_eq!(
             one("sort notes.txt in reverse with sort"),
             "sort -r notes.txt"

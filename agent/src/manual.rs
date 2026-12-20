@@ -395,8 +395,13 @@ fn synopsis_forms(tool: &str, lines: &[&str]) -> (Takes, Vec<Vec<&'static str>>)
         // Top-level groups: `[-c shell-command]`, `[FILE...]`, `PATTERNS`.
         let mut groups: Vec<String> = Vec::new();
         let mut depth = 0i32;
-        for word in form.split_whitespace().skip(1) {
-            if depth > 0 {
+        let words: Vec<&str> = form.split_whitespace().skip(1).collect();
+        for (i, &word) in words.iter().enumerate() {
+            // The last word with no bracket is outside every group even when the manual's
+            // brackets do not balance: objdump's `[--visualize-jumps[=color|…]` never closes,
+            // and its `objfile...` was taken as part of it (no form had the file).
+            let last_bare = i + 1 == words.len() && !word.contains(['[', ']']);
+            if depth > 0 && !last_bare {
                 let last = groups.last_mut().expect("open group");
                 last.push(' ');
                 last.push_str(word);
@@ -753,10 +758,11 @@ fn prints_only(lines: &[&str]) -> bool {
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect();
-    // "Write … to standard output" only prints.
+    // "Write … to standard output" only prints, and so does "copies the specified files to
+    // standard output" (rev).
     let to_stdout = first.contains("to standard output");
     if to_stdout {
-        said.retain(|w| w != "write" && w != "writes");
+        said.retain(|w| !matches!(w.as_str(), "write" | "writes" | "copy" | "copies"));
     }
     // "Print the prime factors …"; or anything that goes to standard output ("The rev utility
     // copies the specified files to standard output").
@@ -912,6 +918,22 @@ fn option_entry(line: &str) -> Option<(Option<String>, Option<String>, bool, Str
     // jq's style ends the names with `:`; every word before it is part of them.
     let all_names = text.ends_with(':');
     let words: Vec<&str> = text.split_whitespace().collect();
+    // How many spaces come before each word: in the manual's layout the description starts
+    // after a wide gap, even when it starts in lowercase (od's `-x     same as -t x2, …`); a
+    // value follows its name after one space (`-e PATTERNS`).
+    let mut gaps: Vec<usize> = Vec::new();
+    let mut spaces = 0;
+    let mut in_word = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            spaces += 1;
+            in_word = false;
+        } else if !in_word {
+            gaps.push(spaces);
+            spaces = 0;
+            in_word = true;
+        }
+    }
     let (mut short, mut long, mut value) = (None, None, false);
     let mut i = 0;
     let mut after_comma = true; // the first word is a name
@@ -952,8 +974,9 @@ fn option_entry(line: &str) -> Option<(Option<String>, Option<String>, bool, Str
         } else {
             // After a name: an argument (`FILE`, `file`, `<n>`, `[=WHEN]`), or the description,
             // which starts with a capital and goes on in lowercase (`Output a usage …`).
-            let description = word.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-                && word.chars().skip(1).any(|c| c.is_ascii_lowercase());
+            let description = (word.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                && word.chars().skip(1).any(|c| c.is_ascii_lowercase()))
+                || gaps.get(i).is_some_and(|&gap| gap >= 2);
             if description {
                 break;
             }
@@ -980,6 +1003,21 @@ fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
         let Some((short, long, value, same_line)) = option_entry(line) else {
             continue;
         };
+        // A description in lowercase on the same line (od's `-x     same as -t x2, …`) belongs
+        // to an option only in a list of options: cut's `-M     from first to M'th …` is a row
+        // of the table of ranges (`N`, `N-`, `N-M`, `-M`), not an option.
+        let lowercase = same_line
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase());
+        let after_option = lines[..i]
+            .iter()
+            .rev()
+            .find(|l| !l.trim().is_empty() && indent(l) == ENTRY_INDENT)
+            .is_some_and(|l| l.trim_start().starts_with('-'));
+        if lowercase && !after_option {
+            continue;
+        }
         let mut rest: Vec<&str> = vec![same_line.as_str()];
         rest.extend(
             lines[i + 1..]
@@ -994,7 +1032,17 @@ fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
             .then(|| option_value(line))
             .flatten()
             .or_else(|| (value && unnamed && says_number(&rest.join(" "))).then_some("count"));
-        entries.push((short, long, value, summary_of(&rest, 0), value_kind));
+        // od's `-x     same as -t x2, select hexadecimal 2-byte units`: what it does is after
+        // the comma.
+        let summary = summary_of(&rest, 0);
+        let summary = match summary
+            .strip_prefix("same as ")
+            .and_then(|s| s.split_once(", "))
+        {
+            Some((_, what)) => what.trim().to_string(),
+            None => summary,
+        };
+        entries.push((short, long, value, summary, value_kind));
     }
     // A program whose own action downloads or uploads (wget, "the network downloader") writes or
     // sends with every form: only its version and help (add-value-learning).
@@ -2281,6 +2329,11 @@ OPTIONS
             let lines: Vec<&str> = text.lines().collect();
             prints_only(&lines)
         };
+        // Copying to standard output only prints (rev).
+        assert!(only(
+            "rev - reverse lines characterwise",
+            "The rev utility copies the specified files to standard output, reversing the order."
+        ));
         assert!(only(
             "lsof - list open files",
             "Lsof revision 4.95 lists on its standard output"
@@ -2370,5 +2423,49 @@ GENERAL COMMANDS
         let commands: Vec<String> = learned.forms.iter().map(|f| command("gh", f)).collect();
         assert_eq!(commands, ["gh pr list", "gh repo show-default"]);
         assert!(learned.skipped.contains(&"repo set-default".to_string()));
+    }
+
+    /// A description that starts in lowercase after the wide gap is not a value (od's traditional
+    /// formats), and "same as -t x2," is left out of what it does.
+    #[test]
+    fn test_lowercase_description_after_gap() {
+        let entry = option_entry("       -x     same as -t x2, select hexadecimal 2-byte units");
+        assert_eq!(
+            entry,
+            Some((
+                Some("-x".to_string()),
+                None,
+                false,
+                "same as -t x2, select hexadecimal 2-byte units".to_string()
+            ))
+        );
+        // A value still follows its name after one space.
+        let entry = option_entry("       -e PATTERNS, --regexp=PATTERNS").unwrap();
+        assert!(entry.2);
+        let manual = "NAME\n       od - dump files in octal and other formats\n\nSYNOPSIS\n       od [OPTION]... [FILE]...\n\nDESCRIPTION\n       Write an unambiguous representation of FILE to standard output.\n\n       -v, --output-duplicates\n              do not use * to mark line suppression\n\n       -x     same as -t x2, select hexadecimal 2-byte units\n\n";
+        let learned = learn_from("od", manual);
+        let hex = learned
+            .forms
+            .iter()
+            .find(|f| f.args == "-x {file}")
+            .expect("od -x");
+        assert_eq!(hex.summary, "select hexadecimal 2-byte units");
+        // A row of a table of ranges is not an option (cut's `-M`).
+        let manual = "NAME\n       cut - remove sections from each line of files\n\nSYNOPSIS\n       cut OPTION... [FILE]...\n\nDESCRIPTION\n       Print selected parts of lines from each FILE to standard output.\n\n       N-M    from N'th to M'th (included) byte, character or field\n\n       -M     from first to M'th (included) byte, character or field\n\n";
+        assert!(
+            !learn_from("cut", manual)
+                .forms
+                .iter()
+                .any(|f| f.sub == "-M")
+        );
+    }
+
+    /// The last bare word of a synopsis is a value even when the manual's brackets do not balance
+    /// (objdump's `[--visualize-jumps[=color|…]` never closes).
+    #[test]
+    fn test_synopsis_unbalanced_brackets() {
+        let manual = "SYNOPSIS\n       objdump [-a|--archive-headers]\n               [--visualize-jumps[=color|=off]\n               [-H|--help]\n               objfile...\n\nDESCRIPTION\n";
+        let lines: Vec<&str> = manual.lines().collect();
+        assert_eq!(synopsis_forms("objdump", &lines).1[0], vec!["file"]);
     }
 }
