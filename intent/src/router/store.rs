@@ -23,6 +23,27 @@ pub struct TrainingSummary {
     pub seed: u64,
     pub best_epoch: usize,
     pub validation_intent_accuracy: f64,
+    /// The fingerprint of the data it learned from (`data_fingerprint`). `make scenarios` stops
+    /// when today's data has another: a router trained on older data would be tested instead of
+    /// the one a release trains (it hid a fault in v0.14.0 and v0.14.1). Empty in older models.
+    #[serde(default)]
+    pub data: String,
+}
+
+/// A fingerprint of what a router learns from: `train.jsonl` and `intents.json` in `data_dir`.
+/// FNV-1a over their bytes: std only, and not for security, it only has to notice a change.
+pub fn data_fingerprint(data_dir: &Path) -> Result<String, String> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for name in ["train.jsonl", "intents.json"] {
+        let path = data_dir.join(name);
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        for byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    Ok(format!("{hash:016x}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

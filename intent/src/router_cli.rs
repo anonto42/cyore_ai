@@ -281,6 +281,7 @@ fn train(o: &Options) -> Result<(), RouterFailure> {
             seed: o.seed,
             best_epoch: trained.best_epoch,
             validation_intent_accuracy: trained.best.val_intent_accuracy,
+            data: store::data_fingerprint(&o.data).map_err(RouterFailure::Run)?,
         },
     };
     store::save(&o.model, &trained.model, &meta).map_err(RouterFailure::Run)?;

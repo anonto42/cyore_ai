@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-routed gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -37,6 +37,7 @@ help:
 	@printf '%s\n' '  make router-train    Train the router, the fast model that reads every request first (about a minute)'
 	@printf '%s\n' '  make router-eval     Score the router on the development set'
 	@printf '%s\n' '  make router-quantize Write the int8 copy of the router and compare it with f32'
+	@printf '%s\n' '  make router-seeds    Train the router with seeds 1, 2, 42 and print the mean dev scores'
 	@printf '%s\n' '  make router-routed   Score router, GPT and the routed pair side by side (dev, int8)'
 	@printf '%s\n' '  make gpt-data        Write the GPT corpus (chat transcripts) into data/gpt/'
 	@printf '%s\n' '  make gpt-train       Train the tiny GPT, for words, plans and unsure requests (hours on a laptop CPU)'
@@ -118,8 +119,10 @@ mnist:
 
 # install.sh and `cyore upgrade` against a fake local release (no network, temporary HOME).
 # Scenario tests (add-scenarios): the real cyore, with its embedded models, on the cases in
-# agent/scenarios/*.txt, each in a fresh configuration. SCENARIOS=todo runs one file.
-scenarios:
+# agent/scenarios/*.txt, each in a fresh configuration. SCENARIOS=todo runs one file. The data is
+# made again first, and the run stops if the router was trained on other data: it must be the
+# router a release trains (improve-router-values).
+scenarios: commands-data
 	@$(CARGO) test --release -q -p agent --test scenarios -- --ignored --nocapture
 
 test-install:
@@ -145,6 +148,11 @@ router-eval:
 
 router-quantize:
 	@$(CARGO) run --release -q -p intent -- quantize-router $(ARGS)
+
+# Dev scores over several training seeds and their mean: judge a catalog change on these, not on
+# one run (improve-router-values). SEEDS="1 2 3 42" for others; ~75 s per seed.
+router-seeds:
+	@sh scripts/router-seeds.sh $(SEEDS)
 
 # Router alone, GPT alone and the routed pair, as cyore uses them (needs both trained).
 router-routed:

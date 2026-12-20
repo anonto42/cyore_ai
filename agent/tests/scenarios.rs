@@ -62,6 +62,38 @@ fn parse(file: &str, text: &str) -> Vec<Case> {
     cases
 }
 
+/// Stops unless the router in data/models/router is the one today's data trains: the one a
+/// release builds. A router left from older data passed the scenarios before v0.14.0 while the
+/// released one proposed `sha256sum notes.txt` for "print notes.txt". `make scenarios`
+/// regenerates the data first, so a catalog change shows here too.
+fn check_router_is_current() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let models = root.join("data/models/router");
+    let retrain = "run `make router-train router-quantize`, then `make scenarios` again";
+    let meta: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(models.join("meta.json")).expect("data/models/router/meta.json"),
+    )
+    .expect("meta.json is JSON");
+    let trained_on = meta["training"]["data"].as_str().unwrap_or("");
+    let today = intent::router::store::data_fingerprint(&root.join("data/commands"))
+        .expect("data/commands");
+    assert_eq!(
+        trained_on, today,
+        "the router was trained on other data than data/commands: {retrain}"
+    );
+    // The binary embeds the int8 file: it must come from this training.
+    let modified = |f: &str| {
+        std::fs::metadata(models.join(f))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    assert!(
+        modified("model-q8.bpk") >= modified("model.bpk"),
+        "model-q8.bpk is older than model.bpk: {retrain}"
+    );
+}
+
 /// A fresh folder under the system temp folder.
 fn fresh_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
@@ -171,6 +203,7 @@ fn failed_check(case: &Case, out: &str) -> Option<String> {
 #[test]
 #[ignore = "needs the trained models: run with `make scenarios`"]
 fn scenarios() {
+    check_router_is_current();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios");
     let only = std::env::var("SCENARIOS").unwrap_or_default();
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
