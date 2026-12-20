@@ -1097,3 +1097,15 @@ A learned form SHALL NOT get a phrase from a description that starts with a nega
 #### Scenario: nl
 - **WHEN** nl is learned and the user asks "show notes.txt with line numbers using nl"
 - **THEN** `nl notes.txt` is proposed, not `nl -p notes.txt`
+
+### Requirement: Reading modes
+A program's SYNOPSIS line for one mode SHALL be learned as a command only when that mode's option
+is described with a safe, reading verb; modes that write SHALL NOT be learned.
+
+#### Scenario: Listing an archive
+- **WHEN** tar is learned and the user asks "list the files in archive.tar with tar"
+- **THEN** `tar -t -f archive.tar` is proposed
+
+#### Scenario: Making an archive
+- **WHEN** tar is learned and the user asks "make a tar archive of src"
+- **THEN** no command is proposed
