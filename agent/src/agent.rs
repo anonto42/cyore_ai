@@ -2166,9 +2166,16 @@ impl<'r> Agent<'r> {
         if parts.iter().all(sure) {
             return parts;
         }
-        // "show the size of src, docs and target": one request, then more values for it.
+        // "show the size of src, logs and notes.txt": one request, then more values for it.
+        // Only files and folders (a `.`, `/` or `~` in them, or here): other words may belong
+        // together, and "search for cats and dogs" is one search, not one for "dogs" too
+        // (improve-router-values: once the router was sure of "search for cats" it split).
+        let place = |v: &String| {
+            let v = v.trim();
+            v.contains(['.', '/', '~']) || self.cwd().join(v).exists()
+        };
         match crate::steps::with_values(&parts) {
-            Some(each) if each.iter().all(sure) => each,
+            Some(each) if parts[1..].iter().all(place) && each.iter().all(sure) => each,
             _ => whole,
         }
     }
@@ -5136,6 +5143,17 @@ mod tests {
         let (text, ran) = session(&runner, false, "lines in a.txt and b.txt\ny\ny\n");
         assert!(text.contains("Step 2/2: lines in b.txt"), "{text}");
         assert_eq!(ran, ["wc -l a.txt", "wc -l b.txt"]);
+        // A word that is no file or folder is not one more value: "cats" may belong to what
+        // came before ("search for cats and dogs").
+        let runner = RecordingRunner::default();
+        let (text, _) = session(
+            &runner,
+            false,
+            "lines in a.txt and cats
+n
+",
+        );
+        assert!(!text.contains("Step 2/2"), "{text}");
     }
 
     #[test]
