@@ -710,7 +710,7 @@ cyore> open project web                        → both steps for `web`, each y
 - `send-keys` is never learned by itself (it types into a shell: "send" is risky); teach it by
   hand if you want it.
 
-## Using learned tools in your own words (improve-learned-tool-use, add-value-learning, add-command-pages)
+## Using learned tools in your own words (improve-learned-tool-use, add-value-learning, add-command-pages, improve-manual-reading, add-reading-modes)
 
 Tried on 31 programs with 71 everyday requests (2026-12-18), commands proposed went from 12
 to 36:
@@ -723,7 +723,13 @@ cyore> search for hello with ripgrep                  → rg hello        (the r
 cyore> list docker containers                         → docker container ls
 cyore> list my pull requests with gh                  → gh pr list
 cyore> compress notes.txt with gzip                   → I learned only 1 gzip command: … I won't guess another program.
+cyore> dump a.txt as hex with od                      → od -x a.txt
+cyore> wrap notes.txt at 20 columns with fold         → fold -w 20 notes.txt
+cyore> list the files in archive.tar with tar         → tar -t -f archive.tar
+cyore> make a tar archive of src                      → I learned only 3 tar commands: … I won't guess another program.
 ```
+
+A second round (2026-12-20, 67 programs, 140 requests) took proposed commands from 63 to 70.
 
 - **A named tool is kept:** a request that names a learned tool never runs a different
   program; when none of its learned commands fits, Cyore says which it learned and how to
@@ -750,6 +756,17 @@ cyore> compress notes.txt with gzip                   → I learned only 1 gzip 
   run, execute, launch or install something (tmux `display-popup`, gh `copilot`).
 - **Learning again** (`learn <tool>` once more) adds what the manual now offers and lists saved
   forms that it now leaves out: y forgets them, n keeps them (for one you taught yourself).
+- **Reading a manual:** an option whose description starts in lowercase after the manual's wide
+  gap is an option (od's `-x     same as -t x2, select hexadecimal 2-byte units`), but only in a
+  list of options: cut's `-M` row of its table of ranges is not one. The synopsis's last bare
+  word is a value even when the manual's brackets do not balance (objdump's `objfile...`).
+  Descriptions become phrases for forms with values too ("print the symbol table entries of the
+  file {file}"), never from a negation ("do not reset line numbers" matched "with line numbers").
+- **Modes:** a program whose synopsis gives one line per mode (`tar -t [-f ARCHIVE] …`) gets a
+  command for a mode that only reads, by its option's description ("List the contents of an
+  archive"): `tar -t -f {file}`. Modes that write (`-c`, `-x`) are never learned.
+- **Words that change things** (make, create, extract, delete, compress …) fit only a form whose
+  phrase says them: "make a tar archive of src" is not `tar -t -f src` on "archive" alone.
 - **Questions that ask a tool** ("what is my hostname according to hostnamectl", "which
   sessions does loginctl list") run it; "what is hostnamectl" is a question about it.
 
