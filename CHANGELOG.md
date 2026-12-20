@@ -5,6 +5,24 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-20
+
+### Added
+- "count the words in notes.txt" → `wc -w notes.txt` (it was `wc -l`, the lines).
+- "ping example.com 3 times" → `ping -c 3 example.com`; without a number, 4 pings as before.
+- `make router-seeds`: the router's development scores over several training seeds and their
+  mean. One training run is one draw, so router changes are compared on the mean.
+
+### Fixed
+- "print notes.txt" proposed `sha256sum notes.txt` in v0.14.0 and v0.14.1; it is `cat` again.
+  The router tested before those releases was older than the one they shipped: the router now
+  records which data it learned from, and `make scenarios` stops when it is out of date.
+- "search for hello in notes.txt" keeps the word (`grep -n hello notes.txt`); short requests
+  such as "list the files" and "find files named notes" are steadier; "shutdown the computer"
+  is refused, not read as a security audit.
+- "search for cats and dogs" is one search: a request is spread over several values only when
+  they are files or folders ("count the lines in a.txt, b.txt and src/main.rs").
+
 ## [0.14.1] - 2026-12-20
 
 ### Fixed
@@ -662,7 +680,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/anonto42/cyore_ai/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/anonto42/cyore_ai/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anonto42/cyore_ai/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/anonto42/cyore_ai/compare/v0.12.0...v0.13.0
