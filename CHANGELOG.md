@@ -5,6 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-20
+
+### Fixed
+- Learning reads more of each manual correctly: od learns its formats ("dump a.txt as hex with
+  od" → `od -x a.txt`), objdump's commands take the file they read (`objdump --disassemble-all
+  /bin/ls`), rev learns `rev {file}`, comm and uniq learn their remaining options.
+- Learned tools in your own words: "wrap notes.txt at 20 columns with fold" → `fold -w 20
+  notes.txt`, "reformat notes.txt to 40 columns with fmt" → `fmt -w 40 notes.txt`, "dedupe
+  notes.txt with sort" → `sort -u notes.txt`. A description that starts with "do not" is no
+  longer a phrase (it matched the opposite request).
+- Not learned any more: cut's and numfmt's `-M`, which is a row of a table, not an option.
+  Learn cut or numfmt again to drop it.
+
 ## [0.15.0] - 2026-12-20
 
 ### Added
@@ -680,7 +693,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/anonto42/cyore_ai/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/anonto42/cyore_ai/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/anonto42/cyore_ai/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anonto42/cyore_ai/compare/v0.13.0...v0.14.0

@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "dataset",
  "intent",
@@ -2172,7 +2172,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "dataset"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3359,7 +3359,7 @@ dependencies = [
 
 [[package]]
 name = "intent"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "burn",
  "burn-core",
@@ -3834,7 +3834,7 @@ dependencies = [
 
 [[package]]
 name = "mnist"
-version = "0.15.0"
+version = "0.15.1"
 
 [[package]]
 name = "moddef"
@@ -5022,7 +5022,7 @@ dependencies = [
 
 [[package]]
 name = "rust-kb"
-version = "0.15.0"
+version = "0.15.1"
 
 [[package]]
 name = "rustc-demangle"
