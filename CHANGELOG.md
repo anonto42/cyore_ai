@@ -5,6 +5,23 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-20
+
+### Added
+- Learning reads a program's modes that only read: after `learn tar`, "list the files in
+  archive.tar with tar" → `tar -t -f archive.tar` (also "show what is inside archive.tar").
+  Modes that write (`tar -c`, `tar -x`) are still never learned. Learn tar again to add it.
+
+### Changed
+- A command the GPT is less than 0.9 sure of is no longer proposed; Cyore says it is not sure.
+  On the development set most of those were wrong ("open the pod bay doors" → `ip route`).
+- An explanation of output ("what does this mean?") is shown only when every number in it is in
+  the output; otherwise Cyore says it can't explain it reliably.
+
+### Fixed
+- A request to make, extract, delete or change something no longer matches a learned command
+  that only reads: "make a tar archive of src" is not `tar -t -f src`.
+
 ## [0.15.1] - 2026-12-20
 
 ### Fixed
@@ -693,7 +710,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/anonto42/cyore_ai/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/anonto42/cyore_ai/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/anonto42/cyore_ai/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/anonto42/cyore_ai/compare/v0.14.0...v0.14.1
