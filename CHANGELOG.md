@@ -5,6 +5,15 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-20
+
+### Fixed
+- A built-in program named without "with" is the one that runs: "check the md5sum of a.txt"
+  proposed `readelf -h a.txt`. Names that are English words (free, file, find …) still need
+  "with", "using" or "according to"; "what is grep" is still answered in words, and "where is
+  nproc installed" is still `which nproc`.
+- "ping example.com 3 times" is a request, not a typed command run word for word.
+
 ## [0.14.0] - 2026-12-18
 
 ### Added
@@ -653,7 +662,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/anonto42/cyore_ai/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anonto42/cyore_ai/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/anonto42/cyore_ai/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/anonto42/cyore_ai/compare/v0.11.0...v0.12.0
