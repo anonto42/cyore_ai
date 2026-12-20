@@ -5,7 +5,7 @@
 //
 // Standard library only: `std::net` for TCP, `std::thread` for doing many probes at once.
 // `folders` and `packages` (improve-research-and-basics) only read folder listings and package
-// records on disk.
+// records on disk; `readtext` (add-document-reading) only reads one file.
 
 pub mod beewave;
 pub mod folders;
@@ -13,6 +13,7 @@ pub mod netscan;
 pub mod packages;
 pub mod ports;
 pub mod portscan;
+pub mod readtext;
 pub mod whois;
 
 use std::time::{Duration, Instant};
@@ -74,6 +75,8 @@ pub fn run(
         ("folders", []) => Some(folders::run(None, cwd, deadline)),
         ("folders", [dir]) => Some(folders::run(Some(dir), cwd, deadline)),
         ("packages", []) => Some(packages::run()),
+        ("readtext", [file]) => Some(readtext::run(file, cwd)),
+        ("readtext", _) => Some(Output::failed("readtext: expected one file".to_string())),
         ("folders" | "packages", _) => Some(Output::failed(format!(
             "{program}: {}",
             if program == "folders" {

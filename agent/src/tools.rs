@@ -68,6 +68,10 @@ pub enum Decision {
         note: String,
         then: Option<String>,
     },
+    /// Read a document into the library (add-document-reading): the file as typed ("guide.pdf",
+    /// "~/My Books/a.epub"). The agent finds it, reads it with a command it shows and asks y
+    /// for, keeps its sections, and offers the commands it describes as learned forms.
+    ReadDocument(String),
     /// Learn what every installed program is for (add-device-knowledge): `man -s 1,8 -k .`,
     /// shown and confirmed, read into the device list (device.rs).
     LearnDevice,
@@ -2747,7 +2751,10 @@ impl Interpreter for GptInterpreter {
                 }
             },
         );
-        if reply.plan && !reply.commands.is_empty() && confidence >= self.threshold {
+        // A plan whose steps still hold the model's own markers ("file vim/ steps: <|cmd|>…") is
+        // a reply that went wrong: not shown as a plan.
+        let malformed = reply.commands.iter().any(|c| c.contains("<|"));
+        if reply.plan && !reply.commands.is_empty() && confidence >= self.threshold && !malformed {
             Answer::Plan {
                 intro: reply.text.clone(),
                 commands: reply.commands.clone(),

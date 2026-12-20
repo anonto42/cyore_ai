@@ -1,0 +1,25 @@
+# Reading documents into the library (add-document-reading): `read <file>` for documents,
+# `learn from <file>` for any file; answers quote the document; its commands that only read
+# become learned forms after a y.
+library                                                  => says haven't read any documents
+learn from guide.md                                      => says readtext && says guide.md && says skipped
+learn from guide.md | y                                  => says kept it && says 5 sections
+learn from guide.md | n                                  => not kept it
+learn from guide.md | y | y                              => says learned 2 commands for traceroute
+learn from guide.md | y | n                              => says not learned
+learn from guide.md | y | y | learned                    => says traceroute (2 forms) && says traceroute -n {host} && not wget -c
+learn from guide.md | y | n | what does the book say about disk space => says from "guide", 2. du command && says du -sh logs
+learn from guide.md | y | n | how do I show hidden files => says 1. ls command && says -a → shows hidden files
+learn from guide.md | y | n | ask the guide about wget   => says 4. wget command
+learn from guide.md | y | n | what does the book say about kubernetes => says found nothing about "kubernetes"
+learn from guide.md | y | y | trace the route to example.org with traceroute | n => runs traceroute example.org
+learn from guide.md | y | n | library                    => says i have read 1 document && says guide
+learn from guide.md | y | n | library forget guide | library => says forgot "guide" && says haven't read any documents
+read guide.html | y | how do I save a file in vim        => says from "guide", saving && says :w to save
+read guide.html | y | library                            => says guide (3 sections
+# The plain verb shows a text file; only a document is read into the library.
+read notes.txt                                           => runs cat notes.txt
+read missing.pdf                                         => says can't find the file missing.pdf
+read old.doc                                             => says can't find the file old.doc
+# Without documents, "how do I" questions go on as before.
+how do I show hidden files                               => not from "

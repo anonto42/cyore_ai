@@ -80,6 +80,18 @@ const PROGRAMS: &[(&str, &str)] = &[
         "shows a program's manual (here as plain text, to learn its commands)",
     ),
     (
+        "pdftotext",
+        "prints the text of a PDF (here to the screen, to keep what it says)",
+    ),
+    (
+        "unzip",
+        "prints a file from inside a zip archive (here a document's text part; nothing is extracted)",
+    ),
+    (
+        "readtext",
+        "Cyore's built-in reader of a text, Markdown or HTML file, for its library (read-only)",
+    ),
+    (
         "portscan",
         "Cyore's built-in port scanner (TCP connect scan)",
     ),

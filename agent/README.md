@@ -770,6 +770,40 @@ A second round (2026-12-20, 67 programs, 140 requests) took proposed commands fr
 - **Questions that ask a tool** ("what is my hostname according to hostnamectl", "which
   sessions does loginctl list") run it; "what is hostnamectl" is a question about it.
 
+## Reading documents (`read <file>`, add-document-reading)
+
+```
+cyore> read ~/Documents/60 essential Linux commands with syntax & examples.pdf
+● Shell(pdftotext -enc UTF-8 "…/60 essential Linux commands with syntax & examples.pdf" -)   y
+● I read "60 essential Linux commands with syntax & examples" (5984 words) and kept it in my library: 73 sections.
+● It describes 6 commands I can learn, for diff, locate, traceroute, dig: …   y
+cyore> what does the book say about tar           → its "12. tar command" section, quoted
+cyore> how do I check disk space                  → its "31. df command" section
+cyore> trace the route to example.com with traceroute → traceroute example.com
+```
+
+- **Reading** is a command, shown and run after y: `pdftotext -enc UTF-8 <file> -` (PDF),
+  `unzip -p <file> word/document.xml | content.xml | *htm*` (Word, OpenDocument, EPUB), the
+  built-in `readtext <file>` (text, Markdown, HTML; refuses binary files). `safety::check_document`
+  allows exactly these forms (to the screen; nothing written or extracted); only their file
+  argument may hold shell characters (`syntax & examples.pdf`). `read` takes documents;
+  `learn from` / `study` any file ("read notes.txt" still shows it).
+- **Keeping** (library.rs): lines on at least half of a PDF's pages are dropped (headers, footers,
+  page numbers, "Skip to content"); sections start at headings (Markdown, `12. tar command`,
+  capitals, chapters; a heading seen again later was a table of contents line). Saved in
+  `library/` next to skills.txt, one Markdown file per document; `library`, `library forget`.
+- **Answers** quote the best section: words weighted by rarity, longer sections count less, more
+  of the question's words beat one rare word. "what does the book say about …", "according to
+  …", "ask <document> about …", and "how do I …" when a section clearly fits.
+- **Commands**: a section about one program becomes `--help` text for `manual::learn_from_help`,
+  with book value names mapped (`directory_or_path` → `directory`, `keyword` → `pattern`).
+  Stricter than a manual, because a book has no NAME line and leaves out option values: the
+  section's first sentence must say the program only reads; options must name nothing risky
+  (saves, downloads, overwrites, clears …) and no value ("for a specific user"); examples must
+  use listed options and say they only read; then `manual_forms` checks them as usual. Of the
+  60-command PDF: diff -i, locate -i/-r, dig -x, traceroute. The rest it describes are
+  programs Cyore already runs, never learns, or that change things.
+
 ## Scenario tests (`make scenarios`, add-scenarios)
 
 `agent/scenarios/*.txt` holds 286 cases over 12 features (commands, multi-task, to-do,

@@ -91,6 +91,22 @@ pub const MANUAL_MAX_LINES: usize = 20_000;
 pub const WEB_MAX_BYTES: usize = 512 * 1024;
 pub const WEB_MAX_LINES: usize = 10_000;
 
+/// A document is read whole to keep what it says (add-document-reading): 4 MB of text is a book
+/// of about 700 pages, and a bound on memory all the same.
+pub const DOCUMENT_MAX_BYTES: usize = 4 * 1024 * 1024;
+pub const DOCUMENT_MAX_LINES: usize = 100_000;
+
+/// How much of what `program` prints is kept: manuals, web pages and documents are read whole
+/// (up to their own bounds); everything else is shown, so it keeps the usual caps.
+fn limits(program: &str, max_bytes: usize, max_lines: usize) -> (usize, usize) {
+    match program {
+        "man" => (MANUAL_MAX_BYTES, MANUAL_MAX_LINES),
+        "lightpanda" => (WEB_MAX_BYTES, WEB_MAX_LINES),
+        "pdftotext" | "unzip" | "readtext" => (DOCUMENT_MAX_BYTES, DOCUMENT_MAX_LINES),
+        _ => (max_bytes, max_lines),
+    }
+}
+
 pub struct ProcessRunner {
     pub max_lines: usize,
     pub max_bytes: usize,
@@ -188,10 +204,11 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Option<Option<i32>> {
 
 impl ProcessRunner {
     /// Cap a built-in's text exactly like process output.
-    fn cap_text(&self, text: String) -> Captured {
+    fn cap_text(&self, program: &str, text: String) -> Captured {
+        let (max_bytes, max_lines) = limits(program, self.max_bytes, self.max_lines);
         let bytes = text.into_bytes();
-        let kept = bytes.len().min(self.max_bytes);
-        cap(&bytes[..kept], bytes.len() > kept, self.max_lines)
+        let kept = bytes.len().min(max_bytes);
+        cap(&bytes[..kept], bytes.len() > kept, max_lines)
     }
 }
 
@@ -207,8 +224,8 @@ impl Runner for ProcessRunner {
         ) {
             return RunOutcome::Finished {
                 code: Some(out.code),
-                stdout: self.cap_text(out.stdout),
-                stderr: self.cap_text(out.stderr),
+                stdout: self.cap_text(command.program(), out.stdout),
+                stderr: self.cap_text(command.program(), out.stderr),
             };
         }
         self.run_process(command, cwd, timeout, None, None)
@@ -279,11 +296,7 @@ impl ProcessRunner {
         };
         // A manual is read whole, to find a tool's commands in it (manual.rs, add-self-learning):
         // the tmux manual is 4,000 lines and 200 KB. Everything else keeps the usual caps.
-        let (max_bytes, max_lines) = match command.program() {
-            "man" => (MANUAL_MAX_BYTES, MANUAL_MAX_LINES),
-            "lightpanda" => (WEB_MAX_BYTES, WEB_MAX_LINES),
-            _ => (self.max_bytes, self.max_lines),
-        };
+        let (max_bytes, max_lines) = limits(command.program(), self.max_bytes, self.max_lines);
         // Both pipes exist because we asked for them above. With `live`, both threads send their
         // lines down one channel, so stdout and stderr appear in the order they were written.
         let (sender, receiver) = mpsc::channel::<String>();
@@ -557,10 +570,10 @@ mod tests {
             max_lines: 2,
             max_bytes: 1024,
         };
-        let captured = runner.cap_text("a\nb\nc\nd\n".to_string());
+        let captured = runner.cap_text("ls", "a\nb\nc\nd\n".to_string());
         assert_eq!(captured.text, "a\nb\n");
         assert_eq!(captured.omitted_lines, 2);
-        let captured = runner.cap_text("x".repeat(2000));
+        let captured = runner.cap_text("ls", "x".repeat(2000));
         assert!(captured.truncated_bytes);
     }
 }

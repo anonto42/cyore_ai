@@ -411,7 +411,7 @@ fn slug_to_title(path: &std::path::Path) -> String {
 
 /// `YYYY-MM-DD` (UTC) for a time, with no date crate: the civil-date algorithm
 /// (Howard Hinnant's `civil_from_days`), which converts a day count to a calendar date.
-fn ymd(t: SystemTime) -> String {
+pub(crate) fn ymd(t: SystemTime) -> String {
     let secs = t
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

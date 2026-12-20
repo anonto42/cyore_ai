@@ -289,6 +289,7 @@ fn reply_of(decision: &Decision) -> (String, String) {
         Decision::Report { topic, .. } => (String::new(), format!("a report on {topic}")),
         Decision::ReadTool { tool, .. } => (String::new(), format!("reading about {tool}")),
         Decision::Learn { tool, .. } => (String::new(), format!("learning {tool}")),
+        Decision::ReadDocument(file) => (String::new(), format!("reading {file}")),
         Decision::LearnDevice => (
             String::new(),
             "learning the tools on this device".to_string(),
@@ -436,6 +437,8 @@ pub struct Agent<'r> {
     skills: SharedSkills,
     /// The installed programs and what each is for (device.rs, add-device-knowledge).
     device: crate::device::SharedDevice,
+    /// The documents read (`read <file>`, add-document-reading).
+    library: crate::library::SharedLibrary,
     /// The notebook: research is kept in it (add-device-knowledge).
     notes: crate::notes::SharedNotes,
     /// The to-do list (add-todo-list): "do my todo list" runs its items as steps.
@@ -517,6 +520,14 @@ impl<'r> Agent<'r> {
                 .map(|f| f.with_file_name("device.txt")),
             !settings.dry_run,
         )));
+        // Documents read (`read guide.pdf`, add-document-reading): next to skills.txt.
+        let library = Rc::new(RefCell::new(crate::library::Library::load(
+            settings
+                .skills_file
+                .as_ref()
+                .map(|f| f.with_file_name("library")),
+            !settings.dry_run,
+        )));
         // The router's words: an installed program named like one ("watch", "tree") is not
         // taken as a tool to learn.
         let mut known_words: std::collections::HashSet<String> =
@@ -524,6 +535,12 @@ impl<'r> Agent<'r> {
         known_words.extend(crate::device::catalog_words());
         // Order matters: built-ins claim exact words first, the model takes everything else.
         let mut tools: Vec<Box<dyn Tool>> = vec![
+            // Before the shell-syntax tool: a document's name may have `&` ("syntax & examples.pdf").
+            Box::new(crate::library::ReadTool),
+            // Questions to what was read ("what does the book say about tar"), and `library`.
+            Box::new(crate::library::LibraryTool {
+                library: library.clone(),
+            }),
             Box::new(crate::tools::ShellSyntaxTool),
             // Before the change-files tool: "remove 2 from my todo list" is about the list.
             Box::new(crate::todo::TodoTool { todo: todo.clone() }),
@@ -660,6 +677,7 @@ impl<'r> Agent<'r> {
             tools,
             skills,
             device,
+            library,
             notes,
             todo,
             shortcuts: shortcut_store,
@@ -1937,6 +1955,7 @@ impl<'r> Agent<'r> {
                     then,
                 } => self.learn(&tool, research, read_manual, &note, then, input, out)?,
                 Decision::LearnDevice => self.learn_device(input, out)?,
+                Decision::ReadDocument(file) => self.read_document(&file, input, out)?,
             };
             self.finish_turn();
             let ran_before = tally.ran;
@@ -2011,7 +2030,7 @@ impl<'r> Agent<'r> {
             Decision::Report { .. } | Decision::ReadTool { .. } => {
                 Err("reports are made inside cyore".to_string())
             }
-            Decision::Learn { .. } | Decision::LearnDevice => {
+            Decision::Learn { .. } | Decision::LearnDevice | Decision::ReadDocument(_) => {
                 Err("learning happens inside cyore".to_string())
             }
             Decision::WebSearch { .. } => Err("web search works inside cyore".to_string()),
@@ -2668,6 +2687,226 @@ impl<'r> Agent<'r> {
             Err(e) => format!("I learned the {count} programs here for this session, but {e}."),
         };
         writeln!(out, "{}", style.say(&text))?;
+        Ok(true)
+    }
+
+    /// Read a document into the library (add-document-reading): find the file, print its text
+    /// with the reader for its kind (shown, needs y; not printed), clean it, split it into
+    /// sections and keep them, then offer the commands it describes as learned forms (listed,
+    /// saved only after another y).
+    fn read_document(
+        &mut self,
+        typed: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let style = self.style();
+        let say = |out: &mut dyn Write, text: &str| writeln!(out, "{}", style.say(text));
+        // The file, as typed: `~` is the home folder, a relative name is in the current folder.
+        let expanded = match (typed.strip_prefix('~'), self.settings.home.as_deref()) {
+            (Some(rest), Some(home)) => format!("{home}{rest}"),
+            _ => typed.to_string(),
+        };
+        let path = self.cwd.join(&expanded);
+        if !path.is_file() {
+            say(out, &format!("I can't find the file {typed}."))?;
+            return Ok(false);
+        }
+        if let Some(why) = crate::library::unreadable(&path) {
+            say(out, &format!("I can't read {typed}: it is {why}."))?;
+            return Ok(false);
+        }
+        let command = crate::library::reader_command(&path);
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| typed.to_string());
+        let why = format!("reading \"{name}\" to keep what it says (not printed)");
+        let raw = match self.read_quietly(&command, &why, &[], input, out)? {
+            Read::Text(text) => text,
+            Read::Declined => return Ok(true),
+            Read::Failed => {
+                let program = command.split_whitespace().next().unwrap_or("");
+                let missing =
+                    crate::skills::installed_at(program).is_none() && program != "readtext";
+                let text = match crate::library::reader_package(&path) {
+                    Some(package) if missing => {
+                        format!(
+                            "{program} is not installed here. To read this file, install {package}."
+                        )
+                    }
+                    _ if program == "readtext" => format!(
+                        "I couldn't read {typed}: I read text, Markdown and HTML files this way, and it is not one (or it could not be opened)."
+                    ),
+                    _ => format!("I couldn't read {typed}."),
+                };
+                say(out, &text)?;
+                return Ok(false);
+            }
+        };
+        let text = crate::library::clean(&crate::library::to_text(&path, &raw));
+        let words = text.split_whitespace().count();
+        if words < 20 {
+            say(
+                out,
+                &format!(
+                    "{typed} has almost no text I can read ({words} words). A scanned PDF is pictures of pages: reading it needs OCR, which Cyore does not have."
+                ),
+            )?;
+            return Ok(false);
+        }
+        let sections = crate::library::sections(&text, &name);
+        let doc = crate::library::Document {
+            name: name.clone(),
+            source: path.display().to_string(),
+            read: crate::notes::ymd(std::time::SystemTime::now()),
+            sections,
+        };
+        // The commands it describes, by program, checked like a manual's.
+        let home = self.settings.home.clone();
+        let existing = self.skills.borrow().forms();
+        let mut offered: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        let mut known = std::collections::BTreeSet::new();
+        for section in &doc.sections {
+            let Some(described) = crate::library::described(section) else {
+                continue;
+            };
+            let learned = crate::library::forms_of(&described);
+            let forms = crate::skills::manual_forms(
+                &described.program,
+                &learned.forms,
+                home.as_deref(),
+                &existing,
+            );
+            if forms.is_empty() {
+                // Its section is knowledge only: said below, by why.
+                known.insert(described.program.clone());
+                continue;
+            }
+            match offered.iter_mut().find(|(p, _)| *p == described.program) {
+                Some((_, all)) => {
+                    for form in forms {
+                        if !all.contains(&form) {
+                            all.push(form);
+                        }
+                    }
+                }
+                None => offered.push((described.program.clone(), forms)),
+            }
+        }
+        let count = doc.sections.len();
+        let saved = self.library.borrow_mut().add(doc);
+        let kept = match saved {
+            Ok(()) if self.library.borrow().saves() => "kept it in my library",
+            Ok(()) => "kept it for this session (nothing is saved in a dry run)",
+            Err(e) => {
+                say(out, &format!("I read it, but {e}."))?;
+                "kept it for this session"
+            }
+        };
+        let text = format!(
+            "I read \"{name}\" ({words} words) and {kept}: {count} sections. Ask me about it: \"what does the book say about <topic>\", or \"how do I …\". `library` lists what I have read."
+        );
+        say(out, &text)?;
+        // The programs it describes that give no learned commands, by why.
+        let mut runs = Vec::new();
+        let mut never = Vec::new();
+        let mut changes = Vec::new();
+        let mut shell = Vec::new();
+        for program in known
+            .iter()
+            .filter(|p| !offered.iter().any(|(o, _)| o == *p))
+        {
+            let p = program.clone();
+            if crate::safety::ALLOWLIST.contains(&program.as_str()) {
+                runs.push(p);
+            } else if crate::safety::not_learnable(program).is_some() {
+                never.push(p);
+            } else if crate::skills::installed_at(program).is_none() {
+                shell.push(p);
+            } else {
+                changes.push(p);
+            }
+        }
+        for (programs, why) in [
+            (&runs, "I already run (ask in your own words)"),
+            (
+                &changes,
+                "what it shows of them changes things or needs values it does not give, so I learn nothing from it (`learn <program>` reads its manual)",
+            ),
+            (
+                &never,
+                "I never learn (they change the system or run other programs)",
+            ),
+            (
+                &shell,
+                "not programs on this computer (shell commands, or not installed)",
+            ),
+        ] {
+            if !programs.is_empty() {
+                let text = format!("{}: {why}.", programs.join(", "));
+                writeln!(out, "{}", style.dim(&text))?;
+            }
+        }
+        if offered.is_empty() {
+            return Ok(true);
+        }
+        let commands: usize = offered
+            .iter()
+            .map(|(_, forms)| {
+                forms
+                    .iter()
+                    .map(|(_, c)| c)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+            })
+            .sum();
+        let programs: Vec<&str> = offered.iter().map(|(p, _)| p.as_str()).collect();
+        let mut list = Vec::new();
+        for (_, forms) in &offered {
+            let mut seen = std::collections::BTreeSet::new();
+            for (phrase, command) in forms {
+                if seen.insert(command) {
+                    list.push(format!("{phrase} → {command}"));
+                }
+            }
+        }
+        say(
+            out,
+            &format!(
+                "It describes {} I can learn, for {}:",
+                crate::skills::count_forms(commands).replace("form", "command"),
+                programs.join(", ")
+            ),
+        )?;
+        writeln!(out, "{}", style.output(&list.join("\n")))?;
+        if !ask_yes(&style, "Learn these commands? (y/n)", input, out)? {
+            writeln!(out, "{}", style.dim(&style.output("Not learned.")))?;
+            return Ok(true);
+        }
+        let mut problems = Vec::new();
+        for (program, forms) in &offered {
+            let mut skills = self.skills.borrow_mut();
+            if let Err(e) = skills
+                .start(program)
+                .and_then(|_| skills.add_forms(program, forms))
+            {
+                problems.push(format!("{program}: {e}"));
+            }
+        }
+        let text = if problems.is_empty() {
+            format!(
+                "Learned {} for {}. Ask in your own words, naming the program; each command is shown and needs your y. `learned` lists them.",
+                crate::skills::count_forms(commands).replace("form", "command"),
+                programs.join(", ")
+            )
+        } else {
+            format!(
+                "Learned them for this session, but {}.",
+                problems.join("; ")
+            )
+        };
+        say(out, &text)?;
         Ok(true)
     }
 

@@ -121,8 +121,59 @@ fn work_dir(root: &Path) -> PathBuf {
         "ok\nwarning: disk\nerror: none\n",
     )
     .unwrap();
+    // A small guide to read into the library (add-document-reading), in the shape of a book
+    // of commands: two programs Cyore already runs, one it can learn (it only reads), and one
+    // that downloads (never learned from a document).
+    std::fs::write(work.join("guide.md"), GUIDE).unwrap();
+    std::fs::write(
+        work.join("guide.html"),
+        "<html><head><title>Vim tips</title></head><body><h2>Saving</h2><p>Type :w to save the file and :q to quit the editor.</p><h2>Searching</h2><p>Type / and a word to search forward in the file.</p></body></html>",
+    )
+    .unwrap();
     work
 }
+
+const GUIDE: &str = "# Linux guide
+
+A short guide written for Cyore's scenarios.
+
+## 1. ls command
+The ls command lists files and folders.
+Syntax: ls [options] [directory]
+• -a → shows hidden files, including those starting with a dot
+Example:
+ls -a src
+
+Lists every file in src, hidden ones too.
+
+## 2. du command
+The du command shows how much disk space files use.
+Syntax: du [options] [path]
+• -s → displays only a total
+• -h → shows sizes in human-readable units
+Example:
+du -sh logs
+
+Shows the total size of logs in readable units.
+
+## 3. traceroute command
+The traceroute command tracks the path packets take to a host.
+Syntax: traceroute [options] destination
+• -n → prints numeric addresses without names
+Example:
+traceroute example.com
+
+Displays each hop between your computer and example.com.
+
+## 4. wget command
+The wget command downloads files from the web.
+Syntax: wget [options] url
+• -c → resumes a partial download
+Example:
+wget https://example.com/file.zip
+
+Downloads file.zip into the current folder.
+";
 
 /// Runs one case; the output.
 fn run(case: &Case, n: usize, root: &Path) -> String {

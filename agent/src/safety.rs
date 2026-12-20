@@ -75,6 +75,11 @@ pub const ALLOWLIST: &[&str] = &[
     // Reading one program's manual as plain text, to learn its commands (add-self-learning);
     // only `man -P cat <program>`, see `check_man`.
     "man",
+    // Reading a document the owner names, to keep what it says (add-document-reading): only
+    // `pdftotext -enc UTF-8 <file.pdf> -` and `unzip -p <file> <its text part>`, both printing to
+    // the screen and writing nothing; see `check_document`.
+    "pdftotext",
+    "unzip",
     // Windows equivalents (windows.rs), each only in its exact read-only form; see
     // `check_windows`. Several can change things in other forms (`ipconfig /release`).
     "route",
@@ -137,8 +142,10 @@ pub const ARG_SPACE: char = '\u{E000}';
 /// - `whois <domain>`: the public registration record (one plain domain name).
 /// - `beewave [device]`: read a bounded snapshot of a BeeWave monitor's passive serial telemetry,
 ///   read-only (one `/dev/ttyACM*` / `/dev/ttyUSB*` path, default `/dev/ttyACM0`; add-device-tools).
+/// - `readtext <file>`: print a text, Markdown or HTML file whole, for the document reader
+///   (add-document-reading); it refuses a binary file.
 pub const BUILTINS: &[&str] = &[
-    "portscan", "netscan", "whois", "beewave", "folders", "packages",
+    "portscan", "netscan", "whois", "beewave", "folders", "packages", "readtext",
 ];
 
 /// The only flags `lightpanda` may run with, in this order, followed by exactly one URL.
@@ -966,6 +973,55 @@ fn check_man(args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
+/// The members of a zipped document that hold its text: a Word file's body, an OpenDocument
+/// file's content, an EPUB's chapters (unzip matches the pattern itself; no shell is involved).
+pub const DOCUMENT_PARTS: &[(&str, &str)] = &[
+    ("docx", "word/document.xml"),
+    ("odt", "content.xml"),
+    ("epub", "*htm*"),
+];
+
+/// Which argument of a document reader is the file, if `program` is one.
+fn document_file(program: &str, args: &[&str]) -> Option<usize> {
+    match (program, args) {
+        ("pdftotext", [_, _, _, _]) => Some(2),
+        ("unzip", [_, _, _]) => Some(1),
+        ("readtext", [_]) => Some(0),
+        _ => None,
+    }
+}
+
+/// The document readers (add-document-reading), each only in its form that prints a document's
+/// text and writes nothing: `pdftotext -enc UTF-8 <file.pdf> -` (`-` is the screen; without it
+/// pdftotext writes a .txt file next to the PDF), `unzip -p <file> <text part>` (`-p` prints,
+/// nothing is extracted), `readtext <file>`.
+fn check_document(program: &str, args: &[&str]) -> Result<(), Refusal> {
+    let file_ok = |file: &str| !file.is_empty() && !file.starts_with('-');
+    let extension = |file: &str| {
+        file.rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let ok = match (program, args) {
+        ("pdftotext", ["-enc", "UTF-8", file, "-"]) => file_ok(file) && extension(file) == "pdf",
+        ("unzip", ["-p", file, part]) => {
+            file_ok(file)
+                && DOCUMENT_PARTS
+                    .iter()
+                    .any(|(e, p)| *e == extension(file) && p == part)
+        }
+        ("readtext", [file]) => file_ok(file),
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(Refusal(format!(
+            "{program} may only print one document's text (`read <file>` writes its command)"
+        )))
+    }
+}
+
 /// The built-in whois looks up exactly one plain domain name.
 fn check_whois(args: &[&str]) -> Result<(), Refusal> {
     match args {
@@ -1054,6 +1110,7 @@ pub fn check_with(
         "portscan" | "netscan" => check_scan(program, args)?,
         "whois" => check_whois(args)?,
         "man" => check_man(args)?,
+        "pdftotext" | "unzip" | "readtext" => check_document(program, args)?,
         "beewave" => check_beewave(args)?,
         "folders" | "packages" => check_reader(program, args)?,
         "cp" | "mv" => check_copy_move(program, args)?,
@@ -1070,6 +1127,19 @@ pub fn check_with(
     // separates query parameters (`?a=1&b=2`). No shell ever sees the URL (the program gets it
     // as one argument), and `check_lightpanda` has already accepted it as one http(s) URL.
     let url_ampersand = program == "lightpanda";
+    // A document's file name may have shell characters ("syntax & examples.pdf"): the reader
+    // gets it as one argument and no shell ever sees it. Only that argument, only for the
+    // readers, whose rule (`check_document`) accepted exactly their reading form.
+    let joined = match document_file(program, args) {
+        Some(file) => words
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != file + 1)
+            .map(|(_, w)| *w)
+            .collect::<Vec<_>>()
+            .join(" "),
+        None => joined,
+    };
     let shell_syntax = |text: &str| {
         SHELL_METACHARACTERS
             .iter()
@@ -1128,6 +1198,41 @@ mod tests {
 
     fn no_slots() -> BTreeMap<String, String> {
         BTreeMap::new()
+    }
+
+    /// The document readers (add-document-reading) run only in their forms that print a
+    /// document's text: nothing written, nothing extracted. Only their file argument may hold
+    /// shell characters, and only theirs.
+    #[test]
+    fn test_document_readers() {
+        let ok = |c: &str| check_with(c, &no_slots(), None, &[]).is_ok();
+        let space = ARG_SPACE;
+        assert!(ok("pdftotext -enc UTF-8 /d/guide.pdf -"));
+        assert!(ok(&format!(
+            "pdftotext -enc UTF-8 /d/syntax{space}&{space}examples.pdf -"
+        )));
+        assert!(ok("unzip -p /d/a.docx word/document.xml"));
+        assert!(ok("unzip -p /d/a.odt content.xml"));
+        assert!(ok("unzip -p /d/a.epub *htm*"));
+        assert!(ok("readtext /d/a;b.md"));
+        // pdftotext without `-` writes a .txt file next to the PDF; other options are refused.
+        assert!(!ok("pdftotext -enc UTF-8 /d/guide.pdf"));
+        assert!(!ok("pdftotext /d/guide.pdf /d/out.txt"));
+        assert!(!ok("pdftotext -enc UTF-8 /d/guide.txt -"));
+        // unzip extracting, overwriting, or printing another part.
+        assert!(!ok("unzip /d/a.docx"));
+        assert!(!ok("unzip -o /d/a.docx"));
+        assert!(!ok("unzip -p /d/a.docx word/styles.xml"));
+        assert!(!ok("unzip -p /d/a.zip *htm*"));
+        assert!(!ok("unzip -p -d /tmp a.docx"));
+        // readtext reads one file; an option is not a file.
+        assert!(!ok("readtext"));
+        assert!(!ok("readtext -x"));
+        assert!(!ok("readtext a.md b.md"));
+        // Shell characters stay refused everywhere else, and in a reader's other arguments.
+        assert!(!ok("cat a&b.txt"));
+        assert!(!ok("unzip -p /d/a.docx word/document.xml;ls"));
+        assert!(!ok("pdftotext -enc UTF-8 /d/a.pdf -|ls"));
     }
 
     /// Learned tools (add-learn-tool): only the exact taught forms pass, and every other rule

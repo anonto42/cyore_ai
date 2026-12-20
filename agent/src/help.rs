@@ -32,7 +32,37 @@ pub const TOPICS: &[Topic] = &[
   - Your own phrases for commands you use often: teach <phrase> = <command>. help shortcuts
   - What you ran and repeating it: history, again. help history
   - Moving around: cd <folder>. help commands
+  - A book or guide you downloaded: read <file.pdf>, then ask what it says. help read
 Every command is shown first and runs only after you answer y. help safety",
+    },
+    Topic {
+        name: "read",
+        keywords: &["epub", "docx", "odt"],
+        summary: "reading a PDF, book or document, and using what it says",
+        text: "Reading documents (read <file>):
+  read ~/Documents/guide.pdf        a PDF (pdftotext, from poppler-utils)
+  read notes.docx / book.epub       Word, OpenDocument (.odt) and EPUB files (unzip)
+  read page.html                    a web page saved as a file
+  learn from linux.md               any text or Markdown file (\"read linux.md\" just shows it)
+The file name may have spaces and needs no quotes. Cyore shows the command that reads it and
+runs it only after y; nothing is written next to your file and nothing is extracted.
+What it keeps: the text, cleaned of page headers, footers and numbers, split into sections at
+its headings, in your library (~/.config/cyore/library). Then ask:
+  what does the book say about tar  the section that fits, quoted with the document's name
+  according to the pdf, how do I …  the same
+  ask the linux guide about ssh     one document, by its name
+  how do I show hidden files        answered from the library when a section clearly fits
+  library                           what you have read; library forget <name> removes one
+Answers are quoted from the document, never made up. Read it again to update it.
+Commands: the commands it describes for programs Cyore can learn are listed, and saved as
+learned commands only after y; then ask for them in your own words, naming the program (each
+is shown and needs y, like every command). Stricter than a manual, because a book says less:
+only commands that the document says only read (shows, lists, displays …), never one that
+downloads, saves, copies, deletes or changes anything, and never an option whose value the
+document does not show. Programs Cyore already runs need nothing: ask for them as usual.
+It does not change Cyore's models: what a document says is kept beside them, like notes.
+When it fails: a scanned PDF is pictures of pages (no text: Cyore has no OCR); an old .doc
+must be saved as .docx or PDF; install pdftotext (poppler-utils) or unzip if Cyore says so.",
     },
     Topic {
         name: "requests",

@@ -255,10 +255,7 @@ fn mode_forms(tool: &str, lines: &[&str], learned: &mut Learned) {
             .filter(|w| !w.is_empty())
             .map(str::to_ascii_lowercase)
             .collect();
-        let reads = said
-            .first()
-            .is_some_and(|w| SAFE_ACTIONS.contains(&w.as_str()))
-            && !said.iter().any(|w| RISKY_ACTIONS.contains(&w.as_str()));
+        let reads = reads_only(&summary);
         // Every value besides the option's must be optional (`[MEMBER...]`).
         let required = words[1..].iter().any(|w| {
             !w.starts_with(['[', '-']) && !w.ends_with(']') && w.chars().any(char::is_alphabetic)
@@ -749,6 +746,21 @@ const SAFE_ACTIONS: &[&str] = &[
     "lookup",
     "query",
 ];
+
+/// Whether a description says its command only reads: it starts with a safe verb ("List the
+/// contents of an archive", "Displays the exact directory path") and names nothing that changes
+/// things (`RISKY_ACTIONS`). Used for a mode's line (`mode_forms`) and for a document's examples
+/// (library.rs, add-document-reading).
+pub fn reads_only(summary: &str) -> bool {
+    let said: Vec<String> = summary
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    said.first()
+        .is_some_and(|w| SAFE_ACTIONS.contains(&w.as_str()))
+        && !said.iter().any(|w| RISKY_ACTIONS.contains(&w.as_str()))
+}
 
 /// Words in a NAME line that say a program changes things: no own form, whatever else it says
 /// ("Compress or decompress .xz files", "write to standard output and files").

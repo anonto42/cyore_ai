@@ -940,7 +940,7 @@ fn synonym(word: &str) -> String {
 /// "numerically" = "numeric", "ignoring" = "ignore", "directories" = "directory", "repeated" =
 /// "repeat". Both the request and the learned phrases are read this way, so a stem that is not a
 /// real word ("ignor") does no harm. Short words are kept as they are.
-fn stem(word: &str) -> String {
+pub(crate) fn stem(word: &str) -> String {
     let mut w = word.to_ascii_lowercase();
     // `content_words` made "directories" singular as "directorie".
     for (end, to) in [("ies", "y"), ("ie", "y")] {
@@ -1201,7 +1201,7 @@ pub fn manual_forms(
 /// A manual's one-sentence summary as a phrase: "tmux list all sessions managed by the
 /// server". Plain lowercase words only (no `=`, `{` or punctuation that the skills file or a
 /// placeholder would read), at most 12; a conditional ("If -a is given, …") is not a description.
-fn described(tool: &str, summary: &str) -> Option<String> {
+pub(crate) fn described(tool: &str, summary: &str) -> Option<String> {
     let words: Vec<String> = summary
         .split_whitespace()
         .map(|w| {
