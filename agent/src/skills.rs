@@ -211,6 +211,21 @@ impl SkillStore {
                 {
                     continue;
                 }
+                // A request to change something is not a form whose phrase does not say so:
+                // "make a tar archive of src" is not `tar -t -f src` ("list the contents of an
+                // archive") on "archive" alone. (Read from the words as typed: "open" reads as
+                // "new" through synonyms, but opening changes nothing.)
+                let phrase_words: Vec<String> = crate::device::content_words(&fixed.join(" "))
+                    .iter()
+                    .map(|w| synonym(w))
+                    .collect();
+                let unsaid_change = plain.iter().any(|w| {
+                    CHANGE_VERBS.iter().any(|v| stem(v) == stem(w))
+                        && !phrase_words.contains(&synonym(w))
+                });
+                if unsaid_change {
+                    continue;
+                }
                 // A number or a file the request gives must be used: "show the last 20 journal
                 // lines" is not `journalctl -m` (it would show everything, ignoring the 20), "list
                 // the files in archive.tar with tar" is not `tar --help`. Unless the phrase says
@@ -907,6 +922,9 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("unique", &["dedupe", "deduplicate", "distinct"]),
     ("width", &["column", "columns", "wide"]),
     ("hexadecimal", &["hex"]),
+    // "show what is inside archive.tar" → `tar -t -f` ("list the contents of an archive").
+    // (Singular: a phrase's words are made singular before they are compared.)
+    ("content", &["inside", "contents"]),
 ];
 
 /// A word as the matcher compares it: its stem, read through `SYNONYMS` ("showing" → "list").
@@ -949,6 +967,27 @@ fn stem(word: &str) -> String {
 fn generic(word: &str) -> bool {
     ["file", "line"].iter().any(|g| synonym(g) == word)
 }
+
+/// Words that ask to change something: a learned form must say them (or a synonym) to fit.
+const CHANGE_VERBS: &[&str] = &[
+    "make",
+    "create",
+    "extract",
+    "unpack",
+    "pack",
+    "compress",
+    "decompress",
+    "delete",
+    "remove",
+    "write",
+    "install",
+    "edit",
+    "modify",
+    "rename",
+    "move",
+    "copy",
+    "append",
+];
 
 /// First words after which a learned tool's name names it ("list docker containers").
 const REQUEST_VERBS: &[&str] = &[
@@ -1890,6 +1929,11 @@ mod tests {
             ),
             ("od", "od dump files octal other {file}", "od {file}"),
             (
+                "tar",
+                "tar list contents archive {file}",
+                "tar -t -f {file}",
+            ),
+            (
                 "diff",
                 "diff side by side {file} {file2}",
                 "diff -y {file} {file2}",
@@ -1906,6 +1950,16 @@ mod tests {
             "fold -w 20 notes.txt"
         );
         assert_eq!(one("dump a.txt as hex with od"), "od -x a.txt");
+        assert_eq!(
+            one("show what is inside archive.tar using tar"),
+            "tar -t -f archive.tar"
+        );
+        // A request to make something is not a form that only lists ("make a tar archive of
+        // src" is not `tar -t -f src`).
+        assert!(matches!(
+            skills.closest("make a tar archive of src"),
+            Closest::None
+        ));
         // A description that says "do not" is no phrase.
         assert_eq!(
             described("nl", "do not reset line numbers for each section"),

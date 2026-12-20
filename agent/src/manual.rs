@@ -227,7 +227,91 @@ pub fn learn_from(tool: &str, manual: &str) -> Learned {
     }
     learn_options(tool, &lines, &mut learned);
     plain_forms(tool, &lines, &mut learned);
+    mode_forms(tool, &lines, &mut learned);
     learned
+}
+
+/// A mode's own SYNOPSIS line (tar's `tar -t [-f ARCHIVE] [OPTIONS] [MEMBER...]`) as one
+/// command, when the mode only reads: its option's description starts with a safe verb ("List
+/// the contents of an archive"). Its file is the line's option with a value (`-f ARCHIVE`): in a
+/// mode that only reads, that is the file read. Modes that write (`-c`, `-x`) stay out, as their
+/// lines do everywhere else (improve-manual-reading: tar learned only `--help` and `--version`).
+fn mode_forms(tool: &str, lines: &[&str], learned: &mut Learned) {
+    const SMALL: &[&str] = &["a", "an", "the", "of", "to", "in", "on", "for", "its", "it"];
+    for form in synopsis_texts(tool, lines).unwrap_or_default() {
+        let words: Vec<&str> = form.split_whitespace().skip(1).collect();
+        let Some(&mode) = words.first() else {
+            continue;
+        };
+        let letter = mode.strip_prefix('-').unwrap_or("");
+        if letter.len() != 1 || !letter.chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let Some(summary) = option_summary(lines, mode) else {
+            continue;
+        };
+        let said: Vec<String> = summary
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let reads = said
+            .first()
+            .is_some_and(|w| SAFE_ACTIONS.contains(&w.as_str()))
+            && !said.iter().any(|w| RISKY_ACTIONS.contains(&w.as_str()));
+        // Every value besides the option's must be optional (`[MEMBER...]`).
+        let required = words[1..].iter().any(|w| {
+            !w.starts_with(['[', '-']) && !w.ends_with(']') && w.chars().any(char::is_alphabetic)
+        });
+        if !reads || required {
+            continue;
+        }
+        let flag = words.windows(2).find_map(|pair| {
+            let flag = pair[0].trim_start_matches('[');
+            let value = pair[1].trim_end_matches(']');
+            let is_flag = flag.len() == 2 && flag.starts_with('-') && flag != mode;
+            let is_value = !value.is_empty() && value.chars().all(|c| c.is_ascii_uppercase());
+            (is_flag && is_value).then_some(flag)
+        });
+        let Some(flag) = flag else {
+            continue;
+        };
+        let phrase: Vec<&str> = said
+            .iter()
+            .map(String::as_str)
+            .filter(|w| *w != tool && !SMALL.contains(w))
+            .take(4)
+            .collect();
+        let args = format!("{mode} {flag} {{file}}");
+        if learned.forms.iter().any(|f| f.args == args) || learned.forms.len() >= MAX_FORMS {
+            continue;
+        }
+        learned.forms.push(Found {
+            sub: mode.to_string(),
+            words: format!("{} {{file}}", phrase.join(" ")),
+            args,
+            alias: None,
+            summary: summary.clone(),
+        });
+    }
+}
+
+/// The description of the option `short` (`-t`), as `learn_options` reads it.
+fn option_summary(lines: &[&str], short: &str) -> Option<String> {
+    lines.iter().enumerate().find_map(|(i, line)| {
+        let (found, _, _, same_line) = option_entry(line)?;
+        if found.as_deref() != Some(short) {
+            return None;
+        }
+        let mut rest: Vec<&str> = vec![same_line.as_str()];
+        rest.extend(
+            lines[i + 1..]
+                .iter()
+                .copied()
+                .take_while(|l| l.trim().is_empty() || indent(l) > ENTRY_INDENT),
+        );
+        Some(summary_of(&rest, 0)).filter(|s| !s.is_empty())
+    })
 }
 
 /// The phrase a learned form is asked with: the tool and the subcommand's words,
@@ -322,22 +406,12 @@ fn value_name(word: &str) -> Result<&'static str, bool> {
     }
 }
 
-/// Read the SYNOPSIS: the first form of the program whose values all have names. A program
-/// that takes a command in any form gets `Command`.
-fn synopsis_of(tool: &str, lines: &[&str]) -> Takes {
-    synopsis_forms(tool, lines).0
-}
-
-/// `synopsis_of`, and the values of every form whose values all have names (`seq LAST`,
-/// `seq FIRST LAST`): the program's own forms (`plain_forms`).
-fn synopsis_forms(tool: &str, lines: &[&str]) -> (Takes, Vec<Vec<&'static str>>) {
-    let mut all: Vec<Vec<&'static str>> = Vec::new();
-    let Some(start) = lines.iter().position(|l| l.trim() == "SYNOPSIS") else {
-        return (Takes::Unknown, all);
-    };
+/// The SYNOPSIS's forms of the program, each joined into one line (`None` without a SYNOPSIS).
+fn synopsis_texts(tool: &str, lines: &[&str]) -> Option<Vec<String>> {
     // Each form starts with the program's name; a long one continues on the next lines, until
     // a blank line. A sentence that starts with the name ("jq can transform JSON …") is not a
     // form: a form has at most 3 plain words outside brackets.
+    let start = lines.iter().position(|l| l.trim() == "SYNOPSIS")?;
     let mut forms: Vec<String> = Vec::new();
     let mut open = false;
     let mut form_indent = 0;
@@ -381,6 +455,22 @@ fn synopsis_forms(tool: &str, lines: &[&str]) -> (Takes, Vec<Vec<&'static str>>)
         plain
     };
     forms.retain(|form| plain_words(form) <= 3);
+    Some(forms)
+}
+
+/// Read the SYNOPSIS: the first form of the program whose values all have names. A program
+/// that takes a command in any form gets `Command`.
+fn synopsis_of(tool: &str, lines: &[&str]) -> Takes {
+    synopsis_forms(tool, lines).0
+}
+
+/// `synopsis_of`, and the values of every form whose values all have names (`seq LAST`,
+/// `seq FIRST LAST`): the program's own forms (`plain_forms`).
+fn synopsis_forms(tool: &str, lines: &[&str]) -> (Takes, Vec<Vec<&'static str>>) {
+    let mut all: Vec<Vec<&'static str>> = Vec::new();
+    let Some(mut forms) = synopsis_texts(tool, lines) else {
+        return (Takes::Unknown, all);
+    };
     let mut best = Takes::Unknown;
     // A form that starts with a required option is that mode's: tar's `tar -c [-f ARCHIVE]
     // [FILE...]` gives files to `-c`, not to every option (add-value-learning: tar learned
@@ -2467,5 +2557,26 @@ GENERAL COMMANDS
         let manual = "SYNOPSIS\n       objdump [-a|--archive-headers]\n               [--visualize-jumps[=color|=off]\n               [-H|--help]\n               objfile...\n\nDESCRIPTION\n";
         let lines: Vec<&str> = manual.lines().collect();
         assert_eq!(synopsis_forms("objdump", &lines).1[0], vec!["file"]);
+    }
+
+    /// A mode that only reads gets its own command; modes that write do not (tar).
+    #[test]
+    fn test_reading_modes() {
+        let manual = "NAME\n       tar - an archiving utility\n\nSYNOPSIS\n   UNIX-style usage\n       tar -c [-f ARCHIVE] [OPTIONS] [FILE...]\n\n       tar -t [-f ARCHIVE] [OPTIONS] [MEMBER...]\n\n       tar -x [-f ARCHIVE] [OPTIONS] [MEMBER...]\n\nDESCRIPTION\n       GNU tar is an archiving program designed to store multiple files.\n\nOPTIONS\n       -c, --create\n              Create a new archive.\n\n       -t, --list\n              List the contents of an archive.  Arguments are optional.\n\n       -x, --extract, --get\n              Extract files from an archive.\n\n       -f, --file=ARCHIVE\n              Use archive file or device ARCHIVE.\n\n";
+        let learned = learn_from("tar", manual);
+        let args: Vec<&str> = learned.forms.iter().map(|f| f.args.as_str()).collect();
+        assert!(args.contains(&"-t -f {file}"), "{args:?}");
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("-c") || a.starts_with("-x")),
+            "{args:?}"
+        );
+        let list = learned
+            .forms
+            .iter()
+            .find(|f| f.args == "-t -f {file}")
+            .unwrap();
+        assert_eq!(list.words, "list contents archive {file}");
     }
 }

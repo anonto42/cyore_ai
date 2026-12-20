@@ -56,7 +56,9 @@ learn journalctl | n | y | y | show kernel messages with journalctl | n  => runs
 learn journalctl | n | y | y                                             => not → journalctl --flush && not → journalctl --rotate && not → journalctl --setup-keys
 # A mode's values are not every option's; a given file must be used.
 learn tar | n | y | y                                                    => not → tar -x && not → tar -A
-learn tar | n | y | y | list the files in archive.tar with tar | n        => not Shell(tar --help && says won't guess another program
+learn tar | n | y | y | list the files in archive.tar with tar | n      => runs tar -t -f archive.tar
+# A mode that writes is not learned, and a request to make something is not a form that lists.
+learn tar | n | y | y | make a tar archive of src                         => says won't guess another program
 # Learning fixes (improve-manual-reading): od's one-letter formats, fold's width named as columns,
 # rev's own form, objdump's forms with the file, and no phrase from a "do not" description.
 learn od | n | y | y | dump notes.txt as hex with od | n                  => runs od -x notes.txt
