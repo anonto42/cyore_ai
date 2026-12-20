@@ -34,3 +34,6 @@ count the words in notes.txt with wc | n                => runs wc -l notes.txt
 show free memory with free in megabytes | n             => runs free -h
 how many processors do I have according to nproc | n    => runs nproc
 md5 of notes.txt with md5sum | n                        => runs md5sum notes.txt
+check the md5sum of notes.txt | n                       => runs md5sum notes.txt
+where is nproc installed | n                            => runs which nproc
+ping example.com 3 times | n                            => not Shell(ping example.com 3 times

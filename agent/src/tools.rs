@@ -1388,7 +1388,17 @@ pub fn looks_like_command(step: &str) -> bool {
         && !args.is_empty()
         && args.iter().any(|a| looks_typed(a))
         && crate::skills::installed_at(program).is_some();
-    (known || installed) && !sentence_end && !args.iter().any(english)
+    // "ping example.com 3 times", "watch the date every 2 seconds": a number and what it
+    // counts is English, not arguments.
+    const COUNTED: &[&str] = &[
+        "times", "time", "seconds", "second", "minutes", "minute", "hours", "hour", "lines",
+        "line", "packets", "results", "days",
+    ];
+    let counted = args.windows(2).any(|pair| {
+        pair[0].chars().all(|c| c.is_ascii_digit())
+            && COUNTED.contains(&pair[1].to_ascii_lowercase().as_str())
+    });
+    (known || installed) && !sentence_end && !counted && !args.iter().any(english)
 }
 
 /// An argument that only a typed command has: an option, a path, a number, an assignment.
@@ -2857,11 +2867,21 @@ fn research_report(topic: &str, step: &str) -> Decision {
 }
 
 /// The model as a tool: claims every step no built-in claimed.
+/// Allowlisted programs whose names are ordinary English words: they are the program only
+/// after "with", "using" … ("how much free memory" is not about `free`).
+const WORD_PROGRAMS: &[&str] = &[
+    "cat", "head", "tail", "file", "find", "free", "date", "cal", "who", "which", "last", "id",
+    "where", "route", "man", "touch", "git", "strings", "cargo", "ping", "hostname", "uptime",
+    "env", "ip", "cp", "mv",
+];
+
 /// A program on the allowlist that the request names as the one to use: the word after "with",
 /// "using", "via", "use", "ask" or "according to" ("show free memory with free", "how many
-/// processors do I have according to nproc"). Only these: a program named like an ordinary word
-/// ("free", "watch", "file") is a program only after such a word.
-pub fn named_program(step: &str) -> Option<String> {
+/// processors do I have according to nproc"), or a program name that is no English word
+/// anywhere in it ("check the md5sum of a.txt"). A program named like an ordinary word ("free",
+/// "file", "find") counts only after such a word. The flag says whether it came after one: a
+/// bare name may be what a question is about ("what is grep" is answered in words).
+pub fn named_program(step: &str) -> Option<(String, bool)> {
     let words: Vec<String> = step
         .split_whitespace()
         .map(|w| {
@@ -2869,14 +2889,27 @@ pub fn named_program(step: &str) -> Option<String> {
                 .to_ascii_lowercase()
         })
         .collect();
-    words.windows(2).enumerate().find_map(|(i, pair)| {
-        let marker = match pair[0].as_str() {
-            "with" | "using" | "via" | "use" | "ask" => true,
-            "to" => i > 0 && words[i - 1] == "according",
-            _ => false,
-        };
-        (marker && crate::safety::ALLOWLIST.contains(&pair[1].as_str())).then(|| pair[1].clone())
-    })
+    words
+        .windows(2)
+        .enumerate()
+        .find_map(|(i, pair)| {
+            let marker = match pair[0].as_str() {
+                "with" | "using" | "via" | "use" | "ask" => true,
+                "to" => i > 0 && words[i - 1] == "according",
+                _ => false,
+            };
+            (marker && crate::safety::ALLOWLIST.contains(&pair[1].as_str()))
+                .then(|| (pair[1].clone(), true))
+        })
+        .or_else(|| {
+            words
+                .iter()
+                .find(|w| {
+                    crate::safety::ALLOWLIST.contains(&w.as_str())
+                        && !WORD_PROGRAMS.contains(&w.as_str())
+                })
+                .map(|w| (w.clone(), false))
+        })
 }
 
 pub struct ModelTool {
@@ -2974,19 +3007,21 @@ impl Tool for ModelTool {
         // program's command, never another's (improve-learned-tool-use: "count the words in
         // notes.txt with wc" was `grep -c wc notes.txt`). When the brain has none, Cyore says
         // so instead of running a different program or answering in words.
-        if let Some(program) = named_program(&text) {
-            let runs_it = |p: &Prediction| {
-                p.command
-                    .as_deref()
-                    .and_then(|c| c.split_whitespace().next())
-                    == Some(program.as_str())
+        if let Some((program, marked)) = named_program(&text) {
+            // The program itself, or a command about it: "where is nproc installed" is `which
+            // nproc`. Not the name as some other value (`grep -c wc notes.txt`).
+            let uses = |c: &str| {
+                let words: Vec<&str> = c.split_whitespace().collect();
+                words.first() == Some(&program.as_str())
+                    || (matches!(words.first(), Some(&("which" | "man" | "whereis" | "type")))
+                        && words.contains(&program.as_str()))
             };
             let kept = match &answer {
-                Answer::Command(p) => runs_it(p) || p.command.is_none(),
-                Answer::Plan { commands, .. } => commands
-                    .iter()
-                    .all(|c| c.split_whitespace().next() == Some(program.as_str())),
-                Answer::Words(_) => false,
+                Answer::Command(p) => p.command.as_deref().is_none_or(uses),
+                Answer::Plan { commands, .. } => commands.iter().all(|c| uses(c)),
+                // Words answer a question about the program ("what is grep"); after "with",
+                // "according to" … they were meant to be its output (nproc's).
+                Answer::Words(_) => !marked,
             };
             if !kept {
                 match self.interpreter.interpret_for(&text, &program) {
@@ -4123,6 +4158,7 @@ mod tests {
             "find nano binary",
             "git status?",
             "tail package.json.",
+            "ping example.com 3 times",
             "Ls",
             "npm install",
             "cd src",
@@ -4811,19 +4847,25 @@ mod tests {
     #[test]
     fn test_named_program() {
         assert_eq!(
-            named_program("count the words in notes.txt with wc").as_deref(),
-            Some("wc")
+            named_program("count the words in notes.txt with wc"),
+            Some(("wc".to_string(), true))
         );
         assert_eq!(
-            named_program("how many processors do I have according to nproc").as_deref(),
-            Some("nproc")
+            named_program("how many processors do I have according to nproc"),
+            Some(("nproc".to_string(), true))
         );
         assert_eq!(
-            named_program("show block devices using lsblk").as_deref(),
-            Some("lsblk")
+            named_program("show block devices using lsblk"),
+            Some(("lsblk".to_string(), true))
+        );
+        // A program name that is no English word, anywhere.
+        assert_eq!(
+            named_program("check the md5sum of a.txt"),
+            Some(("md5sum".to_string(), false))
         );
         // Ordinary words are programs only after "with", "using" …
         assert_eq!(named_program("show free memory"), None);
+        assert_eq!(named_program("find the biggest file"), None);
         assert_eq!(named_program("compare notes.txt with a.txt"), None);
         // … and only programs on the allowlist.
         assert_eq!(named_program("compress notes.txt with gzip"), None);
