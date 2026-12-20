@@ -915,12 +915,14 @@ mod tests {
             let intent = intents.iter().find(|i| i.name == name).unwrap();
             intent.phrasings.iter().map(|p| p.text.clone()).collect()
         };
-        assert!(texts("count_lines").contains(&"wc {file}".to_string()));
         assert!(texts("file_info").contains(&"stat {file}".to_string()));
         assert!(texts("git_remotes").contains(&"git remote".to_string()));
         // "df" would be both disk_space (df -h) and disk_inodes (df -i): neither gets it.
         assert!(!texts("disk_space").contains(&"df".to_string()));
         assert!(!texts("disk_inodes").contains(&"df".to_string()));
+        // "wc {file}" is both count_lines (wc -l) and count_words (wc -w).
+        assert!(!texts("count_lines").contains(&"wc {file}".to_string()));
+        assert!(!texts("count_words").contains(&"wc {file}".to_string()));
     }
 
     #[test]

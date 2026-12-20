@@ -30,10 +30,14 @@ show the hostname | n                        => runs hostname
 which shell am i using | n                   => runs printenv SHELL
 show the mounted filesystems | n             => proposes
 # A built-in program the request names is the one that runs (improve-learned-tool-use).
-count the words in notes.txt with wc | n                => runs wc -l notes.txt
+count the words in notes.txt with wc | n                => runs wc -w notes.txt
 show free memory with free in megabytes | n             => runs free -h
 how many processors do I have according to nproc | n    => runs nproc
 md5 of notes.txt with md5sum | n                        => runs md5sum notes.txt
 check the md5sum of notes.txt | n                       => runs md5sum notes.txt
 where is nproc installed | n                            => runs which nproc
-ping example.com 3 times | n                            => not Shell(ping example.com 3 times
+ping example.com 3 times | n                            => runs ping -c 3 example.com
+count the words in notes.txt | n                        => runs wc -w notes.txt
+how many lines in notes.txt | n                         => runs wc -l notes.txt
+send 2 pings to github.com | n                          => runs ping -c 2 github.com
+search for apple in notes.txt | n                       => runs grep -n apple notes.txt

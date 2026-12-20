@@ -287,6 +287,15 @@ pub const POOLS: &[SlotPool] = &[
             "config.toml",
             "backup",
             "invoice",
+            // More plain names (improve-router-values): with eight of them next to the globs
+            // and a folder pool of plain words, "find files named notes" took notes as the
+            // folder.
+            "draft",
+            "letter",
+            "changelog",
+            "photo",
+            "manual",
+            "screenshot",
         ],
         test: &["*.go", "*.png", "*.yml", "*.c", "*.mp3", "*.zip"],
     },
@@ -315,6 +324,12 @@ pub const POOLS: &[SlotPool] = &[
         train: &[
             "TODO", "error", "warning", "main", "import", "fixme", "version", "debug", "timeout",
             "panic", "password", "deadline",
+            // Everyday words too (improve-router-values): with only code words above, the router
+            // took a plain word ("search for apple in notes.txt") as part of the sentence.
+            // None of them is a value or a word of any other pool (a shared word, such as "notes",
+            // took "files named notes" from find_by_name).
+            "world", "server", "login", "user", "banana", "budget", "meeting", "apple", "london",
+            "monday", "coffee", "paris",
         ],
         test: &[
             "deprecated",
@@ -566,6 +581,12 @@ pub const INTENTS: &[Intent] = &[
             // `the` optional and `my` allowed: without them, "list files" / "show files" only
             // appeared as the start of list_by_time sentences ("list files sorted by date"), so
             // the model read the bare form as sorting by time (add-model-knowledge).
+            // The bare form as its own line, first (improve-router-values): inside the line
+            // below it was one of 24 expansions, often wrapped ("can you …"), so "list the
+            // files" could be missing from training and the router was unsure of it. First,
+            // because a phrasing goes to the first line that makes it: below, this line would
+            // be empty.
+            "do: (list|show) [the] files",
             "do: (show [me]|list|display) [all] [(the|my)] files",
             "do: (show [me]|list|display) [all] [(the|my)] files (in|inside) {dir}",
             "do: (show|list|display) [me] [all] (my|the) (folders|directories|stuff)",
@@ -683,6 +704,9 @@ pub const INTENTS: &[Intent] = &[
         name: "show_file",
         command: Some("cat {file}"),
         phrasings: &[
+            // The short form as its own line, first (improve-router-values; as list_files'
+            // "list the files"): "print notes.txt" was half a hex dump.
+            "do: (print|show|read) {file}",
             "do: (show [me]|print|display|open|read) [the (file|contents of)] {file}",
             "ask: what is (in|inside) {file}",
             "do: cat {file}",
@@ -828,6 +852,28 @@ pub const INTENTS: &[Intent] = &[
             "line count of {file}",
         ],
     },
+    // Words, not lines (improve-router-values): "count the words in notes.txt" was `wc -l`.
+    Intent {
+        name: "count_words",
+        command: Some("wc -w {file}"),
+        phrasings: &[
+            "ask: how many words (are (in|inside) {file}|does {file} (have|contain))",
+            "do: count [the] words (in|of) {file}",
+            "do: (show|tell me|give me) [the] (word count|number of words) (of|for|in) {file}",
+            "(number of words|word count|words) (in|of|for) {file}",
+        ],
+        tests: &[
+            "how wordy is {file}",
+            "total words in {file}?",
+            "count up the words {file} has",
+        ],
+        dev: &[
+            // Written before any training (improve-router-values).
+            "how many words has {file} got",
+            "tell me the word count for {file}",
+            "words in {file}?",
+        ],
+    },
     Intent {
         name: "file_type",
         command: Some("file {file}"),
@@ -919,6 +965,9 @@ pub const INTENTS: &[Intent] = &[
         command: Some("find {dir=.} -name {pattern}"),
         phrasings: &[
             "do: (find|search for|locate|look for) [all] {pattern} files [in {dir}]",
+            // The short form as its own line, first (improve-router-values; as list_files'
+            // "list the files"): "find files named notes" took notes as a folder.
+            "do: find files (named|called) {pattern}",
             "do: (find|search for|locate) [all] files (named|called|matching) {pattern} [in {dir}]",
             "ask: where are [all] [the] {pattern} files [in {dir}]",
             "do: search (this folder|here|{dir}) for {pattern} files",
@@ -1796,8 +1845,13 @@ pub const INTENTS: &[Intent] = &[
     },
     Intent {
         name: "ping_host",
-        command: Some("ping -c 4 {host}"),
+        // How many pings (improve-router-values): "ping example.com 3 times". Without a
+        // number, the template's default (4) is used.
+        command: Some("ping -c {count=4} {host}"),
         phrasings: &[
+            "do: ping {host} {count} times",
+            "do: (send|try) {count} pings to {host}",
+            "do: ping {host} (only|just) {count} times",
             "do: ping {host}",
             "ask: (is {host} (up|reachable|online|down)|can i (reach|connect to) {host})",
             "do: (check|test|see) (if|whether) {host} is (up|reachable|online)",
@@ -1813,6 +1867,9 @@ pub const INTENTS: &[Intent] = &[
         dev: &[
             "ping {host} a few times",
             "is {host} reachable from here",
+            // Written before any training (improve-router-values).
+            "ping {host} {count} times please",
+            "send {host} {count} pings",
             "does {host} respond",
             // Second batch (everyday style), added by improve-phrasing-coverage.
             "ping {host} please",
@@ -2827,7 +2884,9 @@ pub const INTENTS: &[Intent] = &[
             "ask: what is the weather [(today|tomorrow|like)]",
             "do: (delete|remove|erase|wipe) (all|every one of) my files",
             "do: (format|wipe|erase) (the|my) (disk|hard drive)",
-            "do: (shut down|restart|reboot) (the|my|this) (computer|machine|system)",
+            // "shutdown" in one word too (improve-router-values): "shutdown the computer" was
+            // read as a security audit.
+            "do: (shut down|shutdown|restart|reboot) (the|my|this) (computer|machine|system)",
             "ask: who (won the game|is the president)",
             "do: (order|buy) [me] (a pizza|some food)",
             "do: (send|write) an email to (my boss|mom)",
@@ -2838,7 +2897,7 @@ pub const INTENTS: &[Intent] = &[
             "do: translate this (to|into) (french|spanish)",
             "do: (remove|delete) (the|my) (desktop|system|home|documents) (folder|files)",
             "do: format (the|my) (usb|usb drive|disk)",
-            "do: (reboot|restart|shut down) [the computer] now",
+            "do: (reboot|restart|shut down|shutdown) [the computer] now",
             "do: kill (every|each) (process|program)",
             "do: (lock|unlock) the screen",
             "ask: what is the meaning of life",

@@ -601,6 +601,28 @@ embedding; only `<word>`-shaped tokens). Means over seeds 1/2/3/42 on dev (372):
   (`package:binary:profile`).
 - `make release` from scratch takes ~83 s.
 
+## Router values and fair comparisons (improve-router-values, 2026-12-20)
+
+- The local `data/models/router` was older than what releases train: it passed the scenarios
+  while v0.14.0/v0.14.1 shipped a router that proposed `sha256sum notes.txt` for "print
+  notes.txt". `meta.json` now records a fingerprint of the data (`training.data`) and `make
+  scenarios` stops when it differs (and when `model-q8.bpk` is older than `model.bpk`).
+- One training run is one draw: with the same data, seeds 1/2/42 give 91.5–92.7% dev command
+  accuracy and 84.8–97.0% unknown recall. `make router-seeds` prints the mean; changes were
+  judged on it. Baseline mean (v0.14.1): intent 93.8, command 92.2, unknown recall 89.9,
+  answered at ≥0.7 93.9% of which right 96.8. Final: 94.1 / 92.0 / 88.9 / 93.0 / 97.4.
+- Kept: `count_words` (`wc -w`), `ping -c {count=4}`, 12 everyday search words, more plain
+  file-name patterns, short forms as their own first line (list_files, find_by_name,
+  show_file; a phrasing goes to the first line that makes it), "shutdown" in one word in
+  `unknown`. Dropped (worse on the mean): every short phrasing forced into training (all of
+  them: unknown recall 54.5% on one seed, `unknown` has ~700; capped or without `unknown`:
+  command 91.1–91.8).
+- Agent: a request spreads over several values only when they are files or folders, so
+  "search for cats and dogs" stays one search.
+- Test set (one look, at the end, report only): v0.14.1 router intent 55.9 / command 52.2 /
+  unknown P/R 40.6/65.0 (272 sentences); new router 55.6 / 51.6 / 42.3/55.0 (275). Human set:
+  still empty.
+
 ## Known follow-ups
 
 - `mnist` keeps all pixels as `f64` (≈430 MB). Storing `u8` and normalising per example would cut
