@@ -5,6 +5,25 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-20
+
+### Added
+- Reading documents: `read ~/Documents/guide.pdf` (also .docx, .odt, .epub, .html) and
+  `learn from notes.md` (any text file). The reading command is shown and runs after y
+  (`pdftotext` for PDFs, from poppler-utils; `unzip` for Word, OpenDocument and EPUB). The file
+  name may have spaces and `&`, without quotes.
+- The library: what a document says is kept (headers, footers and page numbers removed, split
+  into sections at its headings). Ask "what does the book say about tar", "according to the pdf,
+  how do I …", "ask the linux guide about ssh", or "how do I check disk space" when a section
+  clearly fits: the answer quotes the document. `library` lists what you have read; `library
+  forget <name>` removes one. `help read` explains it.
+- Commands a document describes for programs Cyore can learn are offered as learned commands
+  (one y), only when the document says they only read. From a 60-command Linux book: `diff -i`,
+  `locate -i`, `locate -r`, `dig -x`, `traceroute`.
+
+### Fixed
+- A GPT plan whose steps were garbled ("file vim/ steps: <|cmd|>…") is no longer shown.
+
 ## [0.16.0] - 2026-12-20
 
 ### Added
@@ -710,7 +729,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/anonto42/cyore_ai/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/anonto42/cyore_ai/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/anonto42/cyore_ai/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/anonto42/cyore_ai/compare/v0.14.1...v0.15.0
