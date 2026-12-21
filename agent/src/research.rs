@@ -893,7 +893,14 @@ pub fn packages_request(step: &str) -> bool {
                 | "version"
         )
     }) && !w.iter().any(|x| x == "many");
-    has(SOFTWARE) && has(ON_SYSTEM) && has(ASKING) && !about_cyore && !other
+    // "how many tools i have", "what programs do i have": the user's own machine, said
+    // without naming it (fix-tablet-findings: answered with Cyore's tool overview). Only "i"
+    // right before "have"/"got", so "which tools have i learned" stays about learned tools.
+    let mine = w
+        .windows(2)
+        .any(|p| p[0] == "i" && matches!(p[1].as_str(), "have" | "got"))
+        || w.iter().any(|x| matches!(x.as_str(), "i've" | "ive"));
+    has(SOFTWARE) && (has(ON_SYSTEM) || mine) && has(ASKING) && !about_cyore && !other
 }
 
 pub struct PackagesTool;
@@ -1342,6 +1349,9 @@ mod tests {
             "what packages are installed",
             "how many programs are installed on this computer",
             "list all installed software",
+            "how many tools i have",
+            "how many programs do i have",
+            "what apps i've got",
             "packages",
         ] {
             assert!(packages_request(step), "{step}");
@@ -1349,6 +1359,8 @@ mod tests {
         for step in [
             "how many tools do you have",
             "what tools does cyore have",
+            "how many tools do you have that i have not used",
+            "which tools have i learned",
             "is git installed",
             "where is python installed",
             "list upgradable packages",

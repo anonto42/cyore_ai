@@ -1201,10 +1201,10 @@ impl Tool for CdTool {
 /// turned into a *different* program.
 const FUNCTION_WORDS: &[&str] = &[
     "a", "about", "all", "am", "an", "any", "are", "as", "at", "every", "inside", "under", "be",
-    "by", "can", "could", "did", "do", "does", "for", "from", "here", "how", "i", "in", "into",
-    "is", "it", "me", "my", "now", "of", "on", "please", "should", "that", "the", "there", "these",
-    "this", "those", "to", "was", "what", "when", "where", "which", "who", "why", "will", "with",
-    "would", "you", "your",
+    "by", "can", "could", "did", "do", "does", "for", "from", "here", "how", "i", "im", "in",
+    "into", "is", "it", "me", "my", "now", "of", "on", "please", "should", "that", "the", "there",
+    "these", "this", "those", "to", "was", "what", "when", "where", "which", "who", "why", "will",
+    "with", "would", "you", "your",
 ];
 
 /// Content words the dataset puts right after a program name ("find nano binary", "free disk
@@ -1365,7 +1365,14 @@ pub fn looks_like_command(step: &str) -> bool {
         || (last.ends_with('.') && !last.chars().all(|c| c == '.') && !last.ends_with("/."));
     let english = |w: &&str| {
         let w = w.to_ascii_lowercase();
-        FUNCTION_WORDS.contains(&w.as_str())
+        // A contraction ("i'm", "don't", "what's") is English: in a typed command an unquoted
+        // apostrophe would open a quote that never closes. "which os i'm using" was run as
+        // `which os i'm using` (fix-tablet-findings).
+        let contraction = w
+            .split_once('\'')
+            .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty());
+        contraction
+            || FUNCTION_WORDS.contains(&w.as_str())
             || (program != "git" && DATASET_WORDS.contains(&w.as_str()))
     };
     // A blocked program with nothing but options, paths or "now" after it (`shutdown now`,
@@ -4269,6 +4276,9 @@ mod tests {
             "git status?",
             "tail package.json.",
             "ping example.com 3 times",
+            "which os i'm using",
+            "which shell i'm in",
+            "which os im using",
             "Ls",
             "npm install",
             "cd src",

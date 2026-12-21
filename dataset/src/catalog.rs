@@ -1322,6 +1322,10 @@ pub const INTENTS: &[Intent] = &[
             "ask: what (os|operating system|system) (am i running|is this [machine])",
             "do: (show|print|give me) [the] [full] details about (this|the) (os|operating system|system)",
             "ask: what (system|os|operating system) am i (on|using)",
+            // The "i am" word order, so contractions like "which os i'm using" are os_info and
+            // not which_program (fix-tablet-findings). The generator contracts "i am" to
+            // "i'm"/"im".
+            "ask: (which|what) (os|operating system|system|distro|linux) i am (using|on|running)",
             "uname [info]",
         ],
         tests: &[
@@ -1339,6 +1343,9 @@ pub const INTENTS: &[Intent] = &[
             // Third batch, added by improve-vocabulary-coverage (written before any change).
             "what operating system is this",
             "tell me about this system",
+            // The "i am using" word order (fix-tablet-findings).
+            "which os i am using",
+            "what linux am i using",
         ],
     },
     Intent {
@@ -1795,11 +1802,17 @@ pub const INTENTS: &[Intent] = &[
             "ask: (which|what) ip [address] do i have",
             "my ip [address]",
             "do: list [the] ip addresses of this (computer|machine)",
+            // The address of *this* machine, said as "my/this (current) device/machine/…". Without
+            // this, "get the ip address of my current device" went to dns_lookup, which read the
+            // last word as a host name (fix-tablet-findings). A self word (device, machine, …)
+            // means this computer, never a remote host.
+            "do: (get|show [me]|give me|find|tell me) [the] (ip|ip address|address) (of|for|on) (my|this) [current] (device|machine|computer|laptop|phone|pc|box)",
         ],
         tests: &[
             "which address does this machine have on the network",
             "show interface addresses",
             "whats my IP",
+            "get the ip address of my current device",
         ],
         dev: &[
             "my ip?",
@@ -1811,6 +1824,9 @@ pub const INTENTS: &[Intent] = &[
             // Third batch, added by improve-vocabulary-coverage (written before any change).
             "what's my ip address",
             "show network interfaces and addresses",
+            // "my current device" wording (fix-tablet-findings).
+            "get the ip address of this device",
+            "what is the ip address of my machine",
         ],
     },
     Intent {

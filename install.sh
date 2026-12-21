@@ -160,9 +160,28 @@ installed_version() {
     fi
 }
 
+# The shell the user types in: the one that started this script (`curl … | sh` runs sh as a
+# child of that shell), else $SHELL. $SHELL alone is not enough: in a chroot such as Kali
+# NetHunter it can be Android's sh while the terminal runs fish, and the PATH line then went to
+# ~/.profile, which fish never reads (fix-tablet-findings).
+user_shell() {
+    parent=""
+    if [ -r "/proc/$PPID/comm" ]; then
+        parent=$(cat "/proc/$PPID/comm" 2>/dev/null || true)
+    else
+        parent=$(ps -o comm= -p "$PPID" 2>/dev/null || true)
+    fi
+    # A login shell's name starts with "-" ("-zsh"); ps may print a path.
+    parent=$(basename "${parent#-}" 2>/dev/null || true)
+    case "$parent" in
+        zsh | bash | fish) printf '%s' "$parent" ;;
+        *) basename "${SHELL:-sh}" ;;
+    esac
+}
+
 # The shell rc file to put the PATH line in, and that line.
 rc_file() {
-    case "$(basename "${SHELL:-sh}")" in
+    case "$(user_shell)" in
         zsh) printf '%s' "${ZDOTDIR:-$HOME}/.zshrc" ;;
         bash)
             if [ "$(uname -s)" = Darwin ]; then
@@ -179,7 +198,7 @@ rc_file() {
 path_line() {
     # $PATH stays literal: the rc file expands it each time the shell starts.
     # shellcheck disable=SC2016
-    case "$(basename "${SHELL:-sh}")" in
+    case "$(user_shell)" in
         fish) printf 'fish_add_path %s' "$INSTALL_DIR" ;;
         *) printf 'export PATH="%s:$PATH"' "$INSTALL_DIR" ;;
     esac
@@ -205,7 +224,14 @@ add_to_path() {
         printf '\n# cyore\n%s\n' "$(path_line)" >>"$rc"
         say "Added $INSTALL_DIR to your PATH in $rc."
     fi
-    say "Open a new terminal (or run: export PATH=\"$INSTALL_DIR:\$PATH\") to use cyore."
+    # The command to use cyore right away, in the user's own shell's syntax: fish has no
+    # `export PATH=…`.
+    if [ "$(user_shell)" = fish ]; then
+        now="fish_add_path $INSTALL_DIR"
+    else
+        now="export PATH=\"$INSTALL_DIR:\$PATH\""
+    fi
+    say "Open a new terminal (or run: $now) to use cyore."
 }
 
 # ---- uninstall -------------------------------------------------------------------------------

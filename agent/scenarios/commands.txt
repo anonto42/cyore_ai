@@ -26,6 +26,15 @@ show the git status | n                      => runs git status
 show the recent git commits | n              => proposes git log
 how many cpus does this machine have | n     => proposes nproc
 what kernel am i running | n                 => proposes uname
+# The "i am using" word order and its contraction, and the typo "wich" (fix-tablet-findings).
+which os i'm using | n                       => runs uname -a
+which os i am using | n                      => runs uname -a
+wich os i'm using | n                        => runs uname -a
+# "my current device" is this machine, not a host to resolve (fix-tablet-findings).
+get the ip address of my current device | n  => runs ip addr
+get the ip address of my current devise | n  => runs ip addr && not getent
+# A question about the software installed here, said without naming the machine.
+how many tools i have | n                    => says installed software
 show the hostname | n                        => runs hostname
 which shell am i using | n                   => runs printenv SHELL
 show the mounted filesystems | n             => proposes

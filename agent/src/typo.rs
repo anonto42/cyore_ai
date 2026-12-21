@@ -21,6 +21,31 @@ pub struct Fix {
 /// simply never saw ("movie" is not a typo of "move", "logs" not of "log").
 const MIN_LEN: usize = 6;
 
+/// Short everyday words people often mistype. Words this short are not corrected by distance
+/// ("movie" is not a typo of "move"), but these exact slips are always typos: "wich os i'm using"
+/// was answered "I can't do that" (fix-tablet-findings). Used only when the slip is not a word
+/// the model knows and the correction is.
+const COMMON_SLIPS: &[(&str, &str)] = &[
+    ("wich", "which"),
+    ("whcih", "which"),
+    ("whihc", "which"),
+    ("wihch", "which"),
+    ("waht", "what"),
+    ("whta", "what"),
+    ("hwat", "what"),
+    ("hwo", "how"),
+    ("teh", "the"),
+    ("taht", "that"),
+    ("thsi", "this"),
+    ("tihs", "this"),
+    ("wher", "where"),
+    ("whree", "where"),
+    ("shwo", "show"),
+    ("lsit", "list"),
+    ("fiel", "file"),
+    ("fiels", "files"),
+];
+
 /// Correct `text` against `known` (the model's lowercase, sorted vocabulary). Returns the text
 /// the model should read and the corrections made (empty if none).
 pub fn correct(text: &str, known: &[String]) -> (String, Vec<Fix>) {
@@ -31,11 +56,19 @@ pub fn correct(text: &str, known: &[String]) -> (String, Vec<Fix>) {
             // Keep sentence punctuation outside the word: "comands?" → "commands?".
             let word = token.trim_end_matches(['?', '!', '.', ',']);
             let tail = &token[word.len()..];
-            let plain = word.len() >= MIN_LEN && word.bytes().all(|b| b.is_ascii_lowercase());
-            if !plain || known.binary_search_by(|k| k.as_str().cmp(word)).is_ok() {
+            let is_known = |w: &str| known.binary_search_by(|k| k.as_str().cmp(w)).is_ok();
+            if is_known(word) {
                 return token.to_string();
             }
-            match unique_neighbour(word, known) {
+            let slip = COMMON_SLIPS
+                .iter()
+                .find(|(typed, fixed)| *typed == word && is_known(fixed))
+                .map(|(_, fixed)| *fixed);
+            let plain = word.len() >= MIN_LEN && word.bytes().all(|b| b.is_ascii_lowercase());
+            if slip.is_none() && !plain {
+                return token.to_string();
+            }
+            match slip.or_else(|| unique_neighbour(word, known)) {
                 Some(fixed) => {
                     fixes.push(Fix {
                         typed: word.to_string(),
@@ -220,6 +253,18 @@ mod tests {
                 100.0 * fixed as f64 / rows.len() as f64
             );
         }
+    }
+
+    #[test]
+    fn test_common_slips_in_short_words() {
+        let known = vocab(&["which", "os", "am", "i", "using", "what", "wich"]);
+        let (text, fixes) = correct("wich os i'm using", &vocab(&["which", "os", "using"]));
+        assert_eq!(text, "which os i'm using");
+        assert_eq!(fixes.len(), 1);
+        // A slip the model knows as a word is left alone, and so is one whose correction the
+        // model does not know ("teh" → "the" is not in this vocabulary).
+        assert_eq!(correct("wich os", &known).0, "wich os");
+        assert_eq!(correct("show teh files", &known).0, "show teh files");
     }
 
     #[test]

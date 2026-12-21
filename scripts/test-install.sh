@@ -6,7 +6,8 @@
 #
 # The fake `cyore` is a tiny shell script that prints its version, packed exactly like a real
 # release (cyore-vX.Y.Z-<target>.tar.gz + SHA256SUMS.txt). Cases: fresh install, already up to
-# date, update to the latest, a corrupted download (refused), a local --binary, uninstall.
+# date, update to the latest, a corrupted download (refused), a local --binary, uninstall, the
+# shell's own rc file (also when started from fish while $SHELL says sh).
 
 set -eu
 
@@ -122,7 +123,20 @@ SHELL=/bin/zsh sh "$repo/install.sh" --uninstall >/dev/null
 ! grep -q '^# cyore$' "$HOME/.zshrc" "$HOME/.config/fish/config.fish" || die "uninstall zsh/fish"
 ok "zsh and fish rc files, both cleaned on uninstall"
 
-# 9. `cyore upgrade` with a real cyore (CYORE_BIN, set by `make test-install`): up to date, "n"
+# 9. Started from fish while $SHELL says sh (Kali NetHunter's chroot): the shell that ran the
+# installer wins, so the line goes to fish's config, not ~/.profile, and the hint is fish's.
+mkdir -p "$root/fakebin"
+ln -sf "$(command -v sh)" "$root/fakebin/fish"
+# `; :` keeps fish (really sh) alive as the parent instead of exec'ing the installer.
+# shellcheck disable=SC2016
+out=$(SHELL=/bin/sh "$root/fakebin/fish" -c 'sh "$1" --version 1.1.0 --force; :' fish "$repo/install.sh")
+grep -q "fish_add_path $HOME/.cyore/bin" "$HOME/.config/fish/config.fish" || die "fish parent: $out"
+! grep -qs '^# cyore$' "$HOME/.profile" || die "fish parent wrote ~/.profile"
+echo "$out" | grep -q "run: fish_add_path $HOME/.cyore/bin" || die "fish hint: $out"
+sh "$repo/install.sh" --uninstall >/dev/null
+ok "started from fish with SHELL=sh: fish config and a fish hint"
+
+# 10. `cyore upgrade` with a real cyore (CYORE_BIN, set by `make test-install`): up to date, "n"
 # changes nothing, "y" runs the latest release's installer for the binary's own folder.
 if [ -n "${CYORE_BIN:-}" ]; then
     real=$("$CYORE_BIN" --version | awk '{print $2}')
