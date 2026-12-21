@@ -5,6 +5,31 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-21
+
+### Added
+- Findings: `finding <description>` binds a claim to the last command, its outcome, the folder
+  and its captured output. `findings` lists them, `findings <n>` shows one with its evidence,
+  `findings forget <n>` removes one. Saved in `~/.config/cyore/findings/` (`--findings`).
+- Retest: `retest <n>` re-runs a finding's command (shown, after y) and sets its status from the
+  new output against the saved evidence — reproducible if unchanged, cannot-confirm if not. Cyore
+  never marks a finding fixed itself; you do, with `findings resolve <n>` (or `reopen <n>`).
+- Command rules: `rule deny <prefix>` holds a command back before it is shown and `rule warn
+  <prefix>` flags it before the y, matched on the command's argv prefix (`git push` covers `git
+  push --force`). `rules` lists them, `rule forget <n>` removes one. Saved in `rules.txt`
+  (`--rules`). A rule only ever restricts; nothing skips the confirmation.
+- Scope gate: `scope add <host/domain/IP/CIDR>` confines `scan`, `whois` and `shodan` to the
+  targets you declared — a domain covers its subdomains, a CIDR its range. `scope` lists them,
+  `scope remove <n>`, `scope clear`. An empty scope confines nothing; reading a page and web or
+  Wikipedia search are not gated. Saved in `scope.txt` (`--scope`).
+
+### Fixed
+- First run on a Kali NetHunter tablet (fish shell, aarch64): install.sh now writes the PATH line
+  to the login shell (not the chroot's `sh`) with fish-correct syntax; "which os i'm using" and
+  "wich os i'm using" are read as English (contractions, and short common typos like wich→which);
+  "how many tools i have" reports installed software; "get the ip address of my current device"
+  shows the address instead of a DNS lookup that hung.
+
 ## [0.17.0] - 2026-12-20
 
 ### Added
