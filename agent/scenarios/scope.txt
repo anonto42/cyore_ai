@@ -1,0 +1,16 @@
+# Scope gate (scope add …): recon is confined to declared targets; empty scope gates nothing.
+scope                                                    => says no scope declared
+scope add example.com | scope                            => says 1. example.com
+# In scope is allowed; out of scope is refused before it runs. (whois shows as "Whois(…)".)
+scope add example.com | whois sub.example.com | n        => says whois(sub.example.com && says run this
+scope add example.com | whois other.com                  => says outside your declared scope && nothing runs
+# A CIDR covers addresses inside it (scan is private-only, so use a private range).
+scope add 192.168.1.0/24 | scan ports 192.168.1.10 | n   => says scan(192.168.1.10 && says run this
+scope add 192.168.1.0/24 | scan ports 192.168.2.10       => says outside your declared scope && nothing runs
+# With no scope, whois is not confined.
+whois example.com | n                                    => says whois(example.com && says run this
+# Managing the scope.
+scope add a.com | scope add b.com | scope remove 1 | scope => says 1. b.com
+scope add a.com | scope clear | scope                    => says no scope declared
+# A web lookup is research, not a probe: the scope leaves it alone.
+scope add example.com | web wikipedia | n                => not outside your declared scope

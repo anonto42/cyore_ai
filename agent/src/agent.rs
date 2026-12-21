@@ -348,6 +348,14 @@ pub struct Settings {
     /// The folder where notes are saved (`remember`/`recall`, notes.rs); `None` keeps them in
     /// memory only.
     pub notes_dir: Option<PathBuf>,
+    /// The folder where findings are saved (`finding`/`findings`, findings.rs); `None` keeps them
+    /// in memory only.
+    pub findings_dir: Option<PathBuf>,
+    /// The file where command rules are saved (`rule`/`rules`, rules.rs); `None` keeps them in
+    /// memory only.
+    pub rules_file: Option<PathBuf>,
+    /// The file where the recon scope is saved (`scope`, scope.rs); `None` keeps it in memory only.
+    pub scope_file: Option<PathBuf>,
     /// Translate Unix commands to Windows programs before checking them (windows.rs). The
     /// program sets this on Windows; tests set it anywhere.
     pub windows: bool,
@@ -441,6 +449,12 @@ pub struct Agent<'r> {
     library: crate::library::SharedLibrary,
     /// The notebook: research is kept in it (add-device-knowledge).
     notes: crate::notes::SharedNotes,
+    /// Findings bound to the command that proves them (add-findings); `retest` re-runs one.
+    findings: crate::findings::SharedFindings,
+    /// The operator's deny/warn command rules (add-command-rules), checked in `act`.
+    rules: crate::rules::SharedRules,
+    /// The declared recon scope (add-scope-gate), checked in `act` for scan/whois/shodan.
+    scope: crate::scope::SharedScope,
     /// The to-do list (add-todo-list): "do my todo list" runs its items as steps.
     todo: crate::todo::SharedTodo,
     /// Shortcuts and routines (add-routines): a routine's steps run like a request's.
@@ -502,6 +516,21 @@ impl<'r> Agent<'r> {
         // The notebook (`remember`/`recall`): saved to disk unless this is a dry run.
         let notes = Rc::new(RefCell::new(NoteStore::load(
             settings.notes_dir.clone(),
+            !settings.dry_run,
+        )));
+        // Findings (`finding`/`findings`): saved to disk unless this is a dry run.
+        let findings = Rc::new(RefCell::new(crate::findings::FindingStore::load(
+            settings.findings_dir.clone(),
+            !settings.dry_run,
+        )));
+        // Command rules (`rule`/`rules`): saved to disk unless this is a dry run.
+        let rules = Rc::new(RefCell::new(crate::rules::RuleStore::load(
+            settings.rules_file.clone(),
+            !settings.dry_run,
+        )));
+        // Recon scope (`scope`): saved to disk unless this is a dry run.
+        let scope = Rc::new(RefCell::new(crate::scope::ScopeStore::load(
+            settings.scope_file.clone(),
             !settings.dry_run,
         )));
         // The to-do list (`todo add …`, add-todo-list): next to skills.txt, not saved in a dry run.
@@ -617,6 +646,27 @@ impl<'r> Agent<'r> {
             Box::new(GraphTool {
                 notes: notes.clone(),
             }),
+            // "finding login has no rate limit" saves a claim with the last command and its
+            // output as evidence; "findings" lists them, "findings 2" shows one (add-findings).
+            Box::new(crate::findings::FindingsTool {
+                findings: findings.clone(),
+            }),
+            Box::new(crate::findings::FindingTool {
+                findings: findings.clone(),
+            }),
+            // "rule deny git push", "rule warn curl": the operator's own deny/warn rules by argv
+            // prefix (add-command-rules); "rules" lists them. Enforced in act(), never skipping y.
+            Box::new(crate::rules::RulesTool {
+                rules: rules.clone(),
+            }),
+            Box::new(crate::rules::RuleTool {
+                rules: rules.clone(),
+            }),
+            // "scope add example.com": confine scan/whois/shodan to declared targets
+            // (add-scope-gate). "scope" lists them. Enforced in act(); empty scope gates nothing.
+            Box::new(crate::scope::ScopeTool {
+                scope: scope.clone(),
+            }),
             // A typed command (`ls -la`, `git log`) skips the model, which would rewrite it into
             // one of its templates. Only claims steps that read like a command (tested).
             Box::new(CommandTool {
@@ -679,6 +729,9 @@ impl<'r> Agent<'r> {
             device,
             library,
             notes,
+            findings,
+            rules,
+            scope,
             todo,
             shortcuts: shortcut_store,
             runner,
@@ -1580,6 +1633,114 @@ impl<'r> Agent<'r> {
         Ok(RequestReport::default())
     }
 
+    /// `retest <n>` (add-retest): re-run finding n's saved command, then set its status from how
+    /// the new output compares to the saved evidence. Human-in-the-loop as ever — the command is
+    /// shown and needs y — and honest: a match is `reproducible`, a change is `cannot confirm`.
+    /// Only the user calls a finding `fixed` (`findings resolve n`).
+    fn retest(
+        &mut self,
+        arg: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<RequestReport> {
+        let style = self.style();
+        let report = RequestReport::default();
+        let Ok(n) = arg.trim().parse::<usize>() else {
+            writeln!(
+                out,
+                "{}",
+                style.say("Which finding? Try \"retest 1\" (\"findings\" lists them).")
+            )?;
+            return Ok(report);
+        };
+        // Read the command and evidence, then drop the borrow: running the command below records
+        // into memory and must not hold the store borrowed.
+        let Some((command, evidence)) = self
+            .findings
+            .borrow()
+            .get(n)
+            .map(|f| (f.command.clone(), f.evidence.clone()))
+        else {
+            writeln!(
+                out,
+                "{}",
+                style.say(&format!(
+                    "There is no finding {n}. Type \"findings\" to list them."
+                ))
+            )?;
+            return Ok(report);
+        };
+        if command.trim().is_empty() {
+            writeln!(
+                out,
+                "{}",
+                style.say(&format!("Finding {n} has no command to retest."))
+            )?;
+            return Ok(report);
+        }
+        // Turn the saved (human-readable) command back into a proposal, exactly as a typed
+        // command is parsed: quoted values become single arguments again. The safety check runs
+        // again in `act`, so a command that is no longer allowed is refused, not re-run.
+        let quoted = match crate::quoting::extract(&command) {
+            Ok(quoted) => quoted,
+            Err(e) => {
+                writeln!(
+                    out,
+                    "{}",
+                    style.error(&format!("I can't read that finding's command: {e}."))
+                )?;
+                return Ok(report);
+            }
+        };
+        let (cmd, _, _) = crate::quoting::restore(
+            &quoted.text,
+            &std::collections::BTreeMap::new(),
+            &quoted.values,
+        );
+        let proposal = Proposal {
+            command: cmd,
+            slots: std::collections::BTreeMap::new(),
+            why: format!("retesting finding {n}"),
+        };
+        writeln!(
+            out,
+            "{}",
+            style.dim(&format!(
+                "Retesting finding {n}: {}",
+                crate::quoting::display(&command)
+            ))
+        )?;
+        self.memory.begin_turn(&format!("retest {n}"));
+        self.act(&proposal, input, out)?;
+        // What the retest produced.
+        let ran = self
+            .memory
+            .last()
+            .is_some_and(|e| !matches!(e.outcome, Outcome::Declined | Outcome::FailedToStart));
+        if !ran {
+            writeln!(
+                out,
+                "{}",
+                style.say(&format!("Finding {n} not retested — nothing changed."))
+            )?;
+            return Ok(report);
+        }
+        let new_output = self.memory.last_output().to_string();
+        let status = crate::findings::verdict(&evidence, &new_output);
+        let _ = self.findings.borrow_mut().set_status(n, status);
+        let message = match status {
+            crate::findings::Status::Reproducible => format!(
+                "Finding {n} is still reproducible — the same output as its saved evidence."
+            ),
+            _ => format!(
+                "Finding {n}: the output changed, so Cyore can't confirm it (status: cannot confirm). \
+                 If it is fixed, say so with \"findings resolve {n}\"."
+            ),
+        };
+        writeln!(out, "{}", style.say(&message))?;
+        Ok(report)
+    }
+
     /// Search the whole internet through the configured search API (add-web-search). Shows the
     /// search (naming the host, never the key), asks `y` before the network call, fetches with
     /// `curl`, then shows the top results or a report built from them. Returns false only when the
@@ -1831,6 +1992,12 @@ impl<'r> Agent<'r> {
         // viewport): the same checked, confirmed flow as `cyore upgrade`.
         if crate::tools::is_word(request.trim(), &["update"]) {
             return self.run_update(input, out);
+        }
+        // `retest <n>`: re-run a saved finding's command, then set its status from the result
+        // (add-retest). Handled here, not as a tool, because it runs a command and *then* updates
+        // the store — a tool only decides, it never sees what the command printed.
+        if let Some(rest) = crate::tools::after_prefix(request.trim(), "retest") {
+            return self.retest(rest, input, out);
         }
         // "make a note about X after a web search": research X, then `remember X` (research.rs).
         // "do my todo list": its open items that Cyore can do become the steps, each marked done
@@ -3258,6 +3425,37 @@ impl<'r> Agent<'r> {
                 return Ok(false);
             }
         };
+        // The operator's own rules (add-command-rules): a deny rule refuses the command here,
+        // before it is shown; a warn rule's caution is printed below, after the command is shown
+        // and before the y. Rules only restrict — they never skip the safety check or the y.
+        let warn = match self
+            .rules
+            .borrow()
+            .verdict(checked.program(), checked.args())
+        {
+            crate::rules::Verdict::Deny(reason) => {
+                let text = format!(
+                    "Refused `{}` by your rule{reason}.",
+                    crate::quoting::display(&checked.to_string())
+                );
+                writeln!(out, "{}", self.style().error(&text))?;
+                return Ok(false);
+            }
+            crate::rules::Verdict::Warn(reason) => Some(reason),
+            crate::rules::Verdict::Allow => None,
+        };
+        // The recon scope (add-scope-gate): while a scope is declared, a scan/whois/shodan target
+        // outside it is refused before the command is shown. An empty scope gates nothing. Like a
+        // deny rule, this only restricts — it never relaxes the private-address rule or the y.
+        if let Some(target) = crate::scope::command_target(checked.program(), checked.args())
+            && !self.scope.borrow().allows(&target)
+        {
+            let text = format!(
+                "Refused: {target} is outside your declared scope. Add it with \"scope add {target}\", or see the scope with \"scope\"."
+            );
+            writeln!(out, "{}", self.style().error(&text))?;
+            return Ok(false);
+        }
         let style = self.style();
         let why = match note {
             Some(note) => format!("{}; {note}", proposal.why),
@@ -3270,6 +3468,10 @@ impl<'r> Agent<'r> {
             None => why.clone(),
         };
         writeln!(out, "{}", style.tool_call(label, &args, &details))?;
+        // A warn rule's caution, between the shown command and the y.
+        if let Some(reason) = &warn {
+            writeln!(out, "{}", style.error(&format!("Your warn rule{reason}")))?;
+        }
 
         let (outcome, ok) = if self.settings.dry_run {
             writeln!(
@@ -3798,6 +4000,9 @@ mod tests {
             shortcuts_file: None,
             skills_file: None,
             notes_dir: None,
+            findings_dir: None,
+            rules_file: None,
+            scope_file: None,
             windows: false,
             cwd: PathBuf::from("/home/u"),
             color: false,
@@ -3996,6 +4201,85 @@ mod tests {
             .unwrap();
         assert_eq!(resumed.turns, 4, "new turns go on in the same file");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_retest_reruns_a_finding_and_sets_its_status() {
+        // Run a command, save a finding, then retest it: the fake runner returns the same output,
+        // so the finding is still reproducible, and the command ran twice.
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(
+            &runner,
+            false,
+            "df -h\ny\nfinding disk nearly full\nretest 1\ny\nfindings 1\nquit\n",
+        );
+        assert!(out.contains("still reproducible"), "{out}");
+        assert!(out.contains("status: reproducible"), "{out}");
+        assert_eq!(
+            ran.iter().filter(|c| c.as_str() == "df -h").count(),
+            2,
+            "{ran:?}"
+        );
+        // Declining the retest leaves the status alone.
+        let runner = RecordingRunner::default();
+        let (out, _) = session(
+            &runner,
+            false,
+            "df -h\ny\nfinding x\nretest 1\nn\nfindings 1\nquit\n",
+        );
+        assert!(out.contains("not retested"), "{out}");
+        assert!(out.contains("status: open"), "{out}");
+        // A missing finding is reported.
+        let runner = RecordingRunner::default();
+        let (out, _) = session(&runner, false, "retest 9\nquit\n");
+        assert!(out.contains("no finding 9"), "{out}");
+    }
+
+    #[test]
+    fn test_scope_gate_confines_recon() {
+        // With a scope declared, a whois outside it is refused before it runs; one inside is run.
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(
+            &runner,
+            false,
+            "scope add example.com\nwhois other.com\nwhois sub.example.com\ny\nquit\n",
+        );
+        assert!(out.contains("outside your declared scope"), "{out}");
+        assert!(!ran.iter().any(|c| c.contains("other.com")), "{ran:?}");
+        assert!(
+            ran.iter().any(|c| c.contains("whois sub.example.com")),
+            "{ran:?}"
+        );
+        // With no scope, whois is not confined.
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(&runner, false, "whois anything.com\ny\nquit\n");
+        assert!(!out.contains("outside your declared scope"), "{out}");
+        assert!(
+            ran.iter().any(|c| c.contains("whois anything.com")),
+            "{ran:?}"
+        );
+    }
+
+    #[test]
+    fn test_command_rules_deny_and_warn() {
+        // A deny rule refuses a matching command before it runs (no y is even asked).
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(
+            &runner,
+            false,
+            "rule deny git push\ngit push origin main\nquit\n",
+        );
+        assert!(
+            out.contains("Refused") && out.to_lowercase().contains("your rule"),
+            "{out}"
+        );
+        assert!(!ran.iter().any(|c| c.contains("git push")), "{ran:?}");
+        // A warn rule cautions, but the command is still shown and still runs after y. A typed
+        // command is used so the test does not depend on the fake model knowing a phrasing.
+        let runner = RecordingRunner::default();
+        let (out, ran) = session(&runner, false, "rule warn df\ndf -h\ny\nquit\n");
+        assert!(out.contains("warn rule"), "{out}");
+        assert!(ran.iter().any(|c| c == "df -h"), "{ran:?}");
     }
 
     #[test]

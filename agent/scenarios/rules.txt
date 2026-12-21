@@ -1,0 +1,16 @@
+# User command rules (rule deny / rule warn): the operator's own limits, on top of the y.
+rule deny git push | git push origin main        => says refused && says your rule && nothing runs
+rule deny git push | git status | n              => proposes git status
+rule deny git push because it deploys | git push origin main => says it deploys
+# A flag between the program and the pattern does not match the prefix.
+rule deny git push | git -C . push | n           => proposes git
+# Warn shows a caution but the command is still shown and still asks.
+rule warn df | df -h | n                          => says warn rule && proposes df -h
+rule warn df | df -h | n                          => not refused
+# Listing and forgetting.
+rule deny rm | rules                              => says deny rm
+rule deny rm | rule forget 1 | rules              => says no command rules
+rules                                             => says no command rules
+rule                                              => says rule deny
+# A denied command never runs, even if you would answer y (it is refused before the y).
+rule deny ls | ls -la                             => says refused && not output of ls

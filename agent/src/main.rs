@@ -45,6 +45,12 @@ Options:
                      [default: skills.txt in the same folder]
   --notes DIR        Where `remember` saves notes and `recall` searches
                      [default: notes/ in the same folder]
+  --findings DIR     Where `finding` saves findings (with the command that proves them)
+                     [default: findings/ in the same folder]
+  --rules FILE       Where `rule` saves your deny/warn command rules
+                     [default: rules.txt in the same folder]
+  --scope FILE       Where `scope` saves the targets scan/whois/shodan may touch
+                     [default: scope.txt in the same folder]
   --help             Show this message";
 
 struct Options {
@@ -61,6 +67,12 @@ struct Options {
     skills: Option<PathBuf>,
     /// The folder where `remember` saves notes (notes.rs).
     notes: Option<PathBuf>,
+    /// The folder where `finding` saves findings (findings.rs).
+    findings: Option<PathBuf>,
+    /// The file where `rule` saves command rules (rules.rs).
+    rules: Option<PathBuf>,
+    /// The file where `scope` saves the recon scope (scope.rs).
+    scope: Option<PathBuf>,
     /// `--suggest`: print the checked command for the user's own shell, run nothing.
     suggest: bool,
     /// `--continue`: reopen the last saved conversation.
@@ -125,6 +137,21 @@ fn default_notes_dir() -> Option<PathBuf> {
     config_file("notes")
 }
 
+/// The default findings folder (`finding`/`findings`, add-findings).
+fn default_findings_dir() -> Option<PathBuf> {
+    config_file("findings")
+}
+
+/// The default command-rules file (`rule`/`rules`, add-command-rules).
+fn default_rules_file() -> Option<PathBuf> {
+    config_file("rules.txt")
+}
+
+/// The default recon-scope file (`scope`, add-scope-gate).
+fn default_scope_file() -> Option<PathBuf> {
+    config_file("scope.txt")
+}
+
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut o = Options {
         model: None,
@@ -136,6 +163,9 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         shortcuts: None,
         skills: None,
         notes: None,
+        findings: None,
+        rules: None,
+        scope: None,
         suggest: false,
         continue_last: false,
         shell_init: None,
@@ -162,7 +192,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                 )
             }
             "--model" | "--router" | "--threshold" | "--timeout" | "--shortcuts" | "--skills"
-            | "--notes" | "--brain" => {
+            | "--notes" | "--findings" | "--rules" | "--scope" | "--brain" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 let bad = || format!("{arg}: invalid value '{value}'");
                 match arg.as_str() {
@@ -176,6 +206,9 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                     "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
                     "--skills" => o.skills = Some(PathBuf::from(value)),
                     "--notes" => o.notes = Some(PathBuf::from(value)),
+                    "--findings" => o.findings = Some(PathBuf::from(value)),
+                    "--rules" => o.rules = Some(PathBuf::from(value)),
+                    "--scope" => o.scope = Some(PathBuf::from(value)),
                     "--threshold" => {
                         o.threshold = value
                             .parse()
@@ -417,6 +450,9 @@ fn main() -> ExitCode {
         shortcuts_file: options.shortcuts.clone().or_else(default_shortcuts_file),
         skills_file: options.skills.clone().or_else(default_skills_file),
         notes_dir: options.notes.clone().or_else(default_notes_dir),
+        findings_dir: options.findings.clone().or_else(default_findings_dir),
+        rules_file: options.rules.clone().or_else(default_rules_file),
+        scope_file: options.scope.clone().or_else(default_scope_file),
         windows: cfg!(windows),
         // `cd` starts from where cyore was started; "." if that folder is gone.
         cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),

@@ -1,0 +1,18 @@
+# Findings with evidence (finding / findings): a claim is kept with the command that proves it.
+finding                                                  => says what you found
+findings                                                 => says no findings yet
+finding something                                        => says nothing to prove that yet
+show disk space | y | finding root disk is nearly full   => says finding 1 saved && says df
+show disk space | y | finding root disk is nearly full | findings => says 1. [open] root disk is nearly full
+show disk space | y | finding root disk is nearly full | findings 1 => says command: df && says filesystem
+show disk space | y | finding root disk full | findings forget 1 | findings => says no findings yet
+remove notes.txt | finding it refused to delete          => says nothing to prove that yet
+show disk space | y | finding a | finding b | findings   => says 1. [open] a && says 2. [open] b
+findings 9                                               => says there is no finding 9
+# Retest (add-retest): re-run the saved command; same output stays reproducible.
+retest 9                                                 => says there is no finding 9
+retest                                                   => says which finding
+show disk space | y | finding root disk full | retest 1 | y | findings 1 => says still reproducible && says reproducible
+show disk space | y | finding root disk full | retest 1 | n => says not retested
+show disk space | y | finding root disk full | findings resolve 1 | findings 1 => says fixed
+show disk space | y | finding root disk full | findings resolve 1 | findings reopen 1 | findings 1 => says open

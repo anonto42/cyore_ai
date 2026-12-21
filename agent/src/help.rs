@@ -322,6 +322,66 @@ How it works: SearchSploit searches a local, offline copy of Exploit-DB (on Kali
 If it is missing: install it (sudo apt install exploitdb). Updating is manual (searchsploit -u).",
     },
     Topic {
+        name: "findings",
+        keywords: &["finding", "findings", "evidence", "receipts", "proof"],
+        summary: "save what you find, bound to the command that proves it",
+        text: "Findings: keep your receipts
+  finding login form has no rate limit         save it with the last command and its output
+                                               as the evidence (run the command first)
+  findings                                      list them: id, status, description, command
+  findings 2                                    show one in full, with the output that proves it
+  findings forget 2                             remove one
+  retest 2                                       re-run finding 2's command (you confirm it) and
+                                                set its status from the result
+  findings resolve 2                            mark it fixed; findings reopen 2 sets it back to open
+How it works: a finding is the opposite of a guess — it is bound to the exact command that ran,
+  how it ended, the folder it ran in, and what it printed. Save one right after the command
+  whose output shows what you found. Saved as one Markdown file each in ~/.config/cyore/findings
+  (--findings sets the folder); nothing is run and nothing is sent anywhere. In --dry-run they
+  live for the session but are not written. Every finding starts \"open\".
+Retesting: \"retest <n>\" runs the saved command again and compares the output to the saved
+  evidence — the same output means still \"reproducible\", a change means \"cannot confirm\".
+  Cyore never calls a finding \"fixed\" on its own; only you do, with \"findings resolve <n>\".
+Unlike a note: \"remember\" saves free text; a finding keeps the proof with it.",
+    },
+    Topic {
+        name: "rules",
+        keywords: &["rule", "rules", "deny", "allowlist", "denylist", "block", "interception"],
+        summary: "your own deny/warn rules for commands",
+        text: "Command rules: your own limits
+  rule deny git push                           refuse any command starting with \"git push\"
+  rule deny curl because no prod calls         with a reason, shown when it is refused
+  rule warn rm                                 show a caution before the y for a matching command
+  rules                                         list them
+  rule forget 2                                 remove one
+How it works: a rule matches by the start of a command — its program and the words after it,
+  ignoring options. \"git push\" covers \"git push --force\" and \"git push origin main\", but not
+  \"git status\". A deny rule refuses the command before it is shown; a warn rule only adds a
+  caution — the command is still shown and still needs y. Saved in ~/.config/cyore/rules.txt
+  (--rules sets the file); not saved in --dry-run.
+What a rule cannot do: it only holds a command back or flags it. It never lets one skip the
+  safety check or run without your y — nothing does. For Cyore's own fixed limits, see help safety.",
+    },
+    Topic {
+        name: "scope",
+        keywords: &["scope", "engagement", "in-scope"],
+        summary: "confine scan/whois/shodan to targets you declared",
+        text: "Scope: the targets you may investigate
+  scope add example.com                         allow a domain (and its subdomains)
+  scope add 192.168.1.0/24                       allow an IP range (CIDR); or one IP, or a host name
+  scope                                          list the scope
+  scope remove 2                                 remove one; scope clear empties it
+How it works: with a scope declared, the recon tools refuse a target outside it, before the
+  command is shown: scan / scan network (the address or range), whois (the domain or IP), and
+  shodan (the IP). example.com covers api.example.com; 192.168.1.0/24 covers 192.168.1.10. With
+  no scope, nothing is confined (Cyore behaves as before). Saved in ~/.config/cyore/scope.txt
+  (--scope sets the file); not saved in --dry-run.
+Not gated: reading a page (web open <url>) and looking things up (web <words>, searches) are
+  research, not probing a target, so the scope leaves them alone.
+What scope cannot do: it only narrows what recon may touch. Scans are still loopback/private
+  only, and every command is still shown and still needs y. See help scan, help safety.",
+    },
+    Topic {
         name: "shortcuts",
         keywords: &["shortcut", "shortcuts", "teach", "forget", "alias", "aliases"],
         summary: "your own phrases for commands",
