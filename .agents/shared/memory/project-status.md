@@ -24,7 +24,8 @@ Last updated: 2026-12-23
 - First check of the real data: the command dataset exports clean (0 errors, 0 warnings). The GPT
   corpus repeats 2,699 transcripts word for word (weighting; export writes each once), and has 2
   dev transcripts that are also in train (`whoami` → root and `id` → root explanations, "is this
-  ok?"): a small train/dev leak in the explain transcripts, not fixed yet.
+  ok?"): a small train/dev leak in the explain transcripts. Fixed: the corpus drops any
+  training transcript equal to a dev one (`corpus::build_with`); the GPT export now checks clean.
 
 ## teach-more, add-multi-task, add-help-learning (2026-12-17)
 

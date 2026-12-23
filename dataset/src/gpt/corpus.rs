@@ -11,6 +11,8 @@
 // uses the hand-written dev requests, two question templates never trained on, a fifth of the
 // out-of-domain requests, and dev output values. The test set is never part of either.
 
+use std::collections::HashSet;
+
 use crate::catalog::ALLOWLIST;
 use crate::gpt::{cards, dialogues, names, outputs, plans, rust_kb};
 use crate::random::Rng;
@@ -338,6 +340,12 @@ pub fn build_with(
     if !errors.is_empty() {
         return Err(errors);
     }
+    // A development transcript must never also be a training one. Some can come out the same in
+    // both splits: the `whoami` / `id` root outputs have no split-specific values, and the general
+    // follow-ups ("is this ok?") are shared on purpose. `llm-data check` found two such leaks
+    // (add-llm-data); dropping the training copy keeps dev unseen, as for held-out requests.
+    let dev_set: HashSet<&String> = dev.iter().collect();
+    train.retain(|t| !dev_set.contains(t));
     // A seeded shuffle, so a file read in part (e.g. `intent train-gpt --limit`) has every kind.
     rng.shuffle(&mut train);
     Ok(Corpus { train, dev })
@@ -414,6 +422,17 @@ mod tests {
             ],
             vec![example("how full is my disk", "disk_space", Some("df -h"))],
         )
+    }
+
+    #[test]
+    fn test_no_dev_transcript_is_also_trained() {
+        let (train, dev) = fixture();
+        // Many seeds: the root outputs of whoami/id are the same in both splits by nature.
+        for seed in 1..20 {
+            let c = build(&train, &dev, &small(), seed).unwrap();
+            let train_set: HashSet<&String> = c.train.iter().collect();
+            assert!(c.dev.iter().all(|t| !train_set.contains(t)), "seed {seed}");
+        }
     }
 
     #[test]
