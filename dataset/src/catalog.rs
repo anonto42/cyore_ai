@@ -2858,7 +2858,7 @@ pub const INTENTS: &[Intent] = &[
             "ask: how (big|large|heavy) (are you|is cyore)",
             "ask: (which|what) (models|model|ai|brains) (do you (use|run|have)|does cyore use|are you)",
             "ask: how (were|was) (you|cyore) (trained|made|built)",
-            "ask: (who|what) (made|built|trained) you",
+            "ask: (who|what) (made|built|trained|created) you",
             "ask: (are you|is cyore) (safe|dangerous) [to use]",
             "ask: (can|could|will|would) you (break|damage|harm) my (computer|system|files)",
             "ask: what (can't|cannot) you do",

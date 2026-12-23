@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -45,6 +45,7 @@ help:
 	@printf '%s\n' '  make gpt-eval        Score the GPT on the development set (commands, perplexity, explanations)'
 	@printf '%s\n' '  make gpt-quantize    Write the int8 copy of the GPT and compare it with f32'
 	@printf '%s\n' '  make gpt-chat        Talk to the GPT (shows replies, runs nothing)'
+	@printf '%s\n' '  make refusals-import Rewrite dataset/external/refusals.txt from the downloaded mecha-org dataset'
 	@printf '%s\n' '  make llm-data        Training data for other models: ARGS="export --format openai" | "check FILE..." | "split FILE" | "convert FILE --to gemini"'
 	@printf '%s\n' '  make intent-eval-human Score the GPT on dataset/human_test.txt (totals only)'
 	@printf '%s\n' '  make human-add      Add your own requests to dataset/human_test.txt, guided'
@@ -169,6 +170,12 @@ gpt-data:
 # format, and check, split or convert any JSONL file. `make llm-data` alone prints the usage.
 llm-data:
 	@$(CARGO) run --release -q -p dataset --bin llm-data -- $(ARGS)
+
+# Refusal requests from mecha-org/linux-command-dataset (add-external-refusals): download its
+# linuxcommands.json into data/external/mecha-linux-command/ first.
+REFUSALS_SOURCE ?= data/external/mecha-linux-command/linuxcommands.json
+refusals-import:
+	@$(CARGO) run --release -q -p dataset --bin refusals-import -- $(REFUSALS_SOURCE) $(ARGS)
 
 gpt-train:
 	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- train-gpt $(ARGS)

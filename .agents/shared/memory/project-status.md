@@ -2,6 +2,20 @@
 
 Last updated: 2026-12-23
 
+## add-external-refusals (2026-12-23)
+
+- First outside dataset: mecha-org/linux-command-dataset (Apache-2.0, 8,669 rows, revision
+  d3883ec). Only 19% of its commands are allowlisted without shell syntax, 2.7% match a catalog
+  intent, some mislabelled; its commands are not trained on. Its requests to change the system
+  became `dataset/external/refusals.txt` (1,902 train, 211 `[check]`), half of `--per-intent`
+  of them extra `unknown` examples.
+- Router, mean of seeds 1/2/42, before → after: intent 93.5 → 94.2, command 91.7 → 92.2,
+  unknown recall 86.9 → 95.0, answered 92.4 → 91.4 (right 97.5 → 97.5). Unseen `[check]`
+  refusals 46.3% → 90.4%. Scenarios 415/415 (findings:15 can fail once when `df` changes between
+  its two runs; it passed alone). With all 300 refusals, seed 42 sent "how much ram do you use"
+  to `memory`: more `unknown` weight pulls questions about Cyore away from `about_cyore`.
+- The GPT was not retrained; its corpus gets the new `unknown` examples at the next `make gpt-data`.
+
 ## add-llm-data (2026-12-23)
 
 - `llm-data` (dataset crate): export Cyore's data to messages/sharegpt/gemini/alpaca/

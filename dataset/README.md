@@ -161,6 +161,24 @@ changes.
 Destructive actions (`rm`, `kill`, `shutdown`, …) are deliberately **not** intents. Requests
 for them are examples of `unknown`, so the model learns to hand them back to the user.
 
+## Refusals from an outside dataset
+
+`dataset/external/refusals.txt` (add-external-refusals) holds about 1,800 requests from
+[mecha-org/linux-command-dataset](https://huggingface.co/datasets/mecha-org/linux-command-dataset)
+(Apache-2.0) whose command deletes or changes users, permissions, disks, services, packages,
+schedules or power: things Cyore hands back. Only the request text is kept. The generator adds half
+of `--per-intent` of its `[train]` requests as extra `unknown` examples; `[check]` (every tenth)
+is never trained on and measures how well the router refuses requests it has not seen.
+
+```sh
+# download linuxcommands.json to data/external/mecha-linux-command/ (git-ignored), then:
+make refusals-import                       # rewrite dataset/external/refusals.txt
+cargo run -q -p dataset --bin refusals-import -- --check-jsonl DIR/dev.jsonl   # [check] as a dev set
+```
+
+The selection rule (one simple command, a refused program after `sudo`, not a read-only form like
+`fdisk -l` or `systemctl status`) is in `src/external.rs`, with tests.
+
 ## Training data for other models (`llm-data`)
 
 The same data can train other models. `llm-data` (add-llm-data) writes Cyore's data in the

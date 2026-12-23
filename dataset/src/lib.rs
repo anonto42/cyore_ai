@@ -5,6 +5,8 @@
 // phrasing (`grammar`). `human` reads a test set written by a person.
 
 pub mod catalog;
+/// Requests Cyore must refuse, from an outside dataset (add-external-refusals).
+pub mod external;
 pub mod gpt;
 pub mod grammar;
 pub mod human;

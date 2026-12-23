@@ -183,11 +183,15 @@ fn run(config: &Config) -> Result<(), Vec<String>> {
     let dev = generate_dev(&intents, catalog.pools, &mut dev_rng).map_err(|e| vec![e])?;
     // Every held-out sentence (development, test, human) is kept out of training.
     let held_out: Vec<Example> = dev.iter().chain(&test).chain(&human).cloned().collect();
+    // Outside requests Cyore must refuse (add-external-refusals), compiled in. Only the
+    // [train] section is trained on; [check] is for measuring.
+    let refusals = dataset::external::refusals().map_err(|e| vec![e])?;
     let train = generate_train(
         &intents,
         catalog.pools,
         config.per_intent,
         &held_out,
+        &refusals.train,
         &mut train_rng,
     )
     .map_err(|e| vec![e])?;

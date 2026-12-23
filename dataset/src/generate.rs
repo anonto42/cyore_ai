@@ -304,14 +304,24 @@ pub fn build_example(
 /// How many times `per_intent` the `unknown` intent gets.
 pub const UNKNOWN_FACTOR: usize = 2;
 
+/// How many outside refusal requests are added to `unknown` (add-external-refusals), on top of
+/// its own `UNKNOWN_FACTOR` share, in percent of `per_intent`. Half was best on the router's
+/// dev means over seeds 1, 2, 42 (command 92.2 vs 91.7 with all of them and 91.7 without), and
+/// kept every scenario passing; all of them refused a few more unseen requests (95 vs 90%) but
+/// pulled questions about Cyore ("how much ram do you use") towards commands.
+pub const REFUSAL_PERCENT: usize = 50;
+
 /// Training examples: `per_intent` per intent (`unknown`: `UNKNOWN_FACTOR` times that) where possible, no duplicate texts, shuffled.
 /// `held_out` holds the development and test texts: a generated sentence that happens to equal
 /// one of them word for word (compared lowercased) is skipped, so held-out sets stay unseen.
+/// `refusals` are outside requests Cyore must refuse (`dataset::external`); up to
+/// `per_intent * REFUSAL_PERCENT / 100` of them become extra `unknown` examples.
 pub fn generate_train(
     intents: &[Prepared],
     pools: &[SlotPool],
     per_intent: usize,
     held_out: &[Example],
+    refusals: &[String],
     rng: &mut Rng,
 ) -> Result<Vec<Example>, String> {
     let mut seen: HashSet<String> = held_out.iter().map(|e| e.text.to_lowercase()).collect();
@@ -336,6 +346,27 @@ pub fn generate_train(
             let values = draw_values(&phrasing.text, pools, Split::Train, rng);
             let wrapped = wrap(phrasing.kind, &phrasing.text, rng);
             let example = build_example(intent, &wrapped, &values)?;
+            if seen.insert(example.text.to_lowercase()) {
+                examples.push(example);
+                made += 1;
+            }
+        }
+    }
+    // Outside refusals (add-external-refusals): real requests to change users, permissions,
+    // disks, services or packages. The catalog's own `unknown` lines are few and short; these
+    // add the many ways people actually ask for what Cyore must hand back. A seeded pick, each
+    // once, never a held-out sentence. They come after every intent's own examples, so adding
+    // them changes no other example (only the final shuffle).
+    if let Some(unknown) = intents.iter().find(|i| i.name == UNKNOWN) {
+        let wanted = per_intent * REFUSAL_PERCENT / 100;
+        let mut order: Vec<usize> = (0..refusals.len()).collect();
+        rng.shuffle(&mut order);
+        let mut made = 0;
+        for i in order {
+            if made == wanted {
+                break;
+            }
+            let example = build_example(unknown, &refusals[i], &BTreeMap::new())?;
             if seen.insert(example.text.to_lowercase()) {
                 examples.push(example);
                 made += 1;
@@ -470,7 +501,7 @@ mod tests {
     #[test]
     fn test_tags_align_and_commands_reconstruct() {
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 20, &[], &mut Rng::new(1)).unwrap();
+        let train = generate_train(&intents, pools, 20, &[], &[], &mut Rng::new(1)).unwrap();
         let test = generate_test(&intents, pools, &mut Rng::new(2)).unwrap();
         for e in train.iter().chain(&test) {
             assert_eq!(e.tokens, tokenize(&e.text), "{}", e.text);
@@ -493,17 +524,51 @@ mod tests {
     #[test]
     fn test_same_seed_same_examples() {
         let (intents, pools) = real();
-        let a = generate_train(&intents, pools, 10, &[], &mut Rng::new(42)).unwrap();
-        let b = generate_train(&intents, pools, 10, &[], &mut Rng::new(42)).unwrap();
+        let a = generate_train(&intents, pools, 10, &[], &[], &mut Rng::new(42)).unwrap();
+        let b = generate_train(&intents, pools, 10, &[], &[], &mut Rng::new(42)).unwrap();
         assert_eq!(a, b);
-        let c = generate_train(&intents, pools, 10, &[], &mut Rng::new(43)).unwrap();
+        let c = generate_train(&intents, pools, 10, &[], &[], &mut Rng::new(43)).unwrap();
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn test_outside_refusals_are_capped_unknown_examples() {
+        let (intents, pools) = real();
+        let refusals: Vec<String> = (0..50).map(|i| format!("delete user number {i}")).collect();
+        // A held-out sentence equal to one refusal must never be trained on.
+        let mut held = generate_train(&intents, pools, 1, &[], &[], &mut Rng::new(1)).unwrap();
+        held.truncate(1);
+        held[0].text = "Delete user number 3".to_string();
+        let without = generate_train(&intents, pools, 20, &held, &[], &mut Rng::new(5)).unwrap();
+        let with = generate_train(&intents, pools, 20, &held, &refusals, &mut Rng::new(5)).unwrap();
+        // Up to per_intent * REFUSAL_PERCENT / 100 more examples, all `unknown`, none held out.
+        let added: Vec<_> = with
+            .iter()
+            .filter(|e| e.text.starts_with("delete user number"))
+            .collect();
+        assert_eq!(added.len(), 20 * REFUSAL_PERCENT / 100);
+        assert_eq!(with.len(), without.len() + added.len());
+        for e in &added {
+            assert_eq!((e.intent.as_str(), &e.command), (UNKNOWN, &None));
+            assert!(e.tags.iter().all(|t| t == "O"));
+            assert_ne!(e.text, "delete user number 3");
+        }
+        // Every other example is the same as without the refusals (only the order moves).
+        let mut a: Vec<_> = without.iter().map(|e| e.text.clone()).collect();
+        let mut b: Vec<_> = with
+            .iter()
+            .filter(|e| !e.text.starts_with("delete user number"))
+            .map(|e| e.text.clone())
+            .collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
     }
 
     #[test]
     fn test_per_intent_count_and_no_duplicates() {
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 30, &[], &mut Rng::new(7)).unwrap();
+        let train = generate_train(&intents, pools, 30, &[], &[], &mut Rng::new(7)).unwrap();
         // Every intent gets 30, except `unknown`, which gets UNKNOWN_FACTOR times as many.
         assert_eq!(train.len(), 30 * (intents.len() - 1) + 30 * UNKNOWN_FACTOR);
         let unknown = train.iter().filter(|e| e.intent == UNKNOWN).count();
@@ -624,7 +689,7 @@ mod tests {
     fn test_every_line_gets_sampled() {
         // ping_host has a one-expansion line ("ping {host}"); line-first sampling must use it.
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 80, &[], &mut Rng::new(42)).unwrap();
+        let train = generate_train(&intents, pools, 80, &[], &[], &mut Rng::new(42)).unwrap();
         let pings = train
             .iter()
             .filter(|e| {
