@@ -675,7 +675,10 @@ pub fn asked_topic(step: &str) -> Option<&'static Topic> {
     }
     // "how many tools are installed on my system": about the user's computer, not Cyore's
     // tools (improve-research-and-basics); the broad topics give way, specific ones stay.
-    let topic = keyword_topic(&lower)?;
+    // "teach me tmux": the topic is in what follows, not the word "teach" (which names the
+    // shortcuts topic), so a program to learn reaches the learn tools (fix-tablet-session).
+    let subject = lower.strip_prefix("teach me ").unwrap_or(&lower);
+    let topic = keyword_topic(subject)?;
     let broad = ["tools", "commands", "requests"].contains(&topic.name);
     (!(broad && crate::research::packages_request(&lower))).then_some(topic)
 }
@@ -808,6 +811,18 @@ pub const SECURITY_TOOLS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// Words that ask to learn about or use a security tool ("i want to use nmap", "teach me hydra").
+const LEARNING_WORDS: &[&str] = &[
+    "learn",
+    "learning",
+    "teach",
+    "use",
+    "using",
+    "study",
+    "understand",
+    "know",
+];
+
 /// Question openings that mean "tell me about X" rather than "do X".
 const DEFINITION_STARTS: &[&str] = &[
     "what is",
@@ -841,12 +856,29 @@ pub fn security_tool_info(step: &str) -> Option<String> {
     let (name, _aliases, desc) = SECURITY_TOOLS
         .iter()
         .find(|(_, aliases, _)| aliases.iter().any(|a| spaced.contains(&format!(" {a} "))))?;
+    // A scan of the user's own machine or network ("scan my network with nmap", "nmap
+    // 192.168.1.10") is for the built-in scanner, which runs instead (fix-tablet-session).
+    let scan = low.split_whitespace().any(|w| {
+        let w = w.trim_end_matches(['.', ',']);
+        matches!(w, "scan" | "scans" | "scanning" | "localhost")
+            || w.split(['/', ':'])
+                .next()
+                .is_some_and(|a| a.parse::<std::net::Ipv4Addr>().is_ok())
+    });
+    if scan {
+        return None;
+    }
     let definitional = DEFINITION_STARTS
         .iter()
         .any(|s| low.starts_with(&format!("{s} ")));
     // "sqlmap", "nmap?", "aircrack-ng": a bare tool name is a request to describe it.
     let bare = low.split_whitespace().count() <= 2;
-    (definitional || bare).then(|| {
+    // "i want to use nmap so learn everything about it", "teach me sqlmap": asking to learn or
+    // use the tool in one's own words gets the same description as `learn nmap`.
+    let learning = LEARNING_WORDS
+        .iter()
+        .any(|w| spaced.contains(&format!(" {w} ")));
+    (definitional || bare || learning).then(|| {
         format!("{name}: {desc}\n\n(Cyore can describe these tools but does not run them — they act on other systems. See `help security-tools`.)")
     })
 }

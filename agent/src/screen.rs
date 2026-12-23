@@ -102,11 +102,103 @@ impl Selection {
     }
 }
 
-/// Split `s` into pieces no wider than `width` visible columns, carrying ANSI escape sequences
-/// through (they are copied but do not count toward the width). A single very wide `char` past an
-/// empty line is still emitted so nothing is lost. Used only as a safety net: the agent's output is
-/// already word-wrapped to the inner width, so most lines pass through whole.
+/// Re-wrap a conversation line that no longer fits in `width` visible columns. The agent's output
+/// is already word-wrapped to the width it had when it was printed, so most lines pass through
+/// whole; a line only reaches the loop below when the window got narrower afterwards (a tablet
+/// rotated, an on-screen keyboard opened). Then it breaks at the last space that fits, never
+/// inside a word (fix-tablet-session: cutting at the exact column showed "close" / "d;"), and
+/// each later row starts under the line's text: its leading spaces plus a leading `●`, `•`, `-`,
+/// `✗`, `✓` or `⎿` marker. Only a word longer than a whole row is cut. ANSI escape sequences are
+/// carried through and take no room.
 pub fn wrap_visible(s: &str, width: usize) -> Vec<String> {
+    if width == 0 || visible_width(s) <= width {
+        return vec![s.to_string()];
+    }
+    // Each visible char with the escape sequences written just before it, so a break between
+    // two chars never splits a sequence; `pending` ends with whatever follows the last char.
+    let mut cells: Vec<(String, char)> = Vec::new();
+    let mut pending = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            pending.push(c);
+            pending.push('[');
+            chars.next();
+            while let Some(&n) = chars.peek() {
+                pending.push(n);
+                chars.next();
+                if ('@'..='~').contains(&n) {
+                    break;
+                }
+            }
+            continue;
+        }
+        cells.push((std::mem::take(&mut pending), c));
+    }
+    let text: String = cells.iter().map(|(_, c)| *c).collect();
+    let lead = text.chars().take_while(|&c| c == ' ').count();
+    let hang = hang_width(&text, lead).min(width / 2);
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < cells.len() {
+        let indent = if out.is_empty() { 0 } else { hang };
+        let room = width.saturating_sub(indent).max(1);
+        let end = if cells.len() - start <= room {
+            cells.len()
+        } else {
+            // The last space that leaves the row within `room`; not one of the leading spaces,
+            // which would leave a row of nothing but indent.
+            let earliest = if out.is_empty() { lead + 1 } else { start + 1 };
+            (earliest..=start + room)
+                .rev()
+                .find(|&i| cells[i].1 == ' ')
+                .unwrap_or(start + room)
+        };
+        let mut row = " ".repeat(indent);
+        for (escapes, c) in &cells[start..end] {
+            row.push_str(escapes);
+            row.push(*c);
+        }
+        // The spaces at the break are dropped, but not the colour changes written with them.
+        let mut next = end;
+        while next < cells.len() && cells[next].1 == ' ' {
+            row.push_str(&cells[next].0);
+            next += 1;
+        }
+        out.push(row);
+        start = next;
+    }
+    match out.last_mut() {
+        Some(last) => last.push_str(&pending),
+        None => out.push(pending),
+    }
+    out
+}
+
+/// How far a line's later rows are indented: its leading spaces (`lead`), and a list or reply
+/// marker after them with the spaces that follow it ("● ", "⎿  "), so the text lines up.
+fn hang_width(text: &str, lead: usize) -> usize {
+    let rest: String = text.chars().skip(lead).collect();
+    let marker = ['●', '•', '-', '✗', '✓', '⎿']
+        .iter()
+        .find(|m| rest.starts_with(**m) && rest[m.len_utf8()..].starts_with(' '));
+    match marker {
+        Some(m) => {
+            let spaces = rest[m.len_utf8()..]
+                .chars()
+                .take_while(|&c| c == ' ')
+                .count();
+            lead + 1 + spaces
+        }
+        None => lead,
+    }
+}
+
+/// Cut `s` into pieces of exactly `width` visible columns (the last may be shorter), carrying
+/// ANSI escape sequences through. For rows that must end at the screen edge (`Screen::fit`),
+/// where only the first piece is kept. A single very wide `char` past an empty line is still
+/// emitted so nothing is lost.
+fn cut_visible(s: &str, width: usize) -> Vec<String> {
     if width == 0 || visible_width(s) <= width {
         return vec![s.to_string()];
     }
@@ -563,7 +655,7 @@ impl Screen {
         if visible_width(row) <= self.width {
             return row.to_string();
         }
-        let mut cut = wrap_visible(row, self.width).swap_remove(0);
+        let mut cut = cut_visible(row, self.width).swap_remove(0);
         if self.color {
             cut.push_str("\x1b[0m");
         }
@@ -651,6 +743,34 @@ mod tests {
         assert!(joined.contains("abc") && joined.contains("def"));
         // A short line passes through whole.
         assert_eq!(wrap_visible("hi", 10), vec!["hi"]);
+    }
+
+    #[test]
+    fn test_narrowed_line_wraps_at_words_under_its_indent() {
+        // A help line wrapped for a wider window, shown after the window got narrower: words
+        // stay whole (the tablet showed "close" / "d;") and the rest lines up under the text.
+        let line = "  it connects → open (closed again at once, nothing is sent); the device refuses → closed;";
+        let got = wrap_visible(line, 40);
+        assert!(got.iter().all(|r| visible_width(r) <= 40), "{got:?}");
+        assert_eq!(
+            got,
+            [
+                "  it connects → open (closed again at",
+                "  once, nothing is sent); the device",
+                "  refuses → closed;",
+            ]
+        );
+        // Under a reply's marker, and through colour codes.
+        let got = wrap_visible("\x1b[1m●\x1b[0m one two three four", 11);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(strip_ansi(&got[0]), "● one two");
+        assert_eq!(strip_ansi(&got[1]), "  three");
+        assert_eq!(strip_ansi(&got[2]), "  four");
+        assert!(got[0].starts_with("\x1b[1m●\x1b[0m"));
+        // A word longer than a row is still cut, and nothing is lost.
+        let got = wrap_visible("abcdefghij", 4);
+        assert_eq!(got.concat(), "abcdefghij");
+        assert!(got.iter().all(|r| visible_width(r) <= 4), "{got:?}");
     }
 
     #[test]

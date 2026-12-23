@@ -1898,6 +1898,12 @@ const PERSONAL_WORDS: &[&str] = &[
 /// machine ("what is my ip", "who are you"), which are not for the web.
 pub fn knowledge_topic(step: &str) -> Option<String> {
     let lower = step.trim().to_ascii_lowercase();
+    if let Some(topic) = uses_topic(step) {
+        let personal = topic
+            .split_whitespace()
+            .any(|w| PERSONAL_WORDS.contains(&w.to_ascii_lowercase().as_str()));
+        return (!topic.is_empty() && !personal).then_some(topic);
+    }
     let start = KNOWLEDGE_STARTS
         .iter()
         .find(|s| lower.starts_with(&format!("{s} ")))?;
@@ -1922,6 +1928,51 @@ pub fn knowledge_topic(step: &str) -> Option<String> {
         .split_whitespace()
         .any(|w| PERSONAL_WORDS.contains(&w.to_ascii_lowercase().as_str()));
     (!topic.is_empty() && !personal).then(|| topic.to_string())
+}
+
+/// The X in a question about what X is for (fix-tablet-session): "what can we do with tmux",
+/// "what things we can do with tmux" (also the slip "what think we can do with tmux"), "what is
+/// tmux used for", "what tmux is used for". Case kept, `?` dropped.
+fn uses_topic(step: &str) -> Option<String> {
+    let step = step.trim().trim_end_matches(['?', '!', '.']).trim();
+    let words: Vec<&str> = step.split_whitespace().collect();
+    let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
+    let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
+    let topic = |from: usize, to: usize| (from < to).then(|| words[from..to].join(" "));
+    let n = lower.len();
+    match lower.as_slice() {
+        // what is X used for / what's X used for
+        ["what", "is" | "are", .., "used", "for"] => topic(2, n - 2),
+        ["what's" | "whats", .., "used", "for"] => topic(1, n - 2),
+        // what X is used for
+        ["what", .., "is" | "are", "used", "for"] => topic(1, n - 3),
+        // what [things] can|could i|we|you|one do with X
+        ["what", rest @ ..] => {
+            let rest = match rest {
+                ["thing" | "things" | "think" | "stuff", rest @ ..] => rest,
+                _ => rest,
+            };
+            // "can we do with" and "we can do with" (as in "what things we can do with tmux").
+            match rest {
+                [
+                    "can" | "could",
+                    "i" | "we" | "you" | "one",
+                    "do",
+                    "with",
+                    ..,
+                ]
+                | [
+                    "i" | "we" | "you" | "one",
+                    "can" | "could",
+                    "do",
+                    "with",
+                    ..,
+                ] => topic(n - rest.len() + 4, n),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// A question about the world the model cannot know: a knowledge question whose subject starts
@@ -2132,13 +2183,84 @@ fn looks_like_target(word: &str) -> bool {
     address == "localhost" || address.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+/// Words in a scan request that ask for nothing ("scan my network with nmap", "scan ports
+/// localhost using nmap please"): dropped before the address and ports are read.
+const SCAN_FILLER: &[&str] = &[
+    "with",
+    "using",
+    "via",
+    "use",
+    "by",
+    "nmap",
+    "please",
+    "now",
+    "on",
+    "for",
+    "in",
+    "of",
+    "my",
+    "the",
+    "current",
+    "all",
+    "and",
+    "open",
+    "ip",
+    "address",
+    "addresses",
+    "range",
+    "ports",
+    "port",
+    "devices",
+    "hosts",
+    "it",
+    "fast",
+    "quickly",
+];
+/// Words that name the network this machine is on, in a scan request said in the user's own
+/// words ("scan my current system with nmap on my current ip range"). "range" counts only next to
+/// "ip"/"address" or nmap: "scan a range of lines" is not a network.
+const NETWORK_WORDS: &[&str] = &["network", "networks", "subnet", "lan"];
+/// Words for this machine ("scan my system with nmap", "nmap this machine").
+const SELF_WORDS: &[&str] = &[
+    "system", "machine", "computer", "pc", "laptop", "device", "tablet", "host",
+];
+/// Words that point away from the user's own network: "run nmap on a remote network" stays with
+/// the model, which refuses it (the catalog's `unknown` phrasings).
+const NOT_LOCAL_WORDS: &[&str] = &[
+    "public",
+    "remote",
+    "external",
+    "internet",
+    "website",
+    "site",
+    "server",
+    "domain",
+    "whole",
+    "entire",
+    "everything",
+];
+
+/// The words of `step`, lowercase, without sentence punctuation (addresses and ranges keep their
+/// dots, slashes and colons).
+fn scan_words(step: &str) -> Vec<String> {
+    step.split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| matches!(c, ',' | '?' | '!' | ';' | '"' | '\'' | '(' | ')'))
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Does the request name nmap? Then the reason says Cyore uses its own scanner instead.
+fn names_nmap(step: &str) -> bool {
+    scan_words(step).iter().any(|w| w == "nmap")
+}
+
 impl ScanTool {
     fn parse(step: &str) -> Option<ScanRequest<'_>> {
         let step = step.trim();
-        if after_prefix(step, "nmap").is_some() {
-            return Some(ScanRequest::Nmap);
-        }
-        let words = |rest: &'_ str| rest.split_whitespace().count();
         if let Some(rest) = PORT_SCAN_PREFIXES
             .iter()
             .find_map(|p| after_prefix(step, p))
@@ -2149,27 +2271,108 @@ impl ScanTool {
             .iter()
             .find_map(|p| after_prefix(step, p))
         {
-            return Some(match words(rest) {
-                0 => ScanRequest::Network(None),
-                1 => ScanRequest::Network(Some(rest)),
+            // "scan my network with nmap", "scan network 192.168.1.0/24 please": the range, if
+            // one is given, and nothing else.
+            let targets: Vec<&str> = rest
+                .split_whitespace()
+                .filter(|w| looks_like_target(w))
+                .collect();
+            return Some(match targets.as_slice() {
+                [] => ScanRequest::Network(None),
+                [range] => ScanRequest::Network(Some(range)),
                 _ => ScanRequest::Usage,
             });
         }
         // "scan 192.168.1.10", "scan localhost 22", "scan 192.168.1.0/24".
-        let rest = after_prefix(step, "scan")?;
-        let first = rest.split_whitespace().next()?;
-        if !looks_like_target(first) {
-            return None;
+        if let Some(rest) = after_prefix(step, "scan") {
+            let first = rest.split_whitespace().next()?;
+            if looks_like_target(first) {
+                if first.contains('/') && rest.split_whitespace().count() == 1 {
+                    return Some(ScanRequest::Network(Some(first)));
+                }
+                return Some(Self::ports(rest).unwrap_or(ScanRequest::Usage));
+            }
         }
-        if first.contains('/') && words(rest) == 1 {
-            return Some(ScanRequest::Network(Some(first)));
-        }
-        Some(Self::ports(rest).unwrap_or(ScanRequest::Usage))
+        Self::own_words(step)
     }
 
-    /// `<address> [ports]` or `<address>:<ports>`.
+    /// A scan request in the user's own words (fix-tablet-session): "scan my current system with
+    /// nmap on my current ip range" is the network, "nmap this machine" or "scan my system's
+    /// ports" is this machine's ports, "nmap 192.168.1.10" is that address. A sentence without
+    /// "scan" or "nmap", or without a network, address or (with nmap or ports) a word for this
+    /// machine, is not claimed: "scan src for TODO" is a text search and "scan my system for
+    /// vulnerabilities" a security audit, both for the model.
+    fn own_words(step: &str) -> Option<ScanRequest<'_>> {
+        let words = scan_words(step);
+        let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+        let nmap = has(&["nmap"]);
+        if !(nmap || has(&["scan", "scanning", "scans"])) || has(NOT_LOCAL_WORDS) {
+            return None;
+        }
+        // "nmap -sV 10.0.0.1": nmap's own options ask for what the built-in cannot do (versions,
+        // OS detection, UDP), so Cyore says what it does instead of quietly doing less.
+        if words.first().map(String::as_str) == Some("nmap")
+            && words.iter().any(|w| w.starts_with('-'))
+        {
+            return Some(ScanRequest::Nmap);
+        }
+        // "scan for wifi networks" lists Wi-Fi networks, and "scan usb devices" is local
+        // hardware: the model's, unless nmap is named.
+        if !nmap && has(&["wifi", "wi-fi", "wireless", "bluetooth", "usb"]) {
+            return None;
+        }
+        // An address or range written in the request, from the original text (the request
+        // borrows it).
+        let targets: Vec<&str> = step
+            .split_whitespace()
+            .map(|w| w.trim_end_matches(['.', ',', '?', '!']))
+            .filter(|w| looks_like_target(w))
+            .collect();
+        match targets.as_slice() {
+            [] => {}
+            [one] if one.contains('/') => return Some(ScanRequest::Network(Some(one))),
+            [one] => {
+                return Some(match one.split_once(':') {
+                    Some((address, ports)) => ScanRequest::Ports(address, Some(ports)),
+                    None => ScanRequest::Ports(one, None),
+                });
+            }
+            _ => return Some(ScanRequest::Usage),
+        }
+        // The network must be the user's own: "run nmap on the network" is the catalog's
+        // `unknown` (it may be anyone's), "scan my ip range" is this machine's.
+        let own = has(&["my", "our", "local", "home", "current", "this", "own"]);
+        let range = has(&["range"]) && (nmap || has(&["ip", "address", "addresses"]));
+        if own && (has(NETWORK_WORDS) || range) {
+            return Some(ScanRequest::Network(None));
+        }
+        let ports = nmap || has(&["port", "ports"]);
+        let this_machine = words
+            .iter()
+            .any(|w| matches!(w.as_str(), "localhost" | "myself"))
+            || words.windows(2).any(|pair| {
+                matches!(pair[0].as_str(), "my" | "this" | "current" | "own")
+                    && SELF_WORDS.contains(&pair[1].trim_end_matches("'s"))
+            });
+        if ports && this_machine {
+            return Some(ScanRequest::Ports("localhost", None));
+        }
+        // "nmap --help": say what Cyore does instead. Only a line that starts with nmap: "run
+        // nmap on the host" is the model's (the catalog refuses it).
+        (words.first().map(String::as_str) == Some("nmap")).then_some(ScanRequest::Nmap)
+    }
+
+    /// `<address> [ports]` or `<address>:<ports>`, ignoring words that ask for nothing ("scan
+    /// ports localhost with nmap").
     fn ports(rest: &str) -> Option<ScanRequest<'_>> {
-        let parts: Vec<&str> = rest.split_whitespace().collect();
+        let parts: Vec<&str> = rest
+            .split_whitespace()
+            .filter(|w| {
+                looks_like_target(w)
+                    || w.starts_with(|c: char| c.is_ascii_digit())
+                    || !SCAN_FILLER.contains(&w.to_ascii_lowercase().as_str())
+            })
+            .collect();
         match parts.as_slice() {
             [target] => Some(match target.split_once(':') {
                 Some((address, ports)) => ScanRequest::Ports(address, Some(ports)),
@@ -2219,6 +2422,21 @@ impl Tool for ScanTool {
         Self::parse(step).is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
+        let mut decision = self.scan(step);
+        // "scan my network with nmap": the reason says what runs instead (fix-tablet-session).
+        if let Decision::Propose(proposal) = &mut decision
+            && names_nmap(step)
+        {
+            proposal
+                .why
+                .push_str(" (Cyore's own scanner: it does not run nmap, see help scan)");
+        }
+        decision
+    }
+}
+
+impl ScanTool {
+    fn scan(&self, step: &str) -> Decision {
         let request = Self::parse(step).unwrap_or(ScanRequest::Usage);
         match request {
             ScanRequest::Usage => Decision::Say(SCAN_USAGE.to_string()),
@@ -4360,6 +4578,24 @@ mod tests {
         ] {
             assert!(security_tool_info(q).is_none(), "{q}");
         }
+        // Asking to learn or use one, in one's own words, gets the description too
+        // (fix-tablet-session); a scan of one's own network is the built-in scanner's.
+        for q in [
+            "i want to use nmap so learn evenry think about the nmap tools that i can learn thows",
+            "i want to learn nmap",
+            "teach me sqlmap",
+            "how can i use hydra",
+        ] {
+            assert!(security_tool_info(q).is_some(), "{q}");
+        }
+        for q in [
+            "scan my network with nmap",
+            "use nmap to scan my network",
+            "nmap localhost",
+            "nmap 192.168.1.10",
+        ] {
+            assert!(security_tool_info(q).is_none(), "{q}");
+        }
         // Unrelated questions are not claimed.
         assert!(security_tool_info("what is my ip").is_none());
         assert!(security_tool_info("how much disk space is left").is_none());
@@ -4518,10 +4754,59 @@ mod tests {
             Some(Network(Some("10.0.0.0/24")))
         );
         assert_eq!(scan("nmap -sV 10.0.0.1"), Some(Nmap));
+        assert_eq!(scan("nmap --help"), Some(Nmap));
+        assert_eq!(scan("run nmap"), None);
         assert_eq!(scan("scan ports a b c"), Some(Usage));
         // Not scans: left to the model.
         assert_eq!(scan("scan src for TODO"), None);
         assert_eq!(scan("scanning the logs"), None);
+    }
+
+    #[test]
+    fn test_scan_in_own_words() {
+        use ScanRequest::*;
+        // The tablet's request: the network this machine is on (it became `getent hosts range`).
+        assert_eq!(
+            scan("scan my current system with nmap on my current ip range"),
+            Some(Network(None))
+        );
+        assert_eq!(scan("scan my ip range"), Some(Network(None)));
+        assert_eq!(scan("scan my network with nmap"), Some(Network(None)));
+        assert_eq!(scan("scan my subnet please"), Some(Network(None)));
+        assert_eq!(
+            scan("scan my network 192.168.1.0/24 with nmap"),
+            Some(Network(Some("192.168.1.0/24")))
+        );
+        assert_eq!(
+            scan("use nmap on 10.0.0.0/24"),
+            Some(Network(Some("10.0.0.0/24")))
+        );
+        // This machine's ports: nmap or "ports" said, and a word for this machine.
+        assert_eq!(scan("nmap this machine"), Some(Ports("localhost", None)));
+        assert_eq!(
+            scan("scan my system for open ports"),
+            Some(Ports("localhost", None))
+        );
+        assert_eq!(
+            scan("scan ports localhost with nmap"),
+            Some(Ports("localhost", None))
+        );
+        assert_eq!(scan("nmap 192.168.1.10"), Some(Ports("192.168.1.10", None)));
+        // Not the built-in's: other scans, and anything away from the user's own network.
+        for step in [
+            "scan my system for vulnerabilities",
+            "scan my computer for viruses",
+            "scan this machine",
+            "scan for wifi networks",
+            "scan usb devices",
+            "scan a range of lines in notes.txt",
+            "run nmap on a remote network",
+            "run nmap on the network",
+            "use nmap against a public server",
+            "mass scan the internet with masscan",
+        ] {
+            assert_eq!(scan(step), None, "{step}");
+        }
     }
 
     #[test]
@@ -4543,7 +4828,15 @@ mod tests {
         assert!(said("scan ports 192.168.1.10 1-99999").contains("not a port list"));
         assert!(said("scan ports 192.168.1.10 1-2000").contains("more than 1024"));
         assert!(said("scan 8.8.8.8").contains("public address"));
-        assert!(said("nmap localhost").contains("does not run nmap"));
+        assert!(said("nmap -sV localhost").contains("does not run nmap"));
+        // nmap named for a scan the built-in can do: it runs instead, and says so.
+        match decide("nmap localhost") {
+            Decision::Propose(p) => {
+                assert_eq!(p.command, "portscan localhost");
+                assert!(p.why.contains("does not run nmap"), "{}", p.why);
+            }
+            other => panic!("{other:?}"),
+        }
         // "scan network" without a range finds this machine's /24 (or says why it can't).
         match decide("scan network") {
             Decision::Propose(p) => {
@@ -4751,6 +5044,30 @@ mod tests {
         }
         wrong.dedup();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn test_uses_questions() {
+        // What a program is for (fix-tablet-session): asked as "what can we do with X".
+        for (step, topic) in [
+            ("what can we do with tmux", "tmux"),
+            ("what think we can do with tmux", "tmux"),
+            ("What things can I do with tmux?", "tmux"),
+            ("what could you do with jq", "jq"),
+            ("what is tmux used for", "tmux"),
+            ("what's rsync used for?", "rsync"),
+            ("what tmux is used for", "tmux"),
+        ] {
+            assert_eq!(knowledge_topic(step).as_deref(), Some(topic), "{step}");
+        }
+        // About the user's own things: not the world's.
+        for step in [
+            "what can i do with this file",
+            "what can you do",
+            "what can we do with my notes",
+        ] {
+            assert_eq!(knowledge_topic(step), None, "{step}");
+        }
     }
 
     #[test]

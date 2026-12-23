@@ -491,6 +491,15 @@ impl Tool for TeachTool {
     }
     fn claims(&self, step: &str) -> bool {
         let step = step.trim();
+        // "teach me tmux" asks Cyore to learn tmux, not for a shortcut (fix-tablet-session):
+        // with no `=`, it is left to the learn tools.
+        if let Some(rest) = after_prefix(step, "teach")
+            && !rest.contains('=')
+            && let ["me" | "us" | "yourself" | "myself", _, ..] =
+                rest.split_whitespace().collect::<Vec<_>>().as_slice()
+        {
+            return false;
+        }
         after_prefix(step, "teach").is_some() || after_prefix(step, "forget").is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
@@ -668,6 +677,17 @@ pub(crate) mod tests {
                 "{line}: {said}"
             );
         }
+    }
+
+    #[test]
+    fn test_teach_me_is_not_a_shortcut() {
+        // "teach me tmux" asks Cyore to learn tmux (fix-tablet-session); a shortcut has `=`.
+        let (teach, _, _) = tools(None, false);
+        assert!(!teach.claims("teach me tmux"));
+        assert!(!teach.claims("teach yourself how to use jq"));
+        assert!(teach.claims("teach me = echo hi"));
+        assert!(teach.claims("teach deploy site = git push origin main"));
+        assert!(teach.claims("teach"));
     }
 
     #[test]

@@ -532,7 +532,9 @@ pub fn catalog_words() -> HashSet<String> {
 
 impl OfferLearnTool {
     fn program_in(&self, step: &str) -> Option<String> {
-        if !self.enabled || asks_about(step) {
+        // "learn everything about tmux" starts like a question, but asks to learn the program it
+        // names (fix-tablet-session), so it is looked at here too.
+        if !self.enabled || (asks_about(step) && !learning_request(step)) {
             return None;
         }
         let skills = self.skills.borrow();
@@ -563,6 +565,20 @@ impl OfferLearnTool {
                 && crate::skills::installed_at(w).is_some()
         })
     }
+}
+
+/// "i want to learn tmux", "learn evenry think about tmux", "teach me tmux": a sentence that asks
+/// Cyore to learn a program, in the user's own words. Exact forms (`learn tmux`) are the learn
+/// tool's; with these, a named installed program starts the same flow (fix-tablet-session).
+pub fn learning_request(step: &str) -> bool {
+    step.split_whitespace().any(|w| {
+        matches!(
+            w.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .to_ascii_lowercase()
+                .as_str(),
+            "learn" | "learning" | "teach" | "teaching"
+        )
+    })
 }
 
 /// "what is tmux", "tell me about rsync", "research jq": a question about a thing, for research.
@@ -599,8 +615,13 @@ impl Tool for OfferLearnTool {
     fn claims(&self, step: &str) -> bool {
         self.program_in(step).is_some()
     }
-    fn decide(&self, step: &str, _: &Memory) -> Decision {
+    fn decide(&self, step: &str, memory: &Memory) -> Decision {
         match self.program_in(step) {
+            // Asked to learn it: exactly what `learn tmux` does (research, then its manual).
+            Some(tool) if learning_request(step) => crate::skills::LearnTool {
+                skills: self.skills.clone(),
+            }
+            .decide(&format!("learn {tool}"), memory),
             Some(tool) => Decision::Learn {
                 note: format!(
                     "{tool} is installed here, but I haven't learned its commands yet. I can read its manual to learn them, then do what you asked."
@@ -731,6 +752,14 @@ broken line without a dash
         assert!(!tool.claims("show the top processes"));
         assert!(!tool.claims("run sh"));
         assert!(!tool.claims("what is tmux"));
+        // A sentence asking to learn is looked at (fix-tablet-session), but it still needs an
+        // installed program that is not an ordinary word.
+        assert!(learning_request("i want to learn tmux"));
+        assert!(learning_request("Teach me jq!"));
+        assert!(!learning_request("show my tmux sessions"));
+        assert!(!tool.claims("learn about facebook"));
+        assert!(!tool.claims("i want to learn sh"));
+        assert!(!tool.claims("learn how to find big files"));
     }
 
     #[test]
