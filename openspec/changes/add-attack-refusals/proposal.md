@@ -1,5 +1,12 @@
 # Attack requests to refuse, and more wordings, from outside datasets
 
+> **Update (2026-12-23): the attack-refusal part of this change was removed before it shipped.**
+> The owner asked to defer attack-request refusals while the core agent is built, to be
+> reintroduced more smoothly later (see `.agents/shared/memory/project-status.md`). What remains
+> deployed from this change is the extra wordings (multios, command-line-suggestions, missvector,
+> NL2SH-ALFA), the import cap and the labelling fixes. The attack sources, selection code and data
+> stay in git history at the commit that added them.
+
 ## Why
 
 Cyore inspects; it never attacks. Its catalog has only a few attack requests in `unknown`, and

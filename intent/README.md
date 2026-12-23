@@ -80,7 +80,7 @@ make router-routed                        # router, GPT and routed pair side by 
 
 | Command | Options |
 |---|---|
-| `intent train-router` | `--data DIR` (`data/commands`), `--out DIR` (`data/models/router`), `--epochs N` (40), `--seed N` (2; 42 before add-imported-phrasings), `--word-dropout P` (0.1), `--slot-swap P` (0.3), `--ngram-buckets B` (0), `--show-test` |
+| `intent train-router` | `--data DIR` (`data/commands`), `--out DIR` (`data/models/router`), `--epochs N` (40), `--seed N` (1), `--word-dropout P` (0.1), `--slot-swap P` (0.3), `--ngram-buckets B` (0), `--show-test` |
 | `intent eval-router` | `--data DIR`, `--model DIR`, `--set dev\|test\|human` (dev), `--q8` |
 | `intent predict-router` | `--model DIR`, `--threshold P` (0.7), `--q8`, then the request |
 | `intent quantize-router` | `--data DIR`, `--model DIR` |

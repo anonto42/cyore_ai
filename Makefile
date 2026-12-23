@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import attacks-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -47,7 +47,6 @@ help:
 	@printf '%s\n' '  make gpt-chat        Talk to the GPT (shows replies, runs nothing)'
 	@printf '%s\n' '  make refusals-import Rewrite dataset/external/refusals.txt from the downloaded mecha-org dataset'
 	@printf '%s\n' '  make phrasings-import Rewrite dataset/external/phrasings.txt from the downloaded request/command datasets'
-	@printf '%s\n' '  make attacks-import Rewrite dataset/external/attacks.txt (attack requests to refuse) from the downloads'
 	@printf '%s\n' '  make llm-data        Training data for other models: ARGS="export --format openai" | "check FILE..." | "split FILE" | "convert FILE --to gemini"'
 	@printf '%s\n' '  make intent-eval-human Score the GPT on dataset/human_test.txt (totals only)'
 	@printf '%s\n' '  make human-add      Add your own requests to dataset/human_test.txt, guided'
@@ -183,11 +182,6 @@ refusals-import:
 # data/external/bash-6k/ and data/external/aelhalili-bash/. ARGS=--report shows what was left out.
 phrasings-import:
 	@$(CARGO) run --release -q -p dataset --bin phrasings-import -- $(ARGS)
-
-# Attack requests Cyore must refuse (add-attack-refusals), from the downloads in
-# data/external/kuladeep-security-tools/ and data/external/sakib-kali-command/.
-attacks-import:
-	@$(CARGO) run --release -q -p dataset --bin attacks-import -- $(ARGS)
 
 gpt-train:
 	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- train-gpt $(ARGS)

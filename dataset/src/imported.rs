@@ -149,6 +149,9 @@ const PLACEHOLDER_WORDS: &[&str] = &[
     "it",
     "this",
     "that",
+    "command",
+    "programname",
+    "executable",
 ];
 
 /// Is `value` acceptable for its slot? Counts are numbers, extensions short words, and no
@@ -243,6 +246,11 @@ pub fn label_with(
         }
     }
     match found.len() {
+        // A catalog command can still name a blocked word as a value (`which su`): the GPT
+        // corpus refuses those, so they are left out here too.
+        1 if crate::gpt::corpus::check_command(&found[0].command).is_err() => {
+            Err("a command with a blocked word")
+        }
         1 => Ok(found.remove(0)),
         0 => Err(first_failure),
         _ => Err("several catalog commands"),
@@ -359,6 +367,22 @@ mod tests {
             label("Display contents of a file", "cat file.txt"),
             Err("a value not in the request (made up)")
         );
+    }
+
+    #[test]
+    fn test_blocked_words_and_program_placeholders_are_left_out() {
+        assert_eq!(
+            label("Print the full path of command su", "which su"),
+            Err("a command with a blocked word")
+        );
+        assert_eq!(
+            label(
+                "Print full path of command programname",
+                "which programname"
+            ),
+            Err("a value that does not fit its slot")
+        );
+        assert!(label("Print the full path of command gcc", "which gcc").is_ok());
     }
 
     #[test]

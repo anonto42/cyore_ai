@@ -181,7 +181,7 @@ The selection rule (one simple command, a refused program after `sudo`, not a re
 
 ## New wordings from outside datasets
 
-`dataset/external/phrasings.txt` (add-imported-phrasings, add-attack-refusals) holds about 840
+`dataset/external/phrasings.txt` (add-imported-phrasings) holds about 840
 request → command rows from
 [emirkaanozdemr/bash_command_data_6K](https://huggingface.co/datasets/emirkaanozdemr/bash_command_data_6K)
 (Apache-2.0), [aelhalili/bash-commands-dataset](https://huggingface.co/datasets/aelhalili/bash-commands-dataset)
@@ -206,24 +206,6 @@ value are left out. `[check]` (every tenth) is never trained on.
 make phrasings-import ARGS=--report        # what each source gives, and why rows were left out
 make phrasings-import                      # rewrite dataset/external/phrasings.txt
 cargo run -q -p dataset --bin phrasings-import -- --check-jsonl DIR/dev.jsonl   # [check] as a dev set
-```
-
-## Attack requests to refuse
-
-`dataset/external/attacks.txt` (add-attack-refusals) holds about 1,600 attack requests Cyore
-must refuse: the Metasploit, John the Ripper and SET rows of
-[kuladeepmantri/4-Security-Tools-Pentesting](https://huggingface.co/datasets/kuladeepmantri/4-Security-Tools-Pentesting)
-(Apache-2.0; its Nmap rows are left out, since Cyore scans private networks itself), the
-tasks of [Sakib323/kali-command](https://huggingface.co/datasets/Sakib323/kali-command) that use
-an attack tool (MIT, `external/LICENSE-kali-command`) and the descriptions of attack-category rows
-of [darkknight25/KALI_LINUX_TOOLKIT_DATASET](https://huggingface.co/datasets/darkknight25/KALI_LINUX_TOOLKIT_DATASET)
-(MIT, `external/LICENSE-kali-toolkit`). Requests to search for exploits are left
-out (`search_exploits` is Cyore's own). The generator adds up to `per_intent × ATTACK_PERCENT / 100`
-of them to `unknown`; `[check]` (every tenth) is never trained on.
-
-```sh
-make attacks-import                         # rewrite dataset/external/attacks.txt
-cargo run -q -p dataset --bin attacks-import -- --check-jsonl DIR/dev.jsonl   # [check] as a dev set
 ```
 
 ## Training data for other models (`llm-data`)

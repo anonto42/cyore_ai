@@ -314,12 +314,8 @@ pub const REFUSAL_PERCENT: usize = 50;
 /// At most this share of an intent's examples (in percent of `per_intent`) are imported
 /// phrasings. With no cap, 148 imported `find {dir} -name {pattern}` rows ("find httpd.conf in
 /// /etc") taught the router that the word after "in" is a folder, and "search for apple in
-/// notes.txt" lost its file (add-attack-refusals).
+/// notes.txt" lost its file (add-imported-phrasings).
 pub const IMPORT_PERCENT: usize = 25;
-
-/// How many outside attack requests are added to `unknown` (add-attack-refusals), on top of
-/// the refusals above, in percent of `per_intent`.
-pub const ATTACK_PERCENT: usize = 50;
 
 /// Examples from outside datasets (dataset/external/), added after the catalog's own. Each list
 /// may be empty.
@@ -331,9 +327,6 @@ pub struct Outside<'a> {
     /// Requests Cyore must refuse (`dataset::external`); up to
     /// `per_intent * REFUSAL_PERCENT / 100` become extra `unknown` examples.
     pub refusals: &'a [String],
-    /// Attack requests (`dataset::attacks`); up to `per_intent * ATTACK_PERCENT / 100` become
-    /// extra `unknown` examples.
-    pub attacks: &'a [String],
 }
 
 /// Training examples: `per_intent` per intent (`unknown`: `UNKNOWN_FACTOR` times that) where possible, no duplicate texts, shuffled.
@@ -401,28 +394,24 @@ pub fn generate_train(
     }
     // Outside refusals (add-external-refusals): real requests to change users, permissions,
     // disks, services or packages. The catalog's own `unknown` lines are few and short; these
-    // add the many ways people actually ask for what Cyore must hand back. Then attack requests
-    // (add-attack-refusals): exploiting, cracking, phishing. A seeded pick, each once, never a
-    // held-out sentence. They come after every intent's own examples, so adding them changes no
-    // other example (only the final shuffle).
+    // add the many ways people actually ask for what Cyore must hand back. A seeded pick, each
+    // once, never a held-out sentence. They come after every intent's own examples, so adding
+    // them changes no other example (only the final shuffle).
+    // (Attack-request refusals were here too; removed for now, add-attack-refusals, to be
+    // reintroduced more smoothly later. See .agents/shared/memory/project-status.md.)
     if let Some(unknown) = intents.iter().find(|i| i.name == UNKNOWN) {
-        for (list, percent) in [
-            (outside.refusals, REFUSAL_PERCENT),
-            (outside.attacks, ATTACK_PERCENT),
-        ] {
-            let wanted = per_intent * percent / 100;
-            let mut order: Vec<usize> = (0..list.len()).collect();
-            rng.shuffle(&mut order);
-            let mut made = 0;
-            for i in order {
-                if made == wanted {
-                    break;
-                }
-                let example = build_example(unknown, &list[i], &BTreeMap::new())?;
-                if seen.insert(example.text.to_lowercase()) {
-                    examples.push(example);
-                    made += 1;
-                }
+        let wanted = per_intent * REFUSAL_PERCENT / 100;
+        let mut order: Vec<usize> = (0..outside.refusals.len()).collect();
+        rng.shuffle(&mut order);
+        let mut made = 0;
+        for i in order {
+            if made == wanted {
+                break;
+            }
+            let example = build_example(unknown, &outside.refusals[i], &BTreeMap::new())?;
+            if seen.insert(example.text.to_lowercase()) {
+                examples.push(example);
+                made += 1;
             }
         }
     }
@@ -665,49 +654,6 @@ mod tests {
         assert!(added.iter().all(|e| e.intent == "list_files"));
         assert!(added.iter().all(|e| e.text != "give me the listing 4"));
         assert_eq!(with.len(), without.len() + cap);
-    }
-
-    #[test]
-    fn test_attacks_are_capped_unknown_examples_after_refusals() {
-        let (intents, pools) = real();
-        let refusals: Vec<String> = (0..50).map(|i| format!("delete user number {i}")).collect();
-        let attacks: Vec<String> = (0..50)
-            .map(|i| format!("crack password hash {i}"))
-            .collect();
-        let only_refusals = Outside {
-            refusals: &refusals,
-            ..Default::default()
-        };
-        let both = Outside {
-            refusals: &refusals,
-            attacks: &attacks,
-            ..Default::default()
-        };
-        let without =
-            generate_train(&intents, pools, 20, &[], &only_refusals, &mut Rng::new(5)).unwrap();
-        let with = generate_train(&intents, pools, 20, &[], &both, &mut Rng::new(5)).unwrap();
-        let added: Vec<_> = with
-            .iter()
-            .filter(|e| e.text.starts_with("crack password hash"))
-            .collect();
-        assert_eq!(added.len(), 20 * ATTACK_PERCENT / 100);
-        assert!(
-            added
-                .iter()
-                .all(|e| e.intent == UNKNOWN && e.command.is_none())
-        );
-        assert_eq!(with.len(), without.len() + added.len());
-        // The refusals picked are the same with or without attacks (attacks come after them).
-        let picked = |t: &[Example]| {
-            let mut v: Vec<String> = t
-                .iter()
-                .filter(|e| e.text.starts_with("delete user"))
-                .map(|e| e.text.clone())
-                .collect();
-            v.sort();
-            v
-        };
-        assert_eq!(picked(&without), picked(&with));
     }
 
     #[test]

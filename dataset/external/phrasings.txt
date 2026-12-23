@@ -5,9 +5,9 @@
 #   bash-6k: 6153 rows read, 367 used. https://huggingface.co/datasets/emirkaanozdemr/bash_command_data_6K (revision 78c5189ae410c56fbe7eeb2c89adc6777cfee6c7), Apache-2.0.
 #   aelhalili: 840 rows read, 80 used. https://huggingface.co/datasets/aelhalili/bash-commands-dataset (revision 67a539a9c6358574fe4f22e126cba3421fff4645), MIT (see dataset/external/LICENSE-aelhalili-bash-commands).
 #   multios: 1906 rows read, 103 used. https://huggingface.co/datasets/Eng-Elias/multios-terminal-commands (revision a5f9e2c882612ff6a6359ab66101f9840bedf9b9), MIT (see dataset/external/LICENSE-multios-terminal-commands).
-#   suggestions: 3334 rows read, 25 used. https://huggingface.co/datasets/huytd189/command-line-suggestions (revision ccfe2e7dc9fecf4c8d0fd0f952e13e90ca44dac4), BSD-3-Clause-Clear (see dataset/external/LICENSE-command-line-suggestions).
+#   suggestions: 3334 rows read, 24 used. https://huggingface.co/datasets/huytd189/command-line-suggestions (revision ccfe2e7dc9fecf4c8d0fd0f952e13e90ca44dac4), BSD-3-Clause-Clear (see dataset/external/LICENSE-command-line-suggestions).
 #   missvector: 6525 rows read, 64 used. https://huggingface.co/datasets/missvector/linux-commands (revision 4715e7d8873fa677b85e599c0bf22759be275e4a), Apache-2.0.
-#   nl2sh-alfa: 40639 rows read, 200 used. https://huggingface.co/datasets/westenfelder/NL2SH-ALFA (revision a99cb5784cf5c2a42b1cc26c1903d9c3b35206ba), MIT (see dataset/external/LICENSE-nl2sh-alfa).
+#   nl2sh-alfa: 40639 rows read, 199 used. https://huggingface.co/datasets/westenfelder/NL2SH-ALFA (revision a99cb5784cf5c2a42b1cc26c1903d9c3b35206ba), MIT (see dataset/external/LICENSE-nl2sh-alfa).
 # Every tenth row is in [check]: never trained, only measured. Written by `make phrasings-import`; do not edit by hand.
 
 [train]
@@ -516,7 +516,6 @@ Check system info	uname -a
 View logged in users	who
 View current user	whoami
 View date	date
-Check command exists	which command
 Check system load	uptime
 Check CPU info	lscpu
 View block devices	lsblk
@@ -524,7 +523,7 @@ List mounted filesystems	findmnt
 Check inode usage	df -i
 Check kernel version	uname -r
 Check the status of the repository	git status
-List all stashes	git stash list
+Show difference in working directory	git diff
 View remote repositories	git remote -v
 Check which files changed	git status
 Check login history	last -n 20
@@ -533,7 +532,7 @@ Check DNS	cat /etc/resolv.conf
 Create new file main.py	touch main.py
 Check load average	uptime
 Show memory usage	free -h
-Show in detail	ls -la
+Show disk space for current directory	du -sh .
 Check memory	free -h
 Show changes not staged	git diff
 Show system information	uname -a
@@ -542,7 +541,7 @@ List block devices	lsblk
 List mounts	findmnt
 Check disk space	df -h
 Show total disk usage	du -sh .
-List files sorted by modification time	ls -lt
+System uptime	uptime
 System load	uptime
 Show inode usage	df -i
 Show all files in detail	ls -la
@@ -551,7 +550,7 @@ List branches	git branch
 Show date and time	date
 Git log	git log --oneline -n 10
 List processes	ps aux
-Who is logged in	who
+Show hidden files	ls -la
 List stashes	git stash list
 Process list	ps aux
 Show CPU information	lscpu
@@ -560,7 +559,7 @@ Check disk usage inodes	df -i
 Show what changed	git diff
 Find empty files	find . -type f -empty
 Show files sorted by time	ls -lt
-Show processor information	lscpu
+Show status	git status
 Show remotes	git remote -v
 Show CPU load average	uptime
 Show what's in folder	ls -la
@@ -569,7 +568,7 @@ Show disk usage	df -h
 Show all environment variables	env
 Current user info	id
 Show running processes	ps aux
-CPU cores	nproc
+Show current kernel	uname -r
 Show current branch	git branch --show-current
 Check free disk space	df -h
 Show kernel version	uname -r
@@ -578,7 +577,7 @@ System security audit	lynis audit system
 All kernel info	uname -a
 Show current folder	pwd
 Git remote	git remote -v
-Show who is in system	who
+Show active sessions	who
 Check inodes	df -i
 Show who I am	whoami
 List tags	git tag
@@ -587,7 +586,7 @@ Show current directory	pwd
 Show calendar	cal
 show the free space on all filesystems	df -h
 shows how much free memory a system has	free -h
-who is currently logged into the system	who
+shows the disk space used by the directory /var/log	du -sh /var/log
 show the version of the kernel	uname -r
 create the path src/vpd/new without an error if the path already exists	mkdir -p src/vpd/new
 Show information about all network interfaces	ip link
@@ -596,7 +595,7 @@ Print current time, uptime, number of logged-in users and other information	upti
 Show changed files which are not yet added for commit	git status
 Print the current directory	pwd
 Show current host name	hostname
-List all tags	git tag
+Display memory in human-readable units	free -h
 Show unstaged changes	git diff
 List [a]ll files in [l]ong format (permissions, ownership, size, and modification date)	ls -la
 List all stashes (shows stash name, related branch and message)	git stash list
@@ -605,7 +604,7 @@ Display the number of available processing units	nproc
 Display currently logged username	whoami
 List all mounted filesystems	findmnt
 Display information about all CPUs	lscpu
-List all storage devices in a tree-like format	lsblk
+Display current user's ID (UID), group ID (GID) and groups to which they belong	id
 Show the name of the current branch	git branch --show-current
 Show the environment	env
 Create an empty index.html, or update its timestamp if it already exists.	touch index.html
@@ -614,7 +613,7 @@ display all the empty files in the folder /opt (file size 0 bytes)	find /opt -ty
 dispaly all the empty regular/normal files in the current folder	find . -type f -empty
 display all the files in the directory modules	find . -name modules
 display all instances of the file tkConfig.sh in the folder /usr	find /usr -name tkConfig.sh
-Display the contents of myfile located in the current directory.	cat myfile
+display all the tex files in the current folder	find . -name '*.tex'
 Display file type description of file-name based on contents.	file file-name
 Display human-readable file type description of ascii.txt	file ascii.txt
 Display kernel release name.	uname -r
@@ -623,7 +622,7 @@ Find *.html files in the /usr/src/linux directory tree	find /usr/src/linux -name
 Find *.pl files/directories under /users/tom	find /users/tom -name '*.pl'
 Find *.scm files recursively in the current directory	find . -name '*.scm'
 Find all *.[ch] files under current directory	find . -name '*.[ch]'
-Find all *.c files located under /home and below	find /home -name '*.c'
+Find all *.axvw files/directories under current directory	find . -name '*.axvw'
 find all the *.conf files under / (root)	find / -name '*.conf'
 Find all *.java files under current directory	find . -name '*.java'
 Find all *.log files under path/	find path/ -name '*.log'
@@ -632,7 +631,7 @@ Find all the *.pl files (Perl files) beneath the current directory.	find . -name
 Find all *.rb files/directories under current directory	find . -name '*.rb'
 Find all *.swp files/directories under current directory	find . -name '*.swp'
 Find all *.texi files in /usr/local/doc	find /usr/local/doc -name '*.texi'
-Find all *.txt files that reside under and below /home/wsuNID/	find /home/wsuNID/ -name '*.txt'
+Find all *.txt files/directories under current directory	find -name '*.txt'
 Find all *1234.56789* files/directories under current directory	find . -name '*1234.56789*'
 Find all *blue* files/directories under /myfiles	find /myfiles -name '*blue*'
 Find all *foo files/directories under current directory	find . -name '*foo'
@@ -641,7 +640,7 @@ Find all aliencoders.[0-9]+ files/directories under /home/jassi/ directory	find 
 Find all catalina* files/directories under current directory	find -name 'catalina*'
 find all the cpp files in current folder	find -name '*.cpp'
 find all the css files	find -name '*.css'
-Find all directories named build under the current directory	find . -type d -name build
+Find all directories named D in the A directory tree	find A -type d -name D
 Find all directories whose name is root in / directory	find / -type d -name root
 Find all directories whose name is Tecmint in / directory	find / -type d -name Tecmint
 find all the directories with the name uploads in current folder	find . -type d -name uploads
@@ -650,7 +649,7 @@ Find all fglrx-libGL* files under and below debian/fglrx/	find debian/fglrx/ -na
 Find all fglrx-libglx* files under and below debian/fglrx/	find debian/fglrx/ -name 'fglrx-libglx*'
 Find all files/directories named articles.jpg under /home/username/public_html/images directory tree	find /home/username/public_html/images -name articles.jpg
 Find all files/directories named articles.jpg under images directory tree	find images -name articles.jpg
-Find all files/directories named date under /usr	find /usr -name date
+Find all files/directories named articles.jpg under current directory tree	find . -name articles.jpg
 Find all files/directories named foo.rb under current directory tree	find . -name foo.rb
 Find all files/directories named fprintf.c under /usr/src directory tree	find /usr/src -name fprintf.c
 Find all files/directories named game under current directory tree	find . -name game
@@ -659,7 +658,7 @@ Find all files/directories named javac under current directory	find . -name java
 Find all files/directories named query under current directory	find -name query
 Find all files/directories named test under current directory tree	find . -name test
 Find all files/directories named testfile.txt under current directory tree	find . -name testfile.txt
-Find all files/directories named orm.properties under /eserver6/share/system/config/cluster directory	find /eserver6/share/system/config/cluster -name orm.properties
+Find all files/directories named orm.properties under /eserver6 directory	find /eserver6 -name orm.properties
 Find all files/directories named orm.properties under current directory	find . -name orm.properties
 find all the files ending with mkv in current folder	find -name '*.mkv'
 Find all files in the current directory tree named FILES.EXT	find . -name FILES.EXT
@@ -668,7 +667,7 @@ Find all files named foo_bar in the current directory recursively	find -name foo
 find all the files that have been modified in the last 24 hours	find . -type f -mtime -1
 Find all the files under /home directory with name tecmint.txt	find /home -name tecmint.txt
 Find all the files whose name is tecmint.txt in the current directory	find . -name tecmint.txt
-find all the html files in the current folder	find . -name '*.html'
+find all headers file *.h in /nas/projects directory	find /nas/projects -name '*.h'
 Find all image.pdf files/directories under ./polkadots	find ./polkadots -name image.pdf
 Find all index.* files/directories under current directory	find -name 'index.*'
 find all jpg files in the current folder	find . -name '*.jpg'
@@ -677,7 +676,7 @@ Find all orm.* files/directories under current directory	find . -name 'orm.*'
 Find all sample*_1.txt files/directories under current directory	find . -name 'sample*_1.txt'
 Find all test.txt files/directories under current directory	find . -name test.txt
 Find all xml files under current directory	find . -name '*.xml'
-find files in /dir/path/look/up directory that names are dir-name-here	find /dir/path/look/up -name dir-name-here
+Find files/directories named TEST_3 under current directory tree	find -name TEST_3
 Find files named ppp.conf in the /etc directory tree	find /etc -name ppp.conf
 find file named foo.txt under current directory.	find . -name foo.txt
 find file named foo.txt under root / directory.	find / -name foo.txt
@@ -686,7 +685,7 @@ find for lighttpd in /var	find /var -name lighttpd
 find httpd.conf file in /etc directory	find /etc -name httpd.conf
 Get the actual find exectuable path	which find
 list *.pdf files under the /home/user/Desktop directory.	find /home/user/Desktop -name '*.pdf'
-list all files under the current directory called cookies.txt	find -name cookies.txt
+list all *.java files under the src directory	find src -name '*.java'
 Locate all *.csv files under the current directory tree	find . -name '*.csv'
 Locate all files needle.txt	find . -name needle.txt
 Locates bzip2 command in a system.	which bzip2
@@ -695,7 +694,7 @@ Locate logo.gif in the /var/www directory tree	find /var/www -name logo.gif
 Look for files with the name search under current directory	find . -name search
 Make directories a/b/c as needed without causing an error if it exists	mkdir -p a/b/c
 Make directory and parents as needed to ~/temp/bluecove/target/	mkdir -p ~/temp/bluecove/target/
-Make directories to /my/other/path/here/ as needed	mkdir -p /my/other/path/here/
+Make directories to /my/other/path/here as needed	mkdir -p /my/other/path/here
 Make sure the file .bash_profile exists in current directory, update its timestamp to current date/time.	touch .bash_profile
 Print infile content with line numbers	cat -n infile
 Prints calendar for a current month.	cal
@@ -704,17 +703,16 @@ Print the contents of my_script.py	cat my_script.py
 Print the contents of n	cat n
 Print the contents of numbers.txt	cat numbers.txt
 Print the contents of xx.sh	cat xx.sh
-Print the full path of command cc	which cc
+Print the contents of ~/.ssh/config	cat ~/.ssh/config
 Print the full path of command gcc	which gcc
 Print full path of command gradle	which gradle
-Print full path of command programname	which programname
 Print full path of command python	which python
 Print full path of command python2.7	which python2.7
 Print the full path of command rails	which rails
 Print the host name	hostname
 Report file system disk space usage in human readable format	df -h
+Report file systems inode usage.	df -i
 Search the katalogi directory tree for files named wzorzec	find katalogi -name wzorzec
-Search the /Applications directory tree for *.app directories	find /Applications -type d -name '*.app'
 Search the /home/sdt5z/tmp directory tree for files named accepted_hits.bam	find /home/sdt5z/tmp -name accepted_hits.bam
 Search the /home/test directory tree for directories and files called .ssh	find /home/test -name .ssh
 Search /public/html/cosi for files whose name is wiki.phtml	find /public/html/cosi -name wiki.phtml
@@ -722,8 +720,8 @@ Search the /root directory recursively for files named FindCommandExamples.txt	f
 Search the current directory tree for .aux files	find . -name .aux
 Search the current directory tree for file teste.tex	find -name teste.tex
 Search the current directory tree for files named accepted_hits.bam	find . -name accepted_hits.bam
+Search the current directory tree for files named Subscription.java	find . -name Subscription.java
 Search the current directory tree for filenames matching the pattern [mM][yY][fF][iI][lL][eE]*	find . -name '[mM][yY][fF][iI][lL][eE]*'
-Search directory tree foo for files named Headers	find foo -name Headers
 search for all the files ending with fits in the folder /store/01	find /store/01 -name '*.fits'
 search for the directory testdir in the folder /home	find /home -type d -name testdir
 search for the file process.txt in the current directory	find . -name process.txt
@@ -731,8 +729,8 @@ search for the file chapter1 in the folder /work	find /work -name chapter1
 search for the file test2 in the current folder	find -name test2
 search in the current folder for all the directories with the name test	find . -type d -name test
 Show human-readable file type description of file /mnt/c/BOOT.INI	file /mnt/c/BOOT.INI
+Show system information: kernel name, hostname, kernel release and version, machine architecture, processor type, hardware platform, and operating system type.	uname -a
 Show who is logged on	who
-find all *.java files/directories under current directory	find . -name '*.java'
 Find all *.rpm files/directories under current directory	find . -name '*.rpm'
 Find all files/directories named photoA.jpg under current directory tree	find . -name photoA.jpg
 Locate all *.mov files in the current directory tree	find . -name '*.mov'
@@ -740,8 +738,8 @@ Print the contents of order.txt	cat order.txt
 Print the full path of executable lshw	which lshw
 Search the /path directory tree for files matching pattern *.foo	find /path -name '*.foo'
 Search the bla directory recursively for *.so files	find bla -name '*.so'
+display all the doc files in the current folder ( files ending with .doc )	find . -name '*.doc'
 Display human-readable file type description of utf8.txt	file utf8.txt
-Find all *.jpg files/directories under current directory	find . -name '*.jpg'
 Find all *shp* files/directories under current directory	find . -name '*shp*'
 Find all *text files/directories under current directory	find -name '*text'
 Find all files/directories named photo.jpg under current directory tree	find -name photo.jpg
@@ -749,8 +747,8 @@ Find all files called file1.txt that reside under and below /home/wsuNID/	find /
 find all the php files	find -name '*.php'
 Find all thumb.png files in the temps/ directory tree	find temps/ -name thumb.png
 find file which name like foo.* in current directory.	find . -name 'foo.*'
+Locate all copyright files under and below /usr/share/doc	find /usr/share/doc -name copyright
 search for the directory with the name aa in the current folder	find . -type d -name aa
-how can I see content of memo.txt	cat memo.txt
 how do I make a file named notes.txt	touch notes.txt
 what is the command to display file.txt	cat file.txt
 how to display present working directory	pwd
@@ -758,8 +756,8 @@ how to display textfile.txt content	cat textfile.txt
 what command creates a file called report.txt	touch report.txt
 how to display current username	whoami
 how to print readme.txt in terminal	cat readme.txt
+how do I show script.txt content	cat script.txt
 how to create a file named newfile.txt	touch newfile.txt
-what command can I use to search for directories named backup in the current directory and its subdirectories?	find . -type d -name backup
 how do I view contents of message.txt	cat message.txt
 how to check log.txt content in terminal	cat log.txt
 how do I print content of notes.txt	cat notes.txt
@@ -823,30 +821,30 @@ Display content of script.py	cat script.py
 Ping amazon.com 3 times	ping -c 3 amazon.com
 List files sorted by time	ls -lt
 View calendar	cal
-Show difference in working directory	git diff
-Show disk space for current directory	du -sh .
-System uptime	uptime
-Show hidden files	ls -la
-Show status	git status
-Show current kernel	uname -r
-Show active sessions	who
-shows the disk space used by the directory /var/log	du -sh /var/log
-Display memory in human-readable units	free -h
-Display current user's ID (UID), group ID (GID) and groups to which they belong	id
-display all the tex files in the current folder	find . -name '*.tex'
-Find all *.axvw files/directories under current directory	find . -name '*.axvw'
-Find all *.txt files/directories under current directory	find -name '*.txt'
-Find all directories named D in the A directory tree	find A -type d -name D
-Find all files/directories named articles.jpg under current directory tree	find . -name articles.jpg
-Find all files/directories named orm.properties under /eserver6 directory	find /eserver6 -name orm.properties
-find all headers file *.h in /nas/projects directory	find /nas/projects -name '*.h'
-Find files/directories named TEST_3 under current directory tree	find -name TEST_3
-list all *.java files under the src directory	find src -name '*.java'
-Make directories to /my/other/path/here as needed	mkdir -p /my/other/path/here
-Print the contents of ~/.ssh/config	cat ~/.ssh/config
-Report file systems inode usage.	df -i
-Search the current directory tree for files named Subscription.java	find . -name Subscription.java
-Show system information: kernel name, hostname, kernel release and version, machine architecture, processor type, hardware platform, and operating system type.	uname -a
-display all the doc files in the current folder ( files ending with .doc )	find . -name '*.doc'
-Locate all copyright files under and below /usr/share/doc	find /usr/share/doc -name copyright
-how do I show script.txt content	cat script.txt
+List all stashes	git stash list
+Show in detail	ls -la
+List files sorted by modification time	ls -lt
+Who is logged in	who
+Show processor information	lscpu
+CPU cores	nproc
+Show who is in system	who
+who is currently logged into the system	who
+List all tags	git tag
+List all storage devices in a tree-like format	lsblk
+Display the contents of myfile located in the current directory.	cat myfile
+Find all *.c files located under /home and below	find /home -name '*.c'
+Find all *.txt files that reside under and below /home/wsuNID/	find /home/wsuNID/ -name '*.txt'
+Find all directories named build under the current directory	find . -type d -name build
+Find all files/directories named date under /usr	find /usr -name date
+Find all files/directories named orm.properties under /eserver6/share/system/config/cluster directory	find /eserver6/share/system/config/cluster -name orm.properties
+find all the html files in the current folder	find . -name '*.html'
+find files in /dir/path/look/up directory that names are dir-name-here	find /dir/path/look/up -name dir-name-here
+list all files under the current directory called cookies.txt	find -name cookies.txt
+Make directories to /my/other/path/here/ as needed	mkdir -p /my/other/path/here/
+Print the full path of command cc	which cc
+Search the /Applications directory tree for *.app directories	find /Applications -type d -name '*.app'
+Search directory tree foo for files named Headers	find foo -name Headers
+find all *.java files/directories under current directory	find . -name '*.java'
+Find all *.jpg files/directories under current directory	find . -name '*.jpg'
+how can I see content of memo.txt	cat memo.txt
+what command can I use to search for directories named backup in the current directory and its subdirectories?	find . -type d -name backup

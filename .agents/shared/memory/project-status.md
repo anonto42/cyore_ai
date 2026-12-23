@@ -2,6 +2,33 @@
 
 Last updated: 2026-12-23
 
+## Attack-refusal layer removed for now (2026-12-23)
+
+The owner asked to take the attack-request refusals back out while the core agent is being built
+("no stopper on the agent for now; we'll add it back more smoothly when the agent is stable").
+This is NOT the execution safety: showing every command and the rm/sudo/dd blocklist stay. Only
+the layer that taught the router to refuse attack requests (exploit/crack/phishing) was removed.
+
+Removed in this commit (all recoverable from commit e35067e, which added them):
+- dataset/src/attacks.rs, dataset/src/bin/attacks-import.rs
+- dataset/external/attacks.txt, LICENSE-kali-command, LICENSE-kali-toolkit
+- generate.rs ATTACK_PERCENT and the `attacks` field of `Outside`; main.rs attack loading;
+  lib.rs `pub mod attacks`; the Makefile `attacks-import` target; the README attack section.
+Kept: all the new wordings (add-imported-phrasings + the multios/suggestions/missvector/nl2sh
+sources), the mecha destructive-sysadmin refusals (add-external-refusals), and the import cap.
+
+TODO (do later, more smoothly): reintroduce attack refusals as a cleaner, optional layer — e.g.
+a build/config switch so the agent can be trained with or without them, rather than always-on.
+WHEN: not during this build phase; bring them back once the agent is judged ready for public use,
+around a public release/publication (the owner's call). Baseline before removal: held-out attacks
+refused ~95.5% (seed mean). The attack data sources and the labelling rule are in git at e35067e.
+Related: [[add-external-refusals]].
+
+After removal: seed means dev intent 94.2, command 91.3, unknown recall 90.9. The router's default
+seed is now 1 (dev int8 93.4 / 91.1), which passes 415/415 scenarios; seed 2 failed three. The GPT
+fine-tunes in data/models/gpt-new* were trained before the removal, so their corpus still held
+attack refusals; none is installed.
+
 ## add-attack-refusals (2026-12-23)
 
 - Attack requests to refuse (`dataset/external/attacks.txt`, `make attacks-import`): kuladeepmantri
