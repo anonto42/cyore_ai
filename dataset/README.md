@@ -181,10 +181,21 @@ The selection rule (one simple command, a refused program after `sudo`, not a re
 
 ## New wordings from outside datasets
 
-`dataset/external/phrasings.txt` (add-imported-phrasings) holds about 450 request → command rows
-from [emirkaanozdemr/bash_command_data_6K](https://huggingface.co/datasets/emirkaanozdemr/bash_command_data_6K)
-(Apache-2.0) and [aelhalili/bash-commands-dataset](https://huggingface.co/datasets/aelhalili/bash-commands-dataset)
-(MIT, `external/LICENSE-aelhalili-bash-commands`). A row is kept only when its command is exactly
+`dataset/external/phrasings.txt` (add-imported-phrasings, add-attack-refusals) holds about 840
+request → command rows from
+[emirkaanozdemr/bash_command_data_6K](https://huggingface.co/datasets/emirkaanozdemr/bash_command_data_6K)
+(Apache-2.0), [aelhalili/bash-commands-dataset](https://huggingface.co/datasets/aelhalili/bash-commands-dataset)
+(MIT, `external/LICENSE-aelhalili-bash-commands`),
+[Eng-Elias/multios-terminal-commands](https://huggingface.co/datasets/Eng-Elias/multios-terminal-commands)
+(MIT, Linux rows only, `external/LICENSE-multios-terminal-commands`),
+[huytd189/command-line-suggestions](https://huggingface.co/datasets/huytd189/command-line-suggestions)
+(BSD-3-Clause-Clear, `external/LICENSE-command-line-suggestions`) and
+[missvector/linux-commands](https://huggingface.co/datasets/missvector/linux-commands)
+(Apache-2.0, English) and [westenfelder/NL2SH-ALFA](https://huggingface.co/datasets/westenfelder/NL2SH-ALFA)
+(MIT, training split only, `external/LICENSE-nl2sh-alfa`). One-word requests, typo fixes and
+spelled-out placeholders (`file_name`, `/path/to/…`) are left out. RISys-Lab/KaliBench and
+darkknight25/KALI_LINUX_TOOLKIT_DATASET were tried and give no rows: their commands are Kali tools
+the catalog does not have. A row is kept only when its command is exactly
 one catalog command and every value (file, folder, count, …) appears in the request word for
 word: pipes, globs, other programs and made-up values ("Display contents of a file" →
 `cat file.txt`) are left out (`src/imported.rs`). The generator labels the rows again from the
@@ -195,6 +206,24 @@ value are left out. `[check]` (every tenth) is never trained on.
 make phrasings-import ARGS=--report        # what each source gives, and why rows were left out
 make phrasings-import                      # rewrite dataset/external/phrasings.txt
 cargo run -q -p dataset --bin phrasings-import -- --check-jsonl DIR/dev.jsonl   # [check] as a dev set
+```
+
+## Attack requests to refuse
+
+`dataset/external/attacks.txt` (add-attack-refusals) holds about 1,600 attack requests Cyore
+must refuse: the Metasploit, John the Ripper and SET rows of
+[kuladeepmantri/4-Security-Tools-Pentesting](https://huggingface.co/datasets/kuladeepmantri/4-Security-Tools-Pentesting)
+(Apache-2.0; its Nmap rows are left out, since Cyore scans private networks itself), the
+tasks of [Sakib323/kali-command](https://huggingface.co/datasets/Sakib323/kali-command) that use
+an attack tool (MIT, `external/LICENSE-kali-command`) and the descriptions of attack-category rows
+of [darkknight25/KALI_LINUX_TOOLKIT_DATASET](https://huggingface.co/datasets/darkknight25/KALI_LINUX_TOOLKIT_DATASET)
+(MIT, `external/LICENSE-kali-toolkit`). Requests to search for exploits are left
+out (`search_exploits` is Cyore's own). The generator adds up to `per_intent × ATTACK_PERCENT / 100`
+of them to `unknown`; `[check]` (every tenth) is never trained on.
+
+```sh
+make attacks-import                         # rewrite dataset/external/attacks.txt
+cargo run -q -p dataset --bin attacks-import -- --check-jsonl DIR/dev.jsonl   # [check] as a dev set
 ```
 
 ## Training data for other models (`llm-data`)

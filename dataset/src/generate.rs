@@ -311,20 +311,41 @@ pub const UNKNOWN_FACTOR: usize = 2;
 /// pulled questions about Cyore ("how much ram do you use") towards commands.
 pub const REFUSAL_PERCENT: usize = 50;
 
+/// At most this share of an intent's examples (in percent of `per_intent`) are imported
+/// phrasings. With no cap, 148 imported `find {dir} -name {pattern}` rows ("find httpd.conf in
+/// /etc") taught the router that the word after "in" is a folder, and "search for apple in
+/// notes.txt" lost its file (add-attack-refusals).
+pub const IMPORT_PERCENT: usize = 25;
+
+/// How many outside attack requests are added to `unknown` (add-attack-refusals), on top of
+/// the refusals above, in percent of `per_intent`.
+pub const ATTACK_PERCENT: usize = 50;
+
+/// Examples from outside datasets (dataset/external/), added after the catalog's own. Each list
+/// may be empty.
+#[derive(Default)]
+pub struct Outside<'a> {
+    /// Requests already labelled with a catalog intent and its slots (`dataset::imported`);
+    /// each is added once to its intent, at most `per_intent * IMPORT_PERCENT / 100` per intent.
+    pub imported: &'a [Example],
+    /// Requests Cyore must refuse (`dataset::external`); up to
+    /// `per_intent * REFUSAL_PERCENT / 100` become extra `unknown` examples.
+    pub refusals: &'a [String],
+    /// Attack requests (`dataset::attacks`); up to `per_intent * ATTACK_PERCENT / 100` become
+    /// extra `unknown` examples.
+    pub attacks: &'a [String],
+}
+
 /// Training examples: `per_intent` per intent (`unknown`: `UNKNOWN_FACTOR` times that) where possible, no duplicate texts, shuffled.
 /// `held_out` holds the development and test texts: a generated sentence that happens to equal
 /// one of them word for word (compared lowercased) is skipped, so held-out sets stay unseen.
-/// `imported` are outside requests already labelled with a catalog intent and its slots
-/// (`dataset::imported`); each is added once to its intent, at most `per_intent` per intent.
-/// `refusals` are outside requests Cyore must refuse (`dataset::external`); up to
-/// `per_intent * REFUSAL_PERCENT / 100` of them become extra `unknown` examples.
+/// `outside` holds examples from outside datasets (see `Outside`).
 pub fn generate_train(
     intents: &[Prepared],
     pools: &[SlotPool],
     per_intent: usize,
     held_out: &[Example],
-    imported: &[Example],
-    refusals: &[String],
+    outside: &Outside,
     rng: &mut Rng,
 ) -> Result<Vec<Example>, String> {
     let mut seen: HashSet<String> = held_out.iter().map(|e| e.text.to_lowercase()).collect();
@@ -357,17 +378,19 @@ pub fn generate_train(
     }
     // Imported phrasings (add-imported-phrasings): real people's wordings for catalog
     // commands, each labelled from the catalog itself. In catalog order, each once, never a
-    // held-out sentence, at most `per_intent` per intent (so no outside source can outweigh an
-    // intent's own grammar).
+    // held-out sentence, at most `IMPORT_PERCENT` of `per_intent` per intent (so no outside
+    // source can outweigh an intent's own grammar).
+    let import_cap = per_intent * IMPORT_PERCENT / 100;
     for intent in intents {
-        let mut theirs: Vec<&Example> = imported
+        let mut theirs: Vec<&Example> = outside
+            .imported
             .iter()
             .filter(|e| e.intent == intent.name)
             .collect();
         rng.shuffle(&mut theirs);
         let mut made = 0;
         for example in theirs {
-            if made == per_intent {
+            if made == import_cap {
                 break;
             }
             if seen.insert(example.text.to_lowercase()) {
@@ -378,22 +401,28 @@ pub fn generate_train(
     }
     // Outside refusals (add-external-refusals): real requests to change users, permissions,
     // disks, services or packages. The catalog's own `unknown` lines are few and short; these
-    // add the many ways people actually ask for what Cyore must hand back. A seeded pick, each
-    // once, never a held-out sentence. They come after every intent's own examples, so adding
-    // them changes no other example (only the final shuffle).
+    // add the many ways people actually ask for what Cyore must hand back. Then attack requests
+    // (add-attack-refusals): exploiting, cracking, phishing. A seeded pick, each once, never a
+    // held-out sentence. They come after every intent's own examples, so adding them changes no
+    // other example (only the final shuffle).
     if let Some(unknown) = intents.iter().find(|i| i.name == UNKNOWN) {
-        let wanted = per_intent * REFUSAL_PERCENT / 100;
-        let mut order: Vec<usize> = (0..refusals.len()).collect();
-        rng.shuffle(&mut order);
-        let mut made = 0;
-        for i in order {
-            if made == wanted {
-                break;
-            }
-            let example = build_example(unknown, &refusals[i], &BTreeMap::new())?;
-            if seen.insert(example.text.to_lowercase()) {
-                examples.push(example);
-                made += 1;
+        for (list, percent) in [
+            (outside.refusals, REFUSAL_PERCENT),
+            (outside.attacks, ATTACK_PERCENT),
+        ] {
+            let wanted = per_intent * percent / 100;
+            let mut order: Vec<usize> = (0..list.len()).collect();
+            rng.shuffle(&mut order);
+            let mut made = 0;
+            for i in order {
+                if made == wanted {
+                    break;
+                }
+                let example = build_example(unknown, &list[i], &BTreeMap::new())?;
+                if seen.insert(example.text.to_lowercase()) {
+                    examples.push(example);
+                    made += 1;
+                }
             }
         }
     }
@@ -525,7 +554,15 @@ mod tests {
     #[test]
     fn test_tags_align_and_commands_reconstruct() {
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 20, &[], &[], &[], &mut Rng::new(1)).unwrap();
+        let train = generate_train(
+            &intents,
+            pools,
+            20,
+            &[],
+            &Outside::default(),
+            &mut Rng::new(1),
+        )
+        .unwrap();
         let test = generate_test(&intents, pools, &mut Rng::new(2)).unwrap();
         for e in train.iter().chain(&test) {
             assert_eq!(e.tokens, tokenize(&e.text), "{}", e.text);
@@ -548,10 +585,34 @@ mod tests {
     #[test]
     fn test_same_seed_same_examples() {
         let (intents, pools) = real();
-        let a = generate_train(&intents, pools, 10, &[], &[], &[], &mut Rng::new(42)).unwrap();
-        let b = generate_train(&intents, pools, 10, &[], &[], &[], &mut Rng::new(42)).unwrap();
+        let a = generate_train(
+            &intents,
+            pools,
+            10,
+            &[],
+            &Outside::default(),
+            &mut Rng::new(42),
+        )
+        .unwrap();
+        let b = generate_train(
+            &intents,
+            pools,
+            10,
+            &[],
+            &Outside::default(),
+            &mut Rng::new(42),
+        )
+        .unwrap();
         assert_eq!(a, b);
-        let c = generate_train(&intents, pools, 10, &[], &[], &[], &mut Rng::new(43)).unwrap();
+        let c = generate_train(
+            &intents,
+            pools,
+            10,
+            &[],
+            &Outside::default(),
+            &mut Rng::new(43),
+        )
+        .unwrap();
         assert_ne!(a, c);
     }
 
@@ -572,19 +633,81 @@ mod tests {
         // A held-out sentence equal to an imported one is never trained on.
         let mut held = vec![make("Give me the listing 4")];
         held[0].intent = "list_files".to_string();
-        let without =
-            generate_train(&intents, pools, 10, &held, &[], &[], &mut Rng::new(3)).unwrap();
-        let with =
-            generate_train(&intents, pools, 10, &held, &imported, &[], &mut Rng::new(3)).unwrap();
+        let without = generate_train(
+            &intents,
+            pools,
+            40,
+            &held,
+            &Outside::default(),
+            &mut Rng::new(3),
+        )
+        .unwrap();
+        let with = generate_train(
+            &intents,
+            pools,
+            40,
+            &held,
+            &Outside {
+                imported: &imported,
+                ..Default::default()
+            },
+            &mut Rng::new(3),
+        )
+        .unwrap();
         let added: Vec<_> = with
             .iter()
             .filter(|e| e.text.starts_with("give me the listing"))
             .collect();
-        // Capped at per_intent (10), all list_files, the held-out one left out.
-        assert_eq!(added.len(), 10);
+        // Capped at IMPORT_PERCENT of per_intent (40), all list_files, the held-out one left
+        // out (29 left to pick from, so 29 when the cap is above that).
+        let cap = (40 * IMPORT_PERCENT / 100).min(29);
+        assert_eq!(added.len(), cap);
         assert!(added.iter().all(|e| e.intent == "list_files"));
         assert!(added.iter().all(|e| e.text != "give me the listing 4"));
-        assert_eq!(with.len(), without.len() + 10);
+        assert_eq!(with.len(), without.len() + cap);
+    }
+
+    #[test]
+    fn test_attacks_are_capped_unknown_examples_after_refusals() {
+        let (intents, pools) = real();
+        let refusals: Vec<String> = (0..50).map(|i| format!("delete user number {i}")).collect();
+        let attacks: Vec<String> = (0..50)
+            .map(|i| format!("crack password hash {i}"))
+            .collect();
+        let only_refusals = Outside {
+            refusals: &refusals,
+            ..Default::default()
+        };
+        let both = Outside {
+            refusals: &refusals,
+            attacks: &attacks,
+            ..Default::default()
+        };
+        let without =
+            generate_train(&intents, pools, 20, &[], &only_refusals, &mut Rng::new(5)).unwrap();
+        let with = generate_train(&intents, pools, 20, &[], &both, &mut Rng::new(5)).unwrap();
+        let added: Vec<_> = with
+            .iter()
+            .filter(|e| e.text.starts_with("crack password hash"))
+            .collect();
+        assert_eq!(added.len(), 20 * ATTACK_PERCENT / 100);
+        assert!(
+            added
+                .iter()
+                .all(|e| e.intent == UNKNOWN && e.command.is_none())
+        );
+        assert_eq!(with.len(), without.len() + added.len());
+        // The refusals picked are the same with or without attacks (attacks come after them).
+        let picked = |t: &[Example]| {
+            let mut v: Vec<String> = t
+                .iter()
+                .filter(|e| e.text.starts_with("delete user"))
+                .map(|e| e.text.clone())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(picked(&without), picked(&with));
     }
 
     #[test]
@@ -592,13 +715,38 @@ mod tests {
         let (intents, pools) = real();
         let refusals: Vec<String> = (0..50).map(|i| format!("delete user number {i}")).collect();
         // A held-out sentence equal to one refusal must never be trained on.
-        let mut held = generate_train(&intents, pools, 1, &[], &[], &[], &mut Rng::new(1)).unwrap();
+        let mut held = generate_train(
+            &intents,
+            pools,
+            1,
+            &[],
+            &Outside::default(),
+            &mut Rng::new(1),
+        )
+        .unwrap();
         held.truncate(1);
         held[0].text = "Delete user number 3".to_string();
-        let without =
-            generate_train(&intents, pools, 20, &held, &[], &[], &mut Rng::new(5)).unwrap();
-        let with =
-            generate_train(&intents, pools, 20, &held, &[], &refusals, &mut Rng::new(5)).unwrap();
+        let without = generate_train(
+            &intents,
+            pools,
+            20,
+            &held,
+            &Outside::default(),
+            &mut Rng::new(5),
+        )
+        .unwrap();
+        let with = generate_train(
+            &intents,
+            pools,
+            20,
+            &held,
+            &Outside {
+                refusals: &refusals,
+                ..Default::default()
+            },
+            &mut Rng::new(5),
+        )
+        .unwrap();
         // Up to per_intent * REFUSAL_PERCENT / 100 more examples, all `unknown`, none held out.
         let added: Vec<_> = with
             .iter()
@@ -626,7 +774,15 @@ mod tests {
     #[test]
     fn test_per_intent_count_and_no_duplicates() {
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 30, &[], &[], &[], &mut Rng::new(7)).unwrap();
+        let train = generate_train(
+            &intents,
+            pools,
+            30,
+            &[],
+            &Outside::default(),
+            &mut Rng::new(7),
+        )
+        .unwrap();
         // Every intent gets 30, except `unknown`, which gets UNKNOWN_FACTOR times as many.
         assert_eq!(train.len(), 30 * (intents.len() - 1) + 30 * UNKNOWN_FACTOR);
         let unknown = train.iter().filter(|e| e.intent == UNKNOWN).count();
@@ -747,7 +903,15 @@ mod tests {
     fn test_every_line_gets_sampled() {
         // ping_host has a one-expansion line ("ping {host}"); line-first sampling must use it.
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 80, &[], &[], &[], &mut Rng::new(42)).unwrap();
+        let train = generate_train(
+            &intents,
+            pools,
+            80,
+            &[],
+            &Outside::default(),
+            &mut Rng::new(42),
+        )
+        .unwrap();
         let pings = train
             .iter()
             .filter(|e| {

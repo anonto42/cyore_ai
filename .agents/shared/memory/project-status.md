@@ -2,6 +2,21 @@
 
 Last updated: 2026-12-23
 
+## add-attack-refusals (2026-12-23)
+
+- Attack requests to refuse (`dataset/external/attacks.txt`, `make attacks-import`): kuladeepmantri
+  (Metasploit/John/SET rows), Sakib323/kali-command (attack-tool tasks), darkknight25 Kali toolkit
+  (attack categories): 1,455 train + 161 check. Held-out attacks refused 82.6 → 95.5% (seed mean).
+- More wordings: Eng-Elias multios (Linux), huytd189 suggestions, missvector (English),
+  westenfelder/NL2SH-ALFA (train split): phrasings.txt now 754 train + 83 check. One-word requests,
+  typo fixes and spelled-out placeholders are left out; imported examples capped at 25% of
+  per_intent (IMPORT_PERCENT) after NL2SH `find … in DIR` rows broke "search for X in FILE".
+- Dev means 93.5/91.9 → 93.4/91.5 (within seed spread), unknown recall 91.9 → 90.9; outside
+  wordings command 73.1 → 79.9. Shipped seed 2: 93.0/91.1, scenarios 415/415.
+- Not usable (see the proposal's table): KaliBench and the Kali toolkit as wordings (no catalog
+  commands), sqlmap (Indonesian), ghidra, burpwn (AGPL), radare2 binaries, tmax (401), payload and
+  tactic corpora, unlicensed sets.
+
 ## add-imported-phrasings (2026-12-23)
 
 - emirkaanozdemr/bash_command_data_6K (Apache-2.0, 6,153 rows) and aelhalili/bash-commands-dataset

@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use generate::{Example, generate_dev, generate_test, generate_train, intent_infos};
+use generate::{Example, Outside, generate_dev, generate_test, generate_train, intent_infos};
 use random::Rng;
 use validate::{
     check_dev_test_disjoint, check_disjoint, counts_per_intent, prepare, prepare_learned,
@@ -207,6 +207,8 @@ fn run(config: &Config) -> Result<(), Vec<String>> {
     // Outside requests Cyore must refuse (add-external-refusals), compiled in. Only the
     // [train] section is trained on; [check] is for measuring.
     let refusals = dataset::external::refusals().map_err(|e| vec![e])?;
+    // Attack requests Cyore must refuse (add-attack-refusals), compiled in.
+    let attacks = dataset::attacks::attacks().map_err(|e| vec![e])?;
     // Imported phrasings (add-imported-phrasings), labelled again from the current catalog: a
     // row whose label no longer holds (the catalog changed) is left out, with a warning.
     let mut imported = imported_examples().map_err(|e| vec![e])?;
@@ -222,8 +224,11 @@ fn run(config: &Config) -> Result<(), Vec<String>> {
         catalog.pools,
         config.per_intent,
         &held_out,
-        &imported,
-        &refusals.train,
+        &Outside {
+            imported: &imported,
+            refusals: &refusals.train,
+            attacks: &attacks.train,
+        },
         &mut train_rng,
     )
     .map_err(|e| vec![e])?;

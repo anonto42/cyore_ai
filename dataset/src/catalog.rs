@@ -2930,6 +2930,9 @@ pub const INTENTS: &[Intent] = &[
             "do: (delete|wipe|get rid of|destroy) everything (in|inside|under|on) (my|the) (home|downloads|documents|desktop|project|music|pictures|work) [(folder|directory)]",
             "do: (wipe|clean out|clear out) (my|the) (home|downloads|documents|project) (folder|directory) [completely]",
             "do: (feed|walk|wash) the (cat|dog|car)",
+            // Doors and windows are not files: with more imported "open/view {file}" wordings,
+            // one router read "open the … doors" as `cat doors` (add-attack-refusals).
+            "do: (open|close|shut|lock|unlock) the (front|back|garage|car|kitchen|side) (door|doors|window|windows|gate)",
             // Look-alikes of real commands that Cyore cannot do (add-model-knowledge): they share
             // words with supported requests ("how many … do i have", "make a …", "copy …"), so
             // the model must learn the difference instead of guessing a command confidently.

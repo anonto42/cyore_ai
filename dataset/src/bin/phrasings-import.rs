@@ -25,6 +25,8 @@ struct Source {
     file: &'static str,
     request: &'static str,
     command: &'static str,
+    /// Only rows whose field has this value (a source that mixes operating systems).
+    only: Option<(&'static str, &'static str)>,
 }
 
 const SOURCES: &[Source] = &[
@@ -38,6 +40,7 @@ const SOURCES: &[Source] = &[
         file: "data/external/bash-6k/train.jsonl",
         request: "prompt",
         command: "completion",
+        only: None,
     },
     Source {
         name: "aelhalili",
@@ -47,6 +50,54 @@ const SOURCES: &[Source] = &[
         file: "data/external/aelhalili-bash/dataset.json",
         request: "prompt",
         command: "response",
+        only: None,
+    },
+    Source {
+        name: "multios",
+        dataset: "Eng-Elias/multios-terminal-commands",
+        revision: "a5f9e2c882612ff6a6359ab66101f9840bedf9b9",
+        license: "MIT (see dataset/external/LICENSE-multios-terminal-commands)",
+        file: "data/external/multios-terminal/full_dataset.json",
+        request: "instruction",
+        command: "output",
+        // Rows are for Linux, Windows or Mac, or all three as JSON: only the Linux ones.
+        only: Some(("input", "[LINUX]")),
+    },
+    Source {
+        name: "suggestions",
+        dataset: "huytd189/command-line-suggestions",
+        revision: "ccfe2e7dc9fecf4c8d0fd0f952e13e90ca44dac4",
+        license: "BSD-3-Clause-Clear (see dataset/external/LICENSE-command-line-suggestions)",
+        // Published as terminal-data-full.csv; its instruction and output columns were written
+        // to this file as JSON lines (Python's csv module, no other change).
+        file: "data/external/command-line-suggestions/terminal-data-full.jsonl",
+        request: "instruction",
+        command: "output",
+        only: None,
+    },
+    Source {
+        name: "missvector",
+        dataset: "missvector/linux-commands",
+        revision: "4715e7d8873fa677b85e599c0bf22759be275e4a",
+        license: "Apache-2.0",
+        // The English config (train, validation and test), read as JSON through the dataset
+        // viewer API, like bash-6k.
+        file: "data/external/missvector-linux/eng.jsonl",
+        request: "eng",
+        command: "completion",
+        only: None,
+    },
+    Source {
+        name: "nl2sh-alfa",
+        dataset: "westenfelder/NL2SH-ALFA",
+        revision: "a99cb5784cf5c2a42b1cc26c1903d9c3b35206ba",
+        license: "MIT (see dataset/external/LICENSE-nl2sh-alfa)",
+        // The training split only (train.csv; the test split is the InterCode-ALFA benchmark),
+        // its nl and bash columns written as JSON lines (Python's csv module, no other change).
+        file: "data/external/nl2sh-alfa/train.jsonl",
+        request: "nl",
+        command: "bash",
+        only: None,
     },
 ];
 
@@ -55,7 +106,8 @@ Label outside request → command datasets against Cyore's catalog.
 
 Usage: phrasings-import [--out FILE] [--report]
 
-  Reads data/external/bash-6k/train.jsonl and data/external/aelhalili-bash/dataset.json.
+  Reads the downloads in data/external/ (bash-6k, aelhalili-bash, multios-terminal,
+  command-line-suggestions, missvector-linux, nl2sh-alfa; see SOURCES for each file).
   --out     where the selection goes   [default: dataset/external/phrasings.txt]
   --report  print, per source, why rows were left out, and write nothing
   --check-jsonl FILE  write the checked-in [check] rows, labelled, in the command dataset's
@@ -84,6 +136,10 @@ fn rows(path: &Path, source: &Source) -> Result<Vec<(String, String)>, String> {
     };
     Ok(values
         .iter()
+        .filter(|v| match source.only {
+            Some((key, value)) => v.get(key).and_then(Value::as_str) == Some(value),
+            None => true,
+        })
         .filter_map(|v| {
             let get = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
             Some((get(source.request)?, get(source.command)?))
@@ -149,11 +205,13 @@ fn run(args: &[String]) -> Result<(), String> {
                 Ok(l) => {
                     let key = l.text.to_lowercase();
                     match by_request.get(&key) {
-                        Some(&i) if kept[i].1 != l.command => conflicts.push(key),
+                        Some(&i) if kept[i].1 != imported::for_file(&l.command) => {
+                            conflicts.push(key)
+                        }
                         Some(_) => *reasons.entry("the same request twice").or_default() += 1,
                         None => {
                             by_request.insert(key, kept.len());
-                            kept.push((l.text, l.command));
+                            kept.push((l.text, imported::for_file(&l.command)));
                             *intents.entry(l.intent).or_default() += 1;
                             used += 1;
                         }

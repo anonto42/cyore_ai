@@ -154,7 +154,15 @@ const PLACEHOLDER_WORDS: &[&str] = &[
 /// Is `value` acceptable for its slot? Counts are numbers, extensions short words, and no
 /// value is a word that only stands for one.
 fn value_fits(name: &str, value: &str) -> bool {
-    if PLACEHOLDER_WORDS.contains(&value.to_lowercase().as_str()) {
+    let lower = value.to_lowercase();
+    if PLACEHOLDER_WORDS.contains(&lower.as_str()) {
+        return false;
+    }
+    // "file_name", "/path/to/search/in": spelled-out placeholders.
+    if ["file_name", "filename", "dir_name", "dirname", "path/to"]
+        .iter()
+        .any(|p| lower.contains(p))
+    {
         return false;
     }
     match kind_of(name) {
@@ -201,6 +209,17 @@ pub fn label_with(
     if text.contains(['{', '}']) {
         return Err("braces in the request");
     }
+    // One word ("Mount" → findmnt) says too little: the same word asks for other things too.
+    if text.split_whitespace().count() < 2 {
+        return Err("a one-word request");
+    }
+    // "Fix ls long format", "Check correct typo for remote": a fix for a mistyped command (from
+    // a suggestion dataset), not a way of asking for one.
+    let lower = text.to_lowercase();
+    let first = lower.split_whitespace().next().unwrap_or("");
+    if lower.contains("typo") || first == "fix" || first == "correct" {
+        return Err("a typo fix, not a request");
+    }
     let command = clean_command(command).ok_or("shell syntax or a spaced value")?;
 
     // Every intent whose template is this exact command, and whose values pass the checks.
@@ -228,6 +247,23 @@ pub fn label_with(
         0 => Err(first_failure),
         _ => Err("several catalog commands"),
     }
+}
+
+/// A labelled command as a line of dataset/external/phrasings.txt: a word a shell would expand
+/// (`*.c`, `*.[ch]`) is put back in single quotes, so reading the line again (`clean_command`)
+/// gives the same command. Cyore itself runs the words unquoted, with no shell.
+pub fn for_file(command: &str) -> String {
+    command
+        .split_whitespace()
+        .map(|w| {
+            if w.contains(['*', '?', '[', ']']) {
+                format!("'{w}'")
+            } else {
+                w.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Tag the token holding each slot value; every value must be there exactly once, and fit.
@@ -326,6 +362,26 @@ mod tests {
     }
 
     #[test]
+    fn test_saved_command_reads_back_the_same() {
+        let l = label("Find all *.java files under src", "find src -name '*.java'").unwrap();
+        assert_eq!(l.command, "find src -name *.java");
+        assert_eq!(for_file(&l.command), "find src -name '*.java'");
+        let again = label(&l.text, &for_file(&l.command)).unwrap();
+        assert_eq!(again, l);
+    }
+
+    #[test]
+    fn test_spelled_out_placeholders_are_not_values() {
+        assert_eq!(
+            label(
+                "Find all files named file_name under current directory tree",
+                "find . -name file_name"
+            ),
+            Err("a value that does not fit its slot")
+        );
+    }
+
+    #[test]
     fn test_placeholder_words_are_not_values() {
         assert_eq!(
             label(
@@ -348,6 +404,15 @@ mod tests {
         );
         assert_eq!(label("weird {x}", "ls -la"), Err("braces in the request"));
         assert_eq!(label("  ", "ls"), Err("empty request"));
+        assert_eq!(label("Mount", "findmnt"), Err("a one-word request"));
+        assert_eq!(
+            label("Check correct typo for remote", "git remote -v"),
+            Err("a typo fix, not a request")
+        );
+        assert_eq!(
+            label("Fix ls long format", "ls -la"),
+            Err("a typo fix, not a request")
+        );
     }
 
     #[test]
