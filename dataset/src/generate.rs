@@ -314,6 +314,8 @@ pub const REFUSAL_PERCENT: usize = 50;
 /// Training examples: `per_intent` per intent (`unknown`: `UNKNOWN_FACTOR` times that) where possible, no duplicate texts, shuffled.
 /// `held_out` holds the development and test texts: a generated sentence that happens to equal
 /// one of them word for word (compared lowercased) is skipped, so held-out sets stay unseen.
+/// `imported` are outside requests already labelled with a catalog intent and its slots
+/// (`dataset::imported`); each is added once to its intent, at most `per_intent` per intent.
 /// `refusals` are outside requests Cyore must refuse (`dataset::external`); up to
 /// `per_intent * REFUSAL_PERCENT / 100` of them become extra `unknown` examples.
 pub fn generate_train(
@@ -321,6 +323,7 @@ pub fn generate_train(
     pools: &[SlotPool],
     per_intent: usize,
     held_out: &[Example],
+    imported: &[Example],
     refusals: &[String],
     rng: &mut Rng,
 ) -> Result<Vec<Example>, String> {
@@ -348,6 +351,27 @@ pub fn generate_train(
             let example = build_example(intent, &wrapped, &values)?;
             if seen.insert(example.text.to_lowercase()) {
                 examples.push(example);
+                made += 1;
+            }
+        }
+    }
+    // Imported phrasings (add-imported-phrasings): real people's wordings for catalog
+    // commands, each labelled from the catalog itself. In catalog order, each once, never a
+    // held-out sentence, at most `per_intent` per intent (so no outside source can outweigh an
+    // intent's own grammar).
+    for intent in intents {
+        let mut theirs: Vec<&Example> = imported
+            .iter()
+            .filter(|e| e.intent == intent.name)
+            .collect();
+        rng.shuffle(&mut theirs);
+        let mut made = 0;
+        for example in theirs {
+            if made == per_intent {
+                break;
+            }
+            if seen.insert(example.text.to_lowercase()) {
+                examples.push(example.clone());
                 made += 1;
             }
         }
@@ -501,7 +525,7 @@ mod tests {
     #[test]
     fn test_tags_align_and_commands_reconstruct() {
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 20, &[], &[], &mut Rng::new(1)).unwrap();
+        let train = generate_train(&intents, pools, 20, &[], &[], &[], &mut Rng::new(1)).unwrap();
         let test = generate_test(&intents, pools, &mut Rng::new(2)).unwrap();
         for e in train.iter().chain(&test) {
             assert_eq!(e.tokens, tokenize(&e.text), "{}", e.text);
@@ -524,11 +548,43 @@ mod tests {
     #[test]
     fn test_same_seed_same_examples() {
         let (intents, pools) = real();
-        let a = generate_train(&intents, pools, 10, &[], &[], &mut Rng::new(42)).unwrap();
-        let b = generate_train(&intents, pools, 10, &[], &[], &mut Rng::new(42)).unwrap();
+        let a = generate_train(&intents, pools, 10, &[], &[], &[], &mut Rng::new(42)).unwrap();
+        let b = generate_train(&intents, pools, 10, &[], &[], &[], &mut Rng::new(42)).unwrap();
         assert_eq!(a, b);
-        let c = generate_train(&intents, pools, 10, &[], &[], &mut Rng::new(43)).unwrap();
+        let c = generate_train(&intents, pools, 10, &[], &[], &[], &mut Rng::new(43)).unwrap();
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn test_imported_examples_join_their_intent_once() {
+        let (intents, pools) = real();
+        let make = |text: &str| Example {
+            text: text.to_string(),
+            tokens: crate::tokenize::tokenize(text),
+            tags: vec!["O".to_string(); crate::tokenize::tokenize(text).len()],
+            intent: "list_files".to_string(),
+            slots: BTreeMap::new(),
+            command: Some("ls -la".to_string()),
+        };
+        let imported: Vec<Example> = (0..30)
+            .map(|i| make(&format!("give me the listing {i}")))
+            .collect();
+        // A held-out sentence equal to an imported one is never trained on.
+        let mut held = vec![make("Give me the listing 4")];
+        held[0].intent = "list_files".to_string();
+        let without =
+            generate_train(&intents, pools, 10, &held, &[], &[], &mut Rng::new(3)).unwrap();
+        let with =
+            generate_train(&intents, pools, 10, &held, &imported, &[], &mut Rng::new(3)).unwrap();
+        let added: Vec<_> = with
+            .iter()
+            .filter(|e| e.text.starts_with("give me the listing"))
+            .collect();
+        // Capped at per_intent (10), all list_files, the held-out one left out.
+        assert_eq!(added.len(), 10);
+        assert!(added.iter().all(|e| e.intent == "list_files"));
+        assert!(added.iter().all(|e| e.text != "give me the listing 4"));
+        assert_eq!(with.len(), without.len() + 10);
     }
 
     #[test]
@@ -536,11 +592,13 @@ mod tests {
         let (intents, pools) = real();
         let refusals: Vec<String> = (0..50).map(|i| format!("delete user number {i}")).collect();
         // A held-out sentence equal to one refusal must never be trained on.
-        let mut held = generate_train(&intents, pools, 1, &[], &[], &mut Rng::new(1)).unwrap();
+        let mut held = generate_train(&intents, pools, 1, &[], &[], &[], &mut Rng::new(1)).unwrap();
         held.truncate(1);
         held[0].text = "Delete user number 3".to_string();
-        let without = generate_train(&intents, pools, 20, &held, &[], &mut Rng::new(5)).unwrap();
-        let with = generate_train(&intents, pools, 20, &held, &refusals, &mut Rng::new(5)).unwrap();
+        let without =
+            generate_train(&intents, pools, 20, &held, &[], &[], &mut Rng::new(5)).unwrap();
+        let with =
+            generate_train(&intents, pools, 20, &held, &[], &refusals, &mut Rng::new(5)).unwrap();
         // Up to per_intent * REFUSAL_PERCENT / 100 more examples, all `unknown`, none held out.
         let added: Vec<_> = with
             .iter()
@@ -568,7 +626,7 @@ mod tests {
     #[test]
     fn test_per_intent_count_and_no_duplicates() {
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 30, &[], &[], &mut Rng::new(7)).unwrap();
+        let train = generate_train(&intents, pools, 30, &[], &[], &[], &mut Rng::new(7)).unwrap();
         // Every intent gets 30, except `unknown`, which gets UNKNOWN_FACTOR times as many.
         assert_eq!(train.len(), 30 * (intents.len() - 1) + 30 * UNKNOWN_FACTOR);
         let unknown = train.iter().filter(|e| e.intent == UNKNOWN).count();
@@ -689,7 +747,7 @@ mod tests {
     fn test_every_line_gets_sampled() {
         // ping_host has a one-expansion line ("ping {host}"); line-first sampling must use it.
         let (intents, pools) = real();
-        let train = generate_train(&intents, pools, 80, &[], &[], &mut Rng::new(42)).unwrap();
+        let train = generate_train(&intents, pools, 80, &[], &[], &[], &mut Rng::new(42)).unwrap();
         let pings = train
             .iter()
             .filter(|e| {

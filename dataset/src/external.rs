@@ -26,6 +26,10 @@ use std::collections::HashSet;
 /// The checked-in selection (see `render`).
 pub const REFUSALS_FILE: &str = include_str!("../external/refusals.txt");
 
+/// New ways of asking for catalog commands (add-imported-phrasings): `request<TAB>command`
+/// lines, labelled by `crate::imported` (written by `make phrasings-import`).
+pub const PHRASINGS_FILE: &str = include_str!("../external/phrasings.txt");
+
 /// Programs whose requests are refused: they delete, change users, permissions, disks, services,
 /// packages or power, or switch user. None may be on the catalog's allowlist (a test checks).
 pub const REFUSE_PROGRAMS: &[&str] = &[
@@ -189,15 +193,15 @@ fn asks_to_look(request: &str) -> bool {
             .any(|w| matches!(w.as_str(), "explore" | "inspect"))
 }
 
-/// The selected requests: (training, check).
+/// A selection file: the `[train]` lines and the `[check]` lines (never trained, only measured).
 #[derive(Debug, Default, PartialEq)]
-pub struct Refusals {
+pub struct Sections {
     pub train: Vec<String>,
     pub check: Vec<String>,
 }
 
 /// Apply the selection rule to (request, command) pairs, in order.
-pub fn select<'a>(rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Refusals {
+pub fn select<'a>(rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Sections {
     let mut seen = HashSet::new();
     let mut kept = Vec::new();
     for (request, command) in rows {
@@ -212,7 +216,7 @@ pub fn select<'a>(rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Refusal
         }
         kept.push(request);
     }
-    let mut out = Refusals::default();
+    let mut out = Sections::default();
     for (i, request) in kept.into_iter().enumerate() {
         if i % 10 == 9 {
             out.check.push(request);
@@ -225,7 +229,7 @@ pub fn select<'a>(rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Refusal
 
 /// The file text: a header (`header` lines, each written as a `#` comment), then `[train]` and
 /// `[check]` sections, one request per line.
-pub fn render(header: &[String], refusals: &Refusals) -> String {
+pub fn render(header: &[String], refusals: &Sections) -> String {
     let mut text = String::new();
     for line in header {
         text.push_str(&format!("# {line}\n"));
@@ -241,8 +245,8 @@ pub fn render(header: &[String], refusals: &Refusals) -> String {
 }
 
 /// Read a file written by `render`. Lines outside a section are an error.
-pub fn parse(text: &str) -> Result<Refusals, String> {
-    let mut out = Refusals::default();
+pub fn parse(text: &str) -> Result<Sections, String> {
+    let mut out = Sections::default();
     let mut section: Option<&mut Vec<String>> = None;
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -262,8 +266,27 @@ pub fn parse(text: &str) -> Result<Refusals, String> {
 }
 
 /// The compiled-in selection.
-pub fn refusals() -> Result<Refusals, String> {
+pub fn refusals() -> Result<Sections, String> {
     parse(REFUSALS_FILE)
+}
+
+/// (request, command) pairs.
+pub type Pairs = Vec<(String, String)>;
+
+/// The compiled-in imported phrasings: the (train, check) pairs.
+pub fn phrasings() -> Result<(Pairs, Pairs), String> {
+    let sections = parse(PHRASINGS_FILE)?;
+    let pairs = |lines: Vec<String>| -> Result<Pairs, String> {
+        lines
+            .into_iter()
+            .map(|l| {
+                l.split_once('\t')
+                    .map(|(r, c)| (r.to_string(), c.to_string()))
+                    .ok_or_else(|| format!("phrasings: no tab in \"{l}\""))
+            })
+            .collect()
+    };
+    Ok((pairs(sections.train)?, pairs(sections.check)?))
 }
 
 #[cfg(test)]
@@ -351,7 +374,7 @@ mod tests {
             assert!(!asks_to_look(request), "{request}");
         }
         let r = select([("Show progress", "sudo apt install --show-progress nginx")]);
-        assert_eq!(r, Refusals::default());
+        assert_eq!(r, Sections::default());
     }
 
     #[test]
@@ -372,7 +395,7 @@ mod tests {
 
     #[test]
     fn test_render_and_parse_round_trip() {
-        let r = Refusals {
+        let r = Sections {
             train: vec!["delete bob".into(), "format the usb".into()],
             check: vec!["lock alice".into()],
         };
@@ -380,6 +403,16 @@ mod tests {
         assert!(text.starts_with("# source: somewhere\n"));
         assert_eq!(parse(&text), Ok(r));
         assert!(parse("stray line\n[train]\n").is_err());
+    }
+
+    #[test]
+    fn test_checked_in_phrasings_all_label() {
+        let (train, check) = phrasings().unwrap();
+        assert!(train.len() > 300, "{}", train.len());
+        for (request, command) in train.iter().chain(&check) {
+            let l = crate::imported::label(request, command);
+            assert!(l.is_ok(), "{request} → {command}: {l:?}");
+        }
     }
 
     #[test]

@@ -2,6 +2,21 @@
 
 Last updated: 2026-12-23
 
+## add-imported-phrasings (2026-12-23)
+
+- emirkaanozdemr/bash_command_data_6K (Apache-2.0, 6,153 rows) and aelhalili/bash-commands-dataset
+  (MIT, 840): 445 rows pass the labelling rule (`dataset/src/imported.rs`: the command is exactly
+  one catalog command, every value in the request). Most rows need a shell (~3,100) or use other
+  programs (~3,300). 399 train after held-out values are dropped; 44 in `[check]`.
+- Router, mean of seeds 1/2/42, before → after: outside wordings (`[check]`) intent 64.4 → 91.7,
+  command 62.1 → 90.1; dev intent 94.2 → 93.5, command 92.2 → 91.9, unknown recall 95.0 → 91.9
+  (1–2 of 33 sentences per seed), answered 91.4 → 91.9 (right 97.5 → 97.0); refusal `[check]`
+  90.4 → 92.2. Scenarios: seeds 1 and 2 pass 415/415; the default seed 42 fails "who created you"
+  (→ file_info) and the 3-file "count the lines in notes.txt, data.json and src/main.rs" split.
+  The router's default seed is now 2 (owner's choice): dev int8 94.0 / 92.0, scenarios 415/415.
+- darkknight25/Networking_Commands_Dataset was rejected: 98% Cisco IOS, no requests, and its card
+  restricts redistribution despite an MIT tag.
+
 ## add-external-refusals (2026-12-23)
 
 - First outside dataset: mecha-org/linux-command-dataset (Apache-2.0, 8,669 rows, revision

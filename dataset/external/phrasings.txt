@@ -1,0 +1,456 @@
+# New ways of asking for catalog commands (add-imported-phrasings): request<TAB>command.
+# Sources (only rows whose command is exactly a catalog command, with every value in the
+# request, are kept; quotes around words and values removed; the rule is in
+# dataset/src/imported.rs):
+#   bash-6k: 6153 rows read, 367 used. https://huggingface.co/datasets/emirkaanozdemr/bash_command_data_6K (revision 78c5189ae410c56fbe7eeb2c89adc6777cfee6c7), Apache-2.0.
+#   aelhalili: 840 rows read, 80 used. https://huggingface.co/datasets/aelhalili/bash-commands-dataset (revision 67a539a9c6358574fe4f22e126cba3421fff4645), MIT (see dataset/external/LICENSE-aelhalili-bash-commands).
+# Every tenth row is in [check]: never trained, only measured. Written by `make phrasings-import`; do not edit by hand.
+
+[train]
+List all files in the current directory, including hidden ones, in long format.	ls -la
+Show the first 10 lines of a file named report.txt.	head -n 10 report.txt
+Display the current disk usage of each mounted filesystem in human‑readable form.	df -h
+Show the current kernel version.	uname -r
+Search for the pattern ^ERROR at the beginning of lines in log.txt and count matches.	grep -c ^ERROR log.txt
+Show the current working directory	pwd
+Show the first 10 lines of the file /etc/passwd	head -n 10 /etc/passwd
+Show the last 20 lines of the file /var/log/syslog	tail -n 20 /var/log/syslog
+Display the current user's username	whoami
+Create an empty file named placeholder.txt only if it does not already exist	touch placeholder.txt
+Print the current kernel version	uname -r
+List all files in /etc sorted by modification time, newest first	ls -lt /etc
+Show a summary of disk usage for each mounted filesystem	df -h
+Display the number of CPU cores available	nproc
+Find all files with the setuid bit set in /usr/bin	find /usr/bin -type f -perm -4000
+Check the MD5 checksum of file archive.zip	md5sum archive.zip
+List all files that have been modified in the last 24 hours in /var/log	find /var/log -type f -mtime -1
+Display the current Git remote URLs	git remote -v
+Show the current user's UID and GID	id
+Display the contents of the file /proc/cpuinfo	cat /proc/cpuinfo
+Display a calendar for the current month	cal
+Create a new directory named backup with parent directories as needed	mkdir -p backup
+Show detailed information for all files, including hidden ones	ls -la
+Display the first 10 lines of a file named log.txt	head -n 10 log.txt
+Count how many words are in document.txt	wc -w document.txt
+Show disk usage of the current directory in human‑readable format	du -sh .
+Display the current working directory	pwd
+Print the SHA‑256 checksum of the file image.iso	sha256sum image.iso
+Show the number of CPU cores available on the machine	nproc
+Create a new empty file named placeholder.txt only if it does not already exist	touch placeholder.txt
+List all files and directories in the current folder, including hidden ones, in long format	ls -la
+Show the last 20 lines of a log file called system.log	tail -n 20 system.log
+Find all files larger than 100 MB in /var/log	find /var/log -type f -size +100M
+Display the kernel version	uname -r
+Generate a SHA‑256 checksum for the file installer.sh	sha256sum installer.sh
+Display the first 10 lines of a file named example.log	head -n 10 example.log
+Find files larger than 100 MiB in /data	find /data -type f -size +100M
+Create a new empty file named placeholder.txt	touch placeholder.txt
+Show all files and directories in the current folder, including hidden ones, in a long listing format.	ls -la
+Display the first 10 lines of the file /var/log/syslog.	head -n 10 /var/log/syslog
+Show the current disk usage of all mounted filesystems in a human‑readable format.	df -h
+Show the number of CPU cores available on this machine.	nproc
+List all files in the current directory that were modified in the last 24 hours.	find . -type f -mtime -1
+Show the kernel version of the running system.	uname -r
+Show the current load average values from /proc/loadavg.	cat /proc/loadavg
+Display the first 10 lines of a file called log.txt	head -n 10 log.txt
+Display the last 20 lines of a file called log.txt	tail -n 20 log.txt
+Show the disk usage of the /var directory in human‑readable format	du -sh /var
+Find all files larger than 100 MB in /home/user	find /home/user -type f -size +100M
+Test connectivity to google.com with 3 ping packets	ping -c 3 google.com
+Print the SHA‑256 checksum of the file archive.zip	sha256sum archive.zip
+Display the current kernel version	uname -r
+Show the CPU information of the system	lscpu
+Display the first 10 lines of the file report.txt.	head -n 10 report.txt
+Show the total size of the /var/log directory in a human‑readable format.	du -sh /var/log
+Print the number of CPU cores available on the system.	nproc
+Show the first 10 lines of a file called report.txt	head -n 10 report.txt
+Show the amount of free and used memory in human‑readable form	free -h
+Print the current user's username	whoami
+Print the number of CPU cores available	nproc
+Generate a SHA‑256 checksum of file archive.tar.gz	sha256sum archive.tar.gz
+Display the first 10 lines of a file named report.txt.	head -n 10 report.txt
+Show the disk usage of the /home directory in human‑readable form.	du -sh /home
+Display the kernel version currently running.	uname -r
+Show the disk usage of the /home directory in human‑readable format	du -sh /home
+Test connectivity to google.com with 4 ping packets	ping -c 4 google.com
+Check the SHA256 checksum of file.iso	sha256sum file.iso
+Display the calendar for the current month	cal
+Show the disk usage of the current directory in human readable form	du -sh .
+Check the SHA256 checksum of download.iso	sha256sum download.iso
+Show the number of CPU cores available on the system	nproc
+Show the first 10 lines of a file named report.txt	head -n 10 report.txt
+Print the number of CPU cores available on the system	nproc
+Generate a SHA‑256 checksum for the file archive.zip	sha256sum archive.zip
+List the size of each file in the current directory in human‑readable format, sorted largest first	ls -lhS
+Test connectivity to example.com with 4 ping packets	ping -c 4 example.com
+Show the kernel version	uname -r
+Print the number of CPU cores	nproc
+Show the first 10 lines of the file /var/log/syslog.	head -n 10 /var/log/syslog
+Display the current working directory.	pwd
+Show the number of CPU cores available.	nproc
+List all users currently logged in.	who
+Search for the pattern ^ERROR at the beginning of lines in syslog.log and show line numbers.	grep -n ^ERROR syslog.log
+Show all files, including hidden ones, in the current directory	ls -la
+Display the first 10 lines of a file named data.log	head -n 10 data.log
+Show the amount of free and used memory in a human‑readable format	free -h
+Show the first 10 lines of a file named access.log.	head -n 10 access.log
+Print the current kernel version.	uname -r
+Calculate the MD5 checksum of the file image.iso and display it.	md5sum image.iso
+List all users currently logged into the system.	who
+List all files in the current directory sorted by modification time, newest first.	ls -lt
+Create nested directories src/utils in one command	mkdir -p src/utils
+Show the last 20 lines of log.txt	tail -n 20 log.txt
+Find all files larger than 100 MB in /var and list their paths	find /var -type f -size +100M
+Display disk usage of the current directory in human‑readable form	du -sh .
+Print the hostname of the machine	hostname
+Show the last 5 lines of log.txt	tail -n 5 log.txt
+Show the disk usage of the current directory in human‑readable format	du -sh .
+Display the amount of free and used memory	free -h
+Create a new directory called backup_2023 and ensure all parent directories are created if they do not exist.	mkdir -p backup_2023
+Display the kernel version of the operating system.	uname -r
+Search for the pattern ^ERROR at the beginning of lines in system.log and display line numbers.	grep -n ^ERROR system.log
+Display the list of users currently logged in.	who
+Create a new empty file named empty.txt or update its timestamp if it already exists.	touch empty.txt
+Display the current user's login name.	whoami
+Display the list of available shells from /etc/shells.	cat /etc/shells
+Show the current disk usage of all mounted filesystems in human‑readable format.	df -h
+Display the SHA256 checksum of the file iso_image.iso.	sha256sum iso_image.iso
+Show the size of the .git directory in a human‑readable format.	du -sh .git
+Show the first 10 lines of /var/log/syslog.	head -n 10 /var/log/syslog
+Count how many lines contain the word ERROR in logfile.txt.	grep -c ERROR logfile.txt
+Display disk usage of the /home directory in human‑readable format.	du -sh /home
+Display the current kernel version.	uname -r
+Show the total number of CPU cores available on the machine.	nproc
+List all files, including hidden ones, in long format	ls -la
+Display the last 5 lines of a file named log.txt	tail -n 5 log.txt
+Create a directory named backup and its parent directories if needed	mkdir -p backup
+Print the SHA‑256 checksum of file archive.zip	sha256sum archive.zip
+List all files and directories in the current folder, including hidden ones, in long format.	ls -la
+Display the first 10 lines of a file named data.txt.	head -n 10 data.txt
+Show the last 20 lines of /var/log/syslog.	tail -n 20 /var/log/syslog
+Count how many lines contain FAIL in results.log.	grep -c FAIL results.log
+Show the disk usage of the /var directory in human‑readable form.	du -sh /var
+Count the number of CPU cores available.	nproc
+List all files and directories in the current folder.	ls -la
+Show the present working directory.	pwd
+Find all empty files in the current directory and its subdirectories.	find . -type f -empty
+Show disk usage of the /home directory in human‑readable format.	du -sh /home
+Display the kernel version.	uname -r
+Create a directory hierarchy project/src/tests in one command.	mkdir -p project/src/tests
+Calculate the MD5 checksum of the file image.iso.	md5sum image.iso
+List all files in the current directory that have been modified in the last 24 hours.	find . -type f -mtime -1
+Create a new empty file named placeholder.txt only if it does not already exist.	touch placeholder.txt
+Show the number of lines added and removed in the last commit.	git show --stat HEAD
+Show detailed information of files in the /var/log directory, sorted by size descending.	ls -lhS /var/log
+Extract the first 100 lines of a large file data.csv without loading the whole file into memory.	head -n 100 data.csv
+Display the number of CPU cores available on this machine.	nproc
+List all files, including hidden ones, in the current directory with detailed information	ls -la
+Display the first 10 lines of a file named data.txt	head -n 10 data.txt
+Display the disk usage of the /home directory in human‑readable format	du -sh /home
+Find all files larger than 100 MB in /var	find /var -type f -size +100M
+Show the size of each file in the current directory in a human‑readable format, sorted by size descending	ls -lhS
+Check the MD5 checksum of file.iso	md5sum file.iso
+List all users currently logged in	who
+List all files in the current directory sorted by modification time, newest first	ls -lt
+Show hidden files in long format	ls -la
+Find all regular files larger than 100 MB in /var/log	find /var/log -type f -size +100M
+Check the SHA‑256 checksum of a file download.iso	sha256sum download.iso
+Create an empty file called notes.txt	touch notes.txt
+Display the contents of notes.txt	cat notes.txt
+Show the first 10 lines of a file named log.txt	head -n 10 log.txt
+Show the last 5 lines of a file named log.txt	tail -n 5 log.txt
+Find all files larger than 100M in /var/log	find /var/log -type f -size +100M
+Search for the pattern ^ERROR in system.log and display line numbers	grep -n ^ERROR system.log
+Generate a SHA256 checksum for the file archive.zip	sha256sum archive.zip
+List all open network sockets	ss -tuln
+Show the number of CPU cores	nproc
+Create a directory tree project/src/utils in one command	mkdir -p project/src/utils
+Print the total number of CPUs/cores on the system	nproc
+Show the size of the directory logs in a human‑readable format	du -sh logs
+Print the SHA‑256 checksum of the file iso_image.iso.	sha256sum iso_image.iso
+Print the current Git remote URLs for the repository you are in.	git remote -v
+Show the current user and their groups	id
+Calculate the MD5 checksum of image.png	md5sum image.png
+Display the first 5 lines of file.txt	head -n 5 file.txt
+Show disk usage of the /home directory in human‑readable format	du -sh /home
+Display the SHA256 checksum of file.iso	sha256sum file.iso
+Print the current working directory.	pwd
+Show the total number of CPU cores available.	nproc
+Display the total number of CPU cores	nproc
+Print the SHA256 checksum of file archive.zip	sha256sum archive.zip
+Show the current git remote URLs	git remote -v
+Display the first 5 entries of the /etc/passwd file	head -n 5 /etc/passwd
+Display the size of each file in the current directory in human readable format, sorted by size descending	ls -lhS
+Find all files that were modified in the last 24 hours in /etc.	find /etc -type f -mtime -1
+Display the size of the /home directory in human‑readable form.	du -sh /home
+Show the number of CPU cores available on the system.	nproc
+Show the number of lines added and deleted in the last commit of the current Git repository.	git show --stat HEAD
+Show the current disk usage of /home in human readable format	du -sh /home
+Display the SHA256 checksum of file iso.iso	sha256sum iso.iso
+Show the first 10 lines of a file named report.log.	head -n 10 report.log
+Print the username of the currently logged-in user.	whoami
+Show the size of the /var directory in a human‑readable format, without descending into subdirectories.	du -sh /var
+List the most recent 10 git commits with their one‑line messages.	git log --oneline -n 10
+Search for the pattern ^ERROR in log.txt and display the matching lines with line numbers.	grep -n ^ERROR log.txt
+Display the last 20 lines of a log file called app.log.	tail -n 20 app.log
+Show the disk usage of the /var directory in human‑readable format.	du -sh /var
+Create a new empty file called notes.txt if it does not already exist.	touch notes.txt
+Display the current user's username and groups.	id
+Find all files larger than 100 MB in /var and list their paths.	find /var -type f -size +100M
+List all files, including hidden ones, in long format.	ls -la
+Display disk usage of the /home directory in human‑readable form.	du -sh /home
+Show the amount of free and used memory.	free -h
+Generate a SHA‑256 checksum for the file archive.tar.gz	sha256sum archive.tar.gz
+List all users currently logged in with their login times	who
+Show the last 20 lines of a file named error.log	tail -n 20 error.log
+Create a nested directory structure project/src/utils	mkdir -p project/src/utils
+Show the disk usage of the current directory in a human‑readable format	du -sh .
+Show hidden files as a detailed list	ls -la
+Show the last 20 lines of a file named server.log	tail -n 20 server.log
+Show disk usage of the /home directory in a human‑readable format	du -sh /home
+Show the SHA‑256 checksum of the file installer.sh	sha256sum installer.sh
+Display the last 20 lines of the system log located at /var/log/syslog.	tail -n 20 /var/log/syslog
+Show the current disk usage of all mounted filesystems in human‑readable form.	df -h
+Create an empty file named placeholder.txt if it does not already exist.	touch placeholder.txt
+Print the SHA‑256 checksum of the file archive.tar.gz.	sha256sum archive.tar.gz
+Show the total size of all files in /var/www, displayed in human‑readable format.	du -sh /var/www
+Create an empty file named notes.txt	touch notes.txt
+Display the username of the current user	whoami
+Show the last 20 lines of a file named log.txt	tail -n 20 log.txt
+Show the SHA256 checksum of the file download.iso	sha256sum download.iso
+Find all lines containing the pattern ^ERROR in app.log and display line numbers	grep -n ^ERROR app.log
+Show disk usage of the current directory in human‑readable form	du -sh .
+Create an empty file named newfile.txt if it does not exist	touch newfile.txt
+Show the current user's username	whoami
+List all currently logged‑in users	who
+Create a new directory structure project/src/utils in one command	mkdir -p project/src/utils
+Show the checksum (SHA256) of the file archive.tar.gz	sha256sum archive.tar.gz
+Display the last 10 entries of the system log file /var/log/syslog	tail -n 10 /var/log/syslog
+Show the size of each file in the current directory in a human‑readable format, sorted largest first	ls -lhS
+Display the list of available shells from /etc/shells	cat /etc/shells
+Display the first 10 lines of a file named log.txt.	head -n 10 log.txt
+Show the current disk usage of the /var partition in a human‑readable format.	du -sh /var
+Create a new directory tree project/src/utils in one command.	mkdir -p project/src/utils
+Print the current user's username.	whoami
+Show the last 20 lines of a file named report.txt	tail -n 20 report.txt
+List all currently running processes sorted by memory usage	ps aux --sort=-%mem
+Display the first 10 lines of the system log file /var/log/syslog.	head -n 10 /var/log/syslog
+Print the SHA256 checksum of the file iso_image.iso.	sha256sum iso_image.iso
+Create a file named empty.txt if it does not exist, without modifying it if it does	touch empty.txt
+Display the last 20 lines of a file named server.log	tail -n 20 server.log
+Show the current memory usage in a human‑readable format	free -h
+Show the SHA256 checksum of file.iso	sha256sum file.iso
+Print the size of each file in the current directory in human readable form, sorted largest first	ls -lhS
+List all running processes	ps aux
+List all files in the current directory, sorted by modification time	ls -lt
+Print the system's hostname	hostname
+Create a new empty file called test.txt	touch test.txt
+View the contents of a file called test.txt	cat test.txt
+Check the current system time	date
+Check the current system uptime	uptime
+View the system's hostname	hostname
+View the system's DNS configuration	cat /etc/resolv.conf
+List the current working directory	pwd
+List the processes currently running on the system	ps aux
+List the files in the current directory, sorted by modification time	ls -lt
+Find all files with the name file.txt in the current directory and its subdirectories	find . -name file.txt
+Display the contents of a file named example.txt	cat example.txt
+Check the disk usage of the current directory	du -sh
+Check the free disk space	df -h
+Show the current date and time	date
+Show the system uptime	uptime
+Print the number of words in a file named example.txt	wc -w example.txt
+Print the system's disk usage	df -h
+Print the system's DNS configuration	cat /etc/resolv.conf
+Print the system's kernel version	uname -r
+Print the system's current date and time	date
+Print the system's uptime	uptime
+Print the number of lines in a file called test.txt	wc -l test.txt
+Print the current date and time	date
+Print the calendar for the current month	cal
+Print the list of running processes	ps aux
+Print the MD5 hash of a file named example.txt	md5sum example.txt
+Print the SHA256 hash of a file named example.txt	sha256sum example.txt
+Check the disk usage of a file system	df -h
+List all files in the current directory, including hidden files and detailed information	ls -la
+Check the disk space usage	df -h
+Find a file named file1.txt in the current directory recursively	find . -name file1.txt
+Check the system uptime	uptime
+Check the system information	uname -a
+Check the disk information	lsblk
+Create a new file named example.txt	touch example.txt
+List all branches in the repository	git branch
+List all tags in the repository	git tag
+Show the file type of the file example.txt	file example.txt
+Show the disk usage of the /home directory	du -sh /home
+Show the free disk space	df -h
+Print the content of a file named example.txt	cat example.txt
+Print the system's users	who
+Print the system's disk usage information	df -h
+Print the contents of a file named example.txt	cat example.txt
+View the process list	ps aux
+View the disk usage	df -h
+Create a new empty file called newfile.txt	touch newfile.txt
+Print the number of lines in a file called file.txt	wc -l file.txt
+Print the number of words in a file called file.txt	wc -w file.txt
+Print the system date and time	date
+Print the system uptime	uptime
+Print the system disk usage	df -h
+Print the environment variables	env
+Print the number of lines in a file named file.txt	wc -l file.txt
+Print the number of words in a file named file.txt	wc -w file.txt
+Print the list of all running processes	ps aux
+Display the content of a file named example.txt	cat example.txt
+Display the current date and time	date
+Display the system uptime	uptime
+Display the system disk usage	df -h
+Display information about the system	uname -a
+Display a list of all running processes	ps aux
+Print the system kernel version	uname -r
+Display the system's hostname	hostname
+Display the system's uptime	uptime
+Display the system's disk usage	df -h
+Display the content of a file named file.txt	cat file.txt
+Display the system date and time	date
+Display the system hostname	hostname
+Display the checksum of a file file.txt	md5sum file.txt
+Display the disk usage of the system	df -h
+Create a new empty file called empty.txt	touch empty.txt
+Print the number of lines in a file example.txt	wc -l example.txt
+Print the number of words in a file example.txt	wc -w example.txt
+Print the status of a Git repository	git status
+Find all running processes	ps aux
+Print the list of mounted filesystems	df -h
+Display the status of a Git repository	git status
+Find all files with the name test in the current directory	find . -name test
+Print the number of lines in a file named test.txt	wc -l test.txt
+Print the number of words in a file named test.txt	wc -w test.txt
+Print the contents of a file named file.txt	cat file.txt
+Display the uptime of the system	uptime
+Display the free disk space	df -h
+Find all files with the name file.txt in the current directory and subdirectories	find . -name file.txt
+Display the disk usage of the current directory	du -sh
+Display the free disk space on the system	df -h
+List open ports numerically	ss -tuln
+Show hidden files including . and ..	ls -la
+Create empty file named backup.log	touch backup.log
+Create an empty file called log.txt.	touch log.txt
+Find files modified in last 24h	find . -type f -mtime -1
+Check the system memory usage	free -h
+Display the date and time	date
+Find all files named readme.txt in the current directory	find . -name readme.txt
+Show the current version of the installed kernel	uname -r
+Display the number of CPU cores on the system	nproc
+Show the currently logged-in users	who
+Show the kernel version of the operating system	uname -r
+Show the memory usage in human-readable format	free -h
+Display all active network connections on the system	ss -tuln
+Count the number of lines in a file named large_file.txt	wc -l large_file.txt
+List all the processes that are currently running	ps aux
+Check the available disk space on the system	df -h
+Display the contents of a text file named message.txt	cat message.txt
+Search for a file named index.html in the /var/www directory	find /var/www -name index.html
+Create a new file named new_file.txt	touch new_file.txt
+Show the kernel version of the system	uname -r
+Show the disk usage of the current directory in human-readable format	du -sh .
+Check the current system's uptime	uptime
+Display the available memory in human-readable format	free -h
+Display the contents of a file named config.txt	cat config.txt
+List all the files in the current directory sorted by modification time	ls -lt
+Show the current users logged into the system	who
+Show the total number of lines in a file named document.txt	wc -l document.txt
+Show all currently active network connections	ss -tuln
+Display the current system time	date
+Show the system's uptime and load averages	uptime
+Display the list of all currently running processes	ps aux
+Show the memory usage on the system	free -h
+List all users currently logged into the system	who
+Show the current system's disk usage in human-readable format	df -h
+Display the first 20 lines of a file named logfile.log	head -n 20 logfile.log
+Display the available storage on the system's partitions	df -h
+Check the current system's memory usage	free -h
+Show the available disk space in a human-readable format	df -h
+Display the current running processes	ps aux
+Display the last 100 lines of a log file server.log	tail -n 100 server.log
+Check the available disk space on all mounted filesystems	df -h
+Check the current system's hostname	hostname
+Display the first 10 lines of a file named data.csv	head -n 10 data.csv
+Display the current disk usage of the /home directory	du -sh /home
+Display the current system uptime	uptime
+Show active network connections	ss -tuln
+Show system's memory usage	free -h
+Display the system's current time	date
+Show the system's disk usage	df -h
+Show system information like OS version and architecture	uname -a
+Check the active processes on the system	ps aux
+Show system's load average for the past 1, 5, and 15 minutes	uptime
+Show the list of all active network connections	ss -tuln
+Show the system's current uptime	uptime
+Show the processes running on the system	ps aux
+Show all active network connections	ss -tuln
+Create a new file called notes.txt	touch notes.txt
+Display the contents of a file README.md	cat README.md
+Display the current directory	pwd
+Show system's kernel version	uname -r
+List all open ports on the system	ss -tuln
+Create an empty file named newfile.txt	touch newfile.txt
+Check the system's available free space	free -h
+List all active network connections	ss -tuln
+Create an empty file newfile.txt in the current directory	touch newfile.txt
+Display the contents of a file file.txt	cat file.txt
+Check memory usage in human-readable format	free -h
+Show the current system date and time	date
+Show the current system uptime	uptime
+Check the list of active users on the system	who
+Show the system's current hostname	hostname
+List the active users currently logged into the system	who
+List the currently active processes	ps aux
+Show the memory usage in a human-readable format	free -h
+List all running processes on the system	ps aux
+Show the system uptime (time since last reboot)	uptime
+
+[check]
+Show disk usage of the /home directory in human readable format	du -sh /home
+Show the current system's hostname	hostname
+Display the current system's hostname	hostname
+List all running processes sorted by memory usage (descending)	ps aux --sort=-%mem
+List all files (including hidden) in the current directory with detailed information	ls -la
+Show the SHA‑256 checksum of the file archive.zip.	sha256sum archive.zip
+Create a new empty file named notes.txt if it does not already exist.	touch notes.txt
+Find all files larger than 100 MB in /home and list their paths	find /home -type f -size +100M
+Generate a SHA‑256 checksum for the file archive.tar.gz.	sha256sum archive.tar.gz
+Print the number of CPU cores available on this machine.	nproc
+List all files in the current directory in long format, including hidden files.	ls -la
+List the most recent 10 git commits in a compact one‑line format.	git log --oneline -n 10
+Show the disk usage of the current directory in human‑readable form	du -sh .
+Display the current user name.	whoami
+Display the current disk usage of all mounted filesystems in human‑readable form.	df -h
+Find all files modified in the last 24 hours under /var/www	find /var/www -type f -mtime -1
+Show the status of the current Git repository	git status
+Display the last 5 lines of log.txt	tail -n 5 log.txt
+Create a new empty file named notes.txt	touch notes.txt
+Print the current working directory	pwd
+Display the kernel version of the running system.	uname -r
+Find all lines containing the word error in system.log and display line numbers	grep -n error system.log
+Display the system’s kernel version	uname -r
+Print the current system's kernel version	uname -r
+Display the size of the /var directory in a human‑readable format	du -sh /var
+Create a new empty file named empty.txt	touch empty.txt
+Create a new empty file named file.txt	touch file.txt
+Print the number of lines in a file named example.txt	wc -l example.txt
+Print the system information	uname -a
+Check the CPU information	lscpu
+Create a new empty file named example.txt	touch example.txt
+Print the system hostname	hostname
+Display the contents of a file named file.txt	cat file.txt
+Display the statistics of a file file.txt	stat file.txt
+Print the list of currently running processes	ps aux
+Search for a file named file.txt in the current directory and subdirectories	find . -name file.txt
+Search for a file named index.html in the /var/www folder	find /var/www -name index.html
+Display the last 10 lines of a log file named error.log	tail -n 10 error.log
+Check the system's current disk usage	df -h
+Create a new file named backup.sh in the current directory	touch backup.sh
+Show the disk usage for all mounted filesystems	df -h
+Show a list of active user sessions	who
+Show the available disk space on the system	df -h
+Check the status of all active network connections	ss -tuln

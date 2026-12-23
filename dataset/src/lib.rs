@@ -10,6 +10,8 @@ pub mod external;
 pub mod gpt;
 pub mod grammar;
 pub mod human;
+/// New ways of asking, from outside datasets (add-imported-phrasings).
+pub mod imported;
 pub mod learned;
 /// Training data for other models and tools (add-llm-data): formats, checks, split.
 pub mod llm;

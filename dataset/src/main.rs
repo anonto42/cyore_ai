@@ -155,6 +155,27 @@ fn write_human(dir: &Path, human: &[Example]) -> Result<(), String> {
     write_atomic(dir, "human.jsonl", &text)
 }
 
+/// The [train] rows of dataset/external/phrasings.txt as training examples.
+fn imported_examples() -> Result<Vec<Example>, String> {
+    let (train, _check) = dataset::external::phrasings()?;
+    let intents = dataset::imported::command_intents();
+    let mut examples = Vec::new();
+    for (request, command) in &train {
+        match dataset::imported::label_with(request, command, &intents) {
+            Ok(l) => examples.push(Example {
+                text: l.text,
+                tokens: l.tokens,
+                tags: l.tags,
+                intent: l.intent.to_string(),
+                slots: l.slots,
+                command: Some(l.command),
+            }),
+            Err(why) => eprintln!("warning: imported phrasing left out ({why}): {request}"),
+        }
+    }
+    Ok(examples)
+}
+
 fn run(config: &Config) -> Result<(), Vec<String>> {
     let catalog = catalog::catalog();
     let mut intents = prepare(&catalog)?;
@@ -186,11 +207,22 @@ fn run(config: &Config) -> Result<(), Vec<String>> {
     // Outside requests Cyore must refuse (add-external-refusals), compiled in. Only the
     // [train] section is trained on; [check] is for measuring.
     let refusals = dataset::external::refusals().map_err(|e| vec![e])?;
+    // Imported phrasings (add-imported-phrasings), labelled again from the current catalog: a
+    // row whose label no longer holds (the catalog changed) is left out, with a warning.
+    let mut imported = imported_examples().map_err(|e| vec![e])?;
+    // Slot values of held-out sentences stay unseen in training (check_disjoint below), so an
+    // imported row that uses one (`/etc` is a dev value) is left out.
+    let held_values: std::collections::HashSet<&String> =
+        held_out.iter().flat_map(|e| e.slots.values()).collect();
+    let before = imported.len();
+    imported.retain(|e| !e.slots.values().any(|v| held_values.contains(v)));
+    let imported_skipped = before - imported.len();
     let train = generate_train(
         &intents,
         catalog.pools,
         config.per_intent,
         &held_out,
+        &imported,
         &refusals.train,
         &mut train_rng,
     )
@@ -242,6 +274,10 @@ fn run(config: &Config) -> Result<(), Vec<String>> {
         );
     }
     println!("  distinct phrasings: {phrasings}");
+    println!(
+        "  imported phrasings: {} ({imported_skipped} left out: a held-out slot value)",
+        imported.len()
+    );
     println!(
         "  training examples:  {} ({min}–{max} per intent, seed {})",
         train.len(),

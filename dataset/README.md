@@ -179,6 +179,24 @@ cargo run -q -p dataset --bin refusals-import -- --check-jsonl DIR/dev.jsonl   #
 The selection rule (one simple command, a refused program after `sudo`, not a read-only form like
 `fdisk -l` or `systemctl status`) is in `src/external.rs`, with tests.
 
+## New wordings from outside datasets
+
+`dataset/external/phrasings.txt` (add-imported-phrasings) holds about 450 request → command rows
+from [emirkaanozdemr/bash_command_data_6K](https://huggingface.co/datasets/emirkaanozdemr/bash_command_data_6K)
+(Apache-2.0) and [aelhalili/bash-commands-dataset](https://huggingface.co/datasets/aelhalili/bash-commands-dataset)
+(MIT, `external/LICENSE-aelhalili-bash-commands`). A row is kept only when its command is exactly
+one catalog command and every value (file, folder, count, …) appears in the request word for
+word: pipes, globs, other programs and made-up values ("Display contents of a file" →
+`cat file.txt`) are left out (`src/imported.rs`). The generator labels the rows again from the
+catalog and adds each once to its intent; rows that equal a held-out sentence or use a held-out
+value are left out. `[check]` (every tenth) is never trained on.
+
+```sh
+make phrasings-import ARGS=--report        # what each source gives, and why rows were left out
+make phrasings-import                      # rewrite dataset/external/phrasings.txt
+cargo run -q -p dataset --bin phrasings-import -- --check-jsonl DIR/dev.jsonl   # [check] as a dev set
+```
+
 ## Training data for other models (`llm-data`)
 
 The same data can train other models. `llm-data` (add-llm-data) writes Cyore's data in the
