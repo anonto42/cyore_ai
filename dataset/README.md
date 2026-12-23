@@ -160,3 +160,42 @@ changes.
 
 Destructive actions (`rm`, `kill`, `shutdown`, …) are deliberately **not** intents. Requests
 for them are examples of `unknown`, so the model learns to hand them back to the user.
+
+## Training data for other models (`llm-data`)
+
+The same data can train other models. `llm-data` (add-llm-data) writes Cyore's data in the
+standard fine-tuning formats, and checks any JSONL file before it is uploaded anywhere.
+
+```sh
+make llm-data                                          # usage
+make llm-data ARGS="export --format openai"            # data/export/commands-messages/
+make llm-data ARGS="export --from gpt --format sharegpt --reply plain"
+make llm-data ARGS="check train.jsonl validation.jsonl"
+make llm-data ARGS="split all.jsonl --validation 0.1 --seed 42"
+make llm-data ARGS="convert train.jsonl --to gemini"
+```
+
+| Format | Shape | For |
+|---|---|---|
+| `messages` (`openai`, `chatml`, `hf`) | `{"messages":[{"role","content"}]}` | OpenAI, Hugging Face TRL, most chat trainers |
+| `sharegpt` | `{"conversations":[{"from","value"}]}` | Axolotl, LLaMA-Factory, Unsloth |
+| `gemini` (`vertex`) | `{"contents":[{"role","parts"}]}` | Gemini / Vertex AI tuning |
+| `alpaca` | `{"instruction","input","output"}` | one exchange per row |
+| `prompt-completion` | `{"prompt","completion"}` | completion-style trainers |
+| `dpo` | `{"prompt","chosen","rejected"}` | preference tuning; `check` only |
+
+- `export --from commands`: one request → one command; `unknown` requests get Cyore's own
+  refusal. `--from gpt`: the GPT corpus (answers in words, plans, output explanations,
+  follow-ups); Cyore's `<|…|>` markers become plain text and ```sh blocks (`--reply plain` for
+  bare commands). Splits keep their roles (dev → `validation`, test → `test`); the human test
+  set is never read. Exact repeats are written once. The written files are checked at the end.
+- `check` errors: broken JSON, missing or empty fields, wrong turn order, secrets (API keys,
+  tokens, private keys), a line twice, and a prompt in two of the files (a train/validation
+  leak; pass both files to one check). Warnings: emails (not `example.com`), phone numbers,
+  repeated prompts, very long lines. `--strict` fails on warnings too.
+- `split` keeps every copy of a prompt on one side, so the split never leaks.
+- `convert` rewrites one format as another, skipping (and counting) multi-turn rows that a
+  one-exchange format cannot hold.
+
+The assistant skills `teach-cyore-tool` and `llm-dataset` (`.agents/skills/`) walk through
+teaching Cyore a tool and building a dataset for another service, and both end in these checks.

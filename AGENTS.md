@@ -26,6 +26,9 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
 - **`dataset/`** (Stage 2, done): generator for the command dataset: a catalog of 82 safe
   command intents (14 Kali-style inspection/recon tools: add-inspection-tools, add-searchsploit) + `about_cyore` (questions about Cyore, answered with its help) + `web_research` ("research X", "how do I use X …", answered with a Wikipedia report: add-web-research) + `unknown`, expanded into `data/commands/{train,dev,test}.jsonl` and
   `intents.json` (`make commands-data`). Uses `serde`/`serde_json` (generator only).
+  `llm-data` (`make llm-data`, add-llm-data): Cyore's data in standard fine-tuning formats
+  (OpenAI/ChatML messages, ShareGPT, Gemini, Alpaca, prompt-completion) plus check/split/convert
+  for any JSONL; skills `teach-cyore-tool` and `llm-dataset` in `.agents/skills/`.
 - **`intent/`** (Stage 2): Cyore's two models on Burn 0.22.1 (`flex` CPU backend)
   (add-router-brains). The **router** (`router/`: the joint BiGRU intent + slot model, back from
   use-gpt-only's removal; `intent train-router|eval-router|predict-router|quantize-router|eval-routed`,

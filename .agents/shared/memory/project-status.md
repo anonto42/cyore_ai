@@ -1,6 +1,16 @@
 # Project Status & Design Decisions
 
-Last updated: 2026-12-17
+Last updated: 2026-12-23
+
+## add-llm-data (2026-12-23)
+
+- `llm-data` (dataset crate): export Cyore's data to messages/sharegpt/gemini/alpaca/
+  prompt-completion, and check/split/convert any JSONL. Skills `teach-cyore-tool` and
+  `llm-dataset` in `.agents/skills/` (linked from `.claude/skills/`).
+- First check of the real data: the command dataset exports clean (0 errors, 0 warnings). The GPT
+  corpus repeats 2,699 transcripts word for word (weighting; export writes each once), and has 2
+  dev transcripts that are also in train (`whoami` → root and `id` → root explanations, "is this
+  ok?"): a small train/dev leak in the explain transcripts, not fixed yet.
 
 ## teach-more, add-multi-task, add-help-learning (2026-12-17)
 

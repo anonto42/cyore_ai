@@ -9,7 +9,9 @@ When starting any new task, bug fix, or feature in this repository, follow these
 2. **Review OpenSpec:**
    Inspect `openspec/config.yaml`, run `openspec list` and `openspec list --specs`, and check
    `openspec/changes/` for active changes before starting.
-   Workflow skills live in `.agents/skills/openspec-*` (propose → apply → archive). Any
+   Workflow skills live in `.agents/skills/openspec-*` (propose → apply → archive); data skills
+   in `.agents/skills/teach-cyore-tool` and `.agents/skills/llm-dataset` (linked from
+   `.claude/skills/`). Any
    non-trivial change starts with a proposal under `openspec/changes/<name>/` and must pass
    `openspec validate <name> --strict` (or `make spec`).
 3. **Know Where You Are in the Plan:**
@@ -25,6 +27,8 @@ When starting any new task, bug fix, or feature in this repository, follow these
      `grammar.rs` (phrasing grammar), `template.rs` (command templates), `tokenize.rs` (the shared
      tokenization rule), `validate.rs` (catalog checks), `generate.rs` (examples, JSON types),
      `lib.rs` (exports `tokenize` + `template` for other crates), `random.rs`, `main.rs` (CLI, atomic writes). Output: git-ignored `data/commands/`.
+     `llm/` + `bin/llm-data.rs` (add-llm-data): export to standard fine-tuning formats
+     (messages/OpenAI, sharegpt, gemini, alpaca, prompt-completion), check, split, convert.
    - `intent/src/` (two models, add-router-brains): `router/` (the joint intent + slot model:
      `model.rs`, `ngrams.rs`, `vocab.rs`, `batch.rs`, `train.rs`, `store.rs`, `predict.rs` with
      `decode` and the routing rule `router_answers`; CLI in `router_cli.rs`, model in

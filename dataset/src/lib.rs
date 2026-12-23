@@ -9,6 +9,8 @@ pub mod gpt;
 pub mod grammar;
 pub mod human;
 pub mod learned;
+/// Training data for other models and tools (add-llm-data): formats, checks, split.
+pub mod llm;
 /// The seeded RNG (also compiled into the generator binary).
 pub mod random;
 pub mod template;
