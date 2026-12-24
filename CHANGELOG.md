@@ -5,6 +5,28 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
+### Added
+- Security knowledge, offline: "what is phishing", "how do I prevent sql injection", an ID such as
+  `T1566` or `PR.DS`, or "what does nist say about backups" quotes MITRE ATT&CK 20.1, NIST CSF 2.0
+  or a guide to the OWASP Top 10 (2021), and names the source. `knowledge` lists them with their
+  licenses.
+- Logs read by rules: after a log was shown, "what does this mean?" or "anything suspicious here?"
+  reports failed and unexpected logins, refused sudo, blocked connections, failed services, web
+  errors, full or failing disks and lack of memory, the most urgent first.
+- `llm-data`: Cyore's training data in the formats other models are fine-tuned with.
+
+### Changed
+- "What does this mean?" is answered by rules for df, du, lsblk, free, ps, uptime, uname, nproc,
+  ip addr, ss, ls -l, wc, git status, whoami and id. The GPT no longer explains output: most of
+  its explanations named the wrong thing. For other commands Cyore says it cannot explain them.
+- The router learned wordings from six public request/command datasets, so it understands more
+  ways of asking, and hands back more requests to change users, permissions, disks and services.
+
+### Fixed
+- Plain-word requests from a Kali tablet session are read as meant.
+
 ## [0.18.0] - 2026-12-21
 
 ### Added
@@ -754,7 +776,9 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/anonto42/cyore_ai/compare/v0.18.0...v0.19.0
+[0.18.0]: https://github.com/anonto42/cyore_ai/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/anonto42/cyore_ai/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/anonto42/cyore_ai/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/anonto42/cyore_ai/compare/v0.15.0...v0.15.1
