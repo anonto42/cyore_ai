@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import knowledge-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -46,6 +46,7 @@ help:
 	@printf '%s\n' '  make gpt-quantize    Write the int8 copy of the GPT and compare it with f32'
 	@printf '%s\n' '  make gpt-chat        Talk to the GPT (shows replies, runs nothing)'
 	@printf '%s\n' '  make refusals-import Rewrite dataset/external/refusals.txt from the downloaded mecha-org dataset'
+	@printf '%s\n' '  make knowledge-import Rewrite agent/knowledge/*.md (OWASP, MITRE ATT&CK, NIST CSF) from the downloads'
 	@printf '%s\n' '  make phrasings-import Rewrite dataset/external/phrasings.txt from the downloaded request/command datasets'
 	@printf '%s\n' '  make llm-data        Training data for other models: ARGS="export --format openai" | "check FILE..." | "split FILE" | "convert FILE --to gemini"'
 	@printf '%s\n' '  make intent-eval-human Score the GPT on dataset/human_test.txt (totals only)'
@@ -177,6 +178,11 @@ llm-data:
 REFUSALS_SOURCE ?= data/external/mecha-linux-command/linuxcommands.json
 refusals-import:
 	@$(CARGO) run --release -q -p dataset --bin refusals-import -- $(REFUSALS_SOURCE) $(ARGS)
+
+# The security references cyore quotes (add-security-knowledge): agent/knowledge/*.md from the
+# downloads named at the top of dataset/src/bin/knowledge-import.rs.
+knowledge-import:
+	@$(CARGO) run --release -q -p dataset --bin knowledge-import
 
 # New wordings for catalog commands (add-imported-phrasings), from the downloads in
 # data/external/bash-6k/ and data/external/aelhalili-bash/. ARGS=--report shows what was left out.

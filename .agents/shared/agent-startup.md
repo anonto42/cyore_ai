@@ -44,7 +44,7 @@ When starting any new task, bug fix, or feature in this repository, follow these
      use `dev.jsonl`.
    - `agent/src/`: `safety.rs` (`check` → `CheckedCommand`, the only runnable type; allowlist,
      blocklist, option injection, `~` expansion), `runner.rs` (`Runner` trait, `ProcessRunner`:
-     no shell, timeout, caps), `steps.rs`, `memory.rs`, `tools.rs` (`Tool` trait, built-ins,
+     no shell, timeout, caps), `knowledge.rs` (built-in security references, quoted), `steps.rs`, `memory.rs`, `tools.rs` (`Tool` trait, built-ins,
      `ModelTool`/`Interpreter`; `RouterInterpreter`, `RoutedInterpreter` route router → GPT), `agent.rs` (the loop; IO, model and runner are injected for
      tests), `main.rs` (binary `cyore`), `embedded.rs` + `build.rs` (int8 router built in when
      `data/models/router/{model-q8.bpk,meta.json}` exist, int8 GPT when

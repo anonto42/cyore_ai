@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-23
 
+## add-security-knowledge (2026-12-23)
+
+- `agent/src/knowledge.rs` quotes built-in references (`agent/knowledge/*.md`, `make
+  knowledge-import`): MITRE ATT&CK 20.1 (721 sections, official), NIST CSF 2.0 (28, official),
+  OWASP Top 10 2021 (70, AYI-NEDJIMI, Apache-2.0). Quoted, never generated; nothing runs. Topics
+  are claimed only by exact name; no catalog sentence is. Scenarios 427/427; 8-37 ms per answer.
+- AYI-NEDJIMI/nist-csf-en was turned down: it lists 43 categories (CSF 2.0 has 22), some invented.
+  Check that publisher's other sets (ISO 27001, SOC, threat hunting, IR) against the standard
+  before using them.
+- The six GPT fine-tunes (data/models/gpt-new*) are not installed: about level with the current
+  one on dev, and trained while the attack refusals were still in the corpus.
+
 ## Attack-refusal layer removed for now (2026-12-23)
 
 The owner asked to take the attack-request refusals back out while the core agent is being built

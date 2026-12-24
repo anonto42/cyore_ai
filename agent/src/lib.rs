@@ -16,6 +16,7 @@ pub mod frame;
 pub mod graph;
 pub mod help;
 pub mod history;
+pub mod knowledge;
 pub mod library;
 pub mod live;
 pub mod manual;

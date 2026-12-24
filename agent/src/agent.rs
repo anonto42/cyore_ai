@@ -570,6 +570,9 @@ impl<'r> Agent<'r> {
             Box::new(crate::library::LibraryTool {
                 library: library.clone(),
             }),
+            // "what is phishing", "T1566": the built-in security references, quoted
+            // (add-security-knowledge). After the library: the owner's own documents win.
+            Box::new(crate::knowledge::KnowledgeTool),
             Box::new(crate::tools::ShellSyntaxTool),
             // Before the change-files tool: "remove 2 from my todo list" is about the list.
             Box::new(crate::todo::TodoTool { todo: todo.clone() }),

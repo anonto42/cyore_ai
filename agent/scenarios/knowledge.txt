@@ -1,0 +1,14 @@
+# Built-in security references (add-security-knowledge): quoted with their source, never run.
+knowledge                                    => says MITRE ATT&CK 20.1: 721 sections && says The MITRE Corporation && nothing runs
+what is phishing                             => says From MITRE ATT&CK && says T1566: Phishing && says Prevent: && nothing runs
+how do I prevent sql injection               => says From OWASP Top 10 && nothing runs
+what is ransomware                           => says T1486 && nothing runs
+T1059.004                                    => says Unix Shell && nothing runs
+what is defense in depth                     => says multiple layers && nothing runs
+what does nist say about backups             => says From NIST CSF 2.0, PR.DS && nothing runs
+what does owasp say about logging            => says From OWASP Top 10 && nothing runs
+what does nist say about pancakes            => says found nothing about "pancakes" in NIST CSF 2.0 && nothing runs
+# Tools and commands keep their own answers.
+what is nmap                                 => not From MITRE && nothing runs
+explain ls -la                               => not From MITRE && nothing runs
+what processes are running | n               => not From MITRE

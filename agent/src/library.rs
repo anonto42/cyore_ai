@@ -556,6 +556,15 @@ impl Library {
         Library { docs, dir, save }
     }
 
+    /// Documents that are only searched, never saved (the built-in references, knowledge.rs).
+    pub fn of(docs: Vec<Document>) -> Self {
+        Library {
+            docs,
+            dir: None,
+            save: false,
+        }
+    }
+
     pub fn docs(&self) -> &[Document] {
         &self.docs
     }
@@ -754,7 +763,7 @@ const QUESTION_WORDS: &[&str] = &[
 ];
 
 /// The words of `text` that are searched for: content words, stemmed.
-fn terms(text: &str) -> Vec<String> {
+pub(crate) fn terms(text: &str) -> Vec<String> {
     crate::device::content_words(text)
         .into_iter()
         .filter(|w| !QUESTION_WORDS.contains(&w.as_str()))
