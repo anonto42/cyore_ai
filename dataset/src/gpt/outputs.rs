@@ -139,7 +139,7 @@ pub fn faithful(answer: &str, output: &str) -> bool {
 // Questions
 
 /// Follow-ups that fit any output.
-const GENERAL_QUESTIONS: &[&str] = &[
+pub(super) const GENERAL_QUESTIONS: &[&str] = &[
     "what does this mean?",
     "explain this",
     "can you explain that?",
@@ -157,7 +157,7 @@ const GENERAL_QUESTIONS: &[&str] = &[
 // ---------------------------------------------------------------------------------------------
 // Name pools. Each has disjoint train and dev lists (tested below).
 
-struct Pool<T: 'static> {
+pub(super) struct Pool<T: 'static> {
     train: &'static [T],
     dev: &'static [T],
 }
@@ -170,7 +170,7 @@ impl<T: Copy> Pool<T> {
         }
     }
 
-    fn pick(&self, split: Split, rng: &mut Rng) -> T {
+    pub(super) fn pick(&self, split: Split, rng: &mut Rng) -> T {
         *rng.choose(self.of(split))
     }
 
@@ -183,7 +183,7 @@ impl<T: Copy> Pool<T> {
     }
 }
 
-const HOSTS: Pool<&str> = Pool {
+pub(super) const HOSTS: Pool<&str> = Pool {
     train: &[
         "laptop",
         "devbox",
@@ -198,7 +198,7 @@ const HOSTS: Pool<&str> = Pool {
 };
 
 /// At most 8 characters, so `ps aux` prints them whole.
-const USERS: Pool<&str> = Pool {
+pub(super) const USERS: Pool<&str> = Pool {
     train: &["alice", "bob", "md", "kali", "dev", "sam", "nina"],
     dev: &["maria", "tomas", "yuki", "omar", "priya"],
 };
@@ -402,12 +402,12 @@ struct Explained {
 }
 
 /// Uniform integer in [lo, hi].
-fn between(rng: &mut Rng, lo: u64, hi: u64) -> u64 {
+pub(super) fn between(rng: &mut Rng, lo: u64, hi: u64) -> u64 {
     lo + rng.below((hi - lo + 1) as usize) as u64
 }
 
 /// Uniform integer in the split's range.
-fn span(split: Split, rng: &mut Rng, train: (u64, u64), dev: (u64, u64)) -> u64 {
+pub(super) fn span(split: Split, rng: &mut Rng, train: (u64, u64), dev: (u64, u64)) -> u64 {
     let (lo, hi) = match split {
         Split::Train => train,
         Split::Dev => dev,
@@ -436,7 +436,7 @@ fn count_word(n: usize) -> &'static str {
 }
 
 /// "five files", "one folder", "no hidden entries".
-fn count_of(n: usize, one: &str, many: &str) -> String {
+pub(super) fn count_of(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", count_word(n), if n == 1 { one } else { many })
 }
 

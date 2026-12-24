@@ -86,7 +86,7 @@ pub struct Corpus {
     pub dev: Vec<String>,
 }
 
-fn said(request: &str, reply: &str) -> String {
+pub fn said(request: &str, reply: &str) -> String {
     format!("{USER}{}{CYORE}{reply}{END}", request.trim())
 }
 
@@ -190,7 +190,7 @@ fn card_transcripts(dev: bool) -> Vec<String> {
     out
 }
 
-fn output_transcript(s: &outputs::Sample) -> String {
+pub fn output_transcript(s: &outputs::Sample) -> String {
     format!(
         "{OUTPUT}$ {}\n{}{USER}{}{CYORE}{}{END}",
         s.command, s.output, s.question, s.answer

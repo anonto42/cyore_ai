@@ -13,6 +13,8 @@
 pub mod cards;
 pub mod corpus;
 pub mod dialogues;
+pub mod facts;
+pub mod logs;
 pub mod names;
 pub mod outputs;
 pub mod plans;

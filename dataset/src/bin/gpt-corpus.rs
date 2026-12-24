@@ -18,6 +18,9 @@ Usage: gpt-corpus [--commands DIR] [--out DIR] [--seed N]
   --out DIR       Where to write train.txt and dev.txt      [default: data/gpt]
   --seed N        Random seed (same seed = same files)       [default: 42]
   --rust DIR      Verified Rust examples (add-rust-knowledge)   [default: rust-kb/src]
+  --logs N        teach N explained logs of each kind, and with --knowledge also how to
+                  detect and prevent each topic
+  --knowledge DIR  also teach short security facts from agent/knowledge
   --skills FILE   The agent's learned tools (cyore `learn`/`teach`): their taught forms are
                   allowed in the corpus, as `dataset --skills` added them to the dataset";
 
@@ -71,6 +74,9 @@ fn run(args: &[String]) -> Result<(), String> {
     );
     let mut skills: Option<PathBuf> = None;
     let mut rust_dir = PathBuf::from("rust-kb/src");
+    let mut knowledge: Option<PathBuf> = None;
+    // Explained logs per kind (logs.rs), and detect/prevent answers next to the short facts.
+    let mut logs = 0usize;
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         let value = iter
@@ -80,6 +86,12 @@ fn run(args: &[String]) -> Result<(), String> {
             "--commands" => commands = PathBuf::from(value),
             "--out" => out = PathBuf::from(value),
             "--skills" => skills = Some(PathBuf::from(value)),
+            "--knowledge" => knowledge = Some(PathBuf::from(value)),
+            "--logs" => {
+                logs = value
+                    .parse()
+                    .map_err(|_| format!("--logs: bad value {value}"))?
+            }
             "--rust" => rust_dir = PathBuf::from(value),
             "--seed" => {
                 seed = value
@@ -114,6 +126,53 @@ fn run(args: &[String]) -> Result<(), String> {
     let dev = read_examples(&commands.join("dev.jsonl"))?;
     let mut corpus = corpus::build_with(&train, &dev, &Sizes::default(), seed, &learned, &rust)
         .map_err(|errors| format!("the corpus is not valid:\n  {}", errors.join("\n  ")))?;
+    // Security facts, training only, so the dev corpus stays comparable with and without them.
+    if let Some(dir) = &knowledge {
+        let before = corpus.train.len();
+        for file in ["owasp-top10.md", "mitre-attack.md", "nist-csf.md"] {
+            let path = dir.join(file);
+            let text = fs::read_to_string(&path)
+                .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+            for (name, answer) in dataset::gpt::facts::facts(&text) {
+                for q in dataset::gpt::facts::QUESTIONS {
+                    let asked = q.replace("{name}", &name);
+                    corpus.train.push(corpus::said(&asked, &answer));
+                }
+            }
+            // Only with the logs: the longer set, trained if the short one was learned.
+            if logs > 0 {
+                for (asked, answer) in dataset::gpt::facts::detect_and_prevent(&text) {
+                    corpus.train.push(corpus::said(&asked, &answer));
+                }
+            }
+        }
+        println!("Added {} security facts.", corpus.train.len() - before);
+    }
+    if logs > 0 {
+        use dataset::gpt::{logs as log, outputs::Split};
+        let mut rng = dataset::random::Rng::new(seed);
+        let mut dev = Vec::new();
+        for index in 0..log::KINDS.len() {
+            for _ in 0..logs {
+                let s = log::sample(index, Split::Train, &mut rng);
+                corpus.train.push(corpus::output_transcript(&s));
+            }
+            for _ in 0..5 {
+                dev.push(corpus::output_transcript(&log::sample(
+                    index,
+                    Split::Dev,
+                    &mut rng,
+                )));
+            }
+        }
+        // In a file of its own, so dev.txt stays comparable with older models.
+        fs::create_dir_all(&out).map_err(|e| format!("could not create {}: {e}", out.display()))?;
+        write_atomic(&out, "dev-logs.txt", &corpus::to_text(&dev))?;
+        println!("Added {} explained logs.", logs * log::KINDS.len());
+    }
+    if knowledge.is_some() || logs > 0 {
+        dataset::random::Rng::new(seed).shuffle(&mut corpus.train);
+    }
     // Held-out requests (dev, test, and the human set when it exists) never appear in training.
     // Only a count is printed: the human set's sentences are never shown.
     let mut held_out = std::collections::HashSet::new();
