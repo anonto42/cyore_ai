@@ -12,7 +12,8 @@ findings 9                                               => says there is no fin
 # Retest (add-retest): re-run the saved command; same output stays reproducible.
 retest 9                                                 => says there is no finding 9
 retest                                                   => says which finding
-show disk space | y | finding root disk full | retest 1 | y | findings 1 => says still reproducible && says reproducible
+# A command whose output does not change by itself: `df -h` differs every second on a busy desktop.
+who am i | y | finding runs as a normal user | retest 1 | y | findings 1 => says still reproducible && says reproducible
 show disk space | y | finding root disk full | retest 1 | n => says not retested
 show disk space | y | finding root disk full | findings resolve 1 | findings 1 => says fixed
 show disk space | y | finding root disk full | findings resolve 1 | findings reopen 1 | findings 1 => says open
