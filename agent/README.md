@@ -1038,8 +1038,9 @@ Development set (483 hand-written requests, int8, threshold 0.7; `make router-ro
 
 The router answered 88% of the requests itself. On commands the router alone scores higher
 than the pair: for the 12% it passes on, its own unsure guess is right more often than the
-GPT. The pair is the default anyway, because only the GPT answers in words, plans and
-explains output; with the router alone an unsure request gets "could you rephrase?".
+GPT. The pair is the default anyway, because only the GPT answers in words and plans; with
+the router alone an unsure request gets "could you rephrase?". Neither explains output:
+"what does this mean?" is answered by rules (`src/readings.rs`, `src/logs.rs`).
 
 `--router DIR` and `--model DIR` load the router and the GPT from directories. The safety layer
 and the `y` are the same for both brains.

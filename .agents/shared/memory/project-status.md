@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-23
 
+## add-output-reading (2026-12-24)
+
+- "What does this mean?" is answered by rules only (`agent/src/readings.rs`, 15 programs, plus
+  `logs.rs`); the GPT no longer explains output. A reader returns None for a shape it does not
+  know, and the runner keeps 200 lines, so `du` and an unsorted `ps` that long are not read.
+- The GPT corpus still trains output explanations (outputs.rs); drop them if it is ever retrained.
+
 ## add-log-reading (2026-12-24)
 
 - Logs are explained by rules (`agent/src/logs.rs`), 14 kinds, no model. A GPT trained on 3,500
@@ -9,8 +16,7 @@ Last updated: 2026-12-23
   conclusions (disk sdb for sdc, "none" for a login that worked).
 - The installed GPT's explanations were mostly wrong as well: 80 of 320 shown on dev, 2 equal to
   the true answer. `outputs::grounded` (names must be in the output, reply finished) leaves 7, of
-  which 2 are right. Next: explain the 16 commands of outputs.rs by rules too, then drop the GPT
-  from explanations. Read replies with `intent eval-gpt --replies FILE`; do not trust the count.
+  which 2 are right; replaced by rules the same day (add-output-reading). Read replies with `intent eval-gpt --replies FILE`; do not trust the count.
 - Fine-tuning this GPT further has not paid off in nine tries (2026-12-23/24). Dev command
   accuracy int8: installed 71.6, clean 71.8 (f32), logs 72.4.
 

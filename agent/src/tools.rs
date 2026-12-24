@@ -2692,11 +2692,6 @@ pub trait Interpreter {
         None
     }
 
-    /// Whether this brain can explain a command's output (the GPT can; test fakes may not).
-    fn can_explain(&self) -> bool {
-        false
-    }
-
     /// Is `text` on its own a request this brain answers with a command, surely and quickly?
     /// Used to split "show disk space and list the files" into tasks (add-multi-task): only when
     /// every part is sure. The routed brains ask the router alone (milliseconds); the GPT says
@@ -2704,12 +2699,6 @@ pub trait Interpreter {
     fn sure(&self, text: &str) -> bool {
         let p = self.interpret(text);
         p.command.is_some() && p.intent != UNKNOWN_INTENT
-    }
-
-    /// Explain what `command` printed (`output`), in answer to `question`. `None` when this
-    /// brain cannot, or has nothing to say.
-    fn explain(&self, _command: &str, _output: &str, _question: &str) -> Option<String> {
-        None
     }
 }
 
@@ -2928,12 +2917,6 @@ impl Interpreter for RoutedInterpreter {
     fn context_use(&self, turns: &[intent::gpt::Turn], request: &str) -> Option<ContextUse> {
         self.gpt.context_use(turns, request)
     }
-    fn can_explain(&self) -> bool {
-        self.gpt.can_explain()
-    }
-    fn explain(&self, command: &str, output: &str, question: &str) -> Option<String> {
-        self.gpt.explain(command, output, question)
-    }
 }
 
 /// The tiny GPT (add-tiny-gpt): the specialist for words, plans and explanations, and the
@@ -3017,23 +3000,6 @@ impl Interpreter for GptInterpreter {
             context,
             trained: self.predictor.uses_turns(),
         })
-    }
-    fn can_explain(&self) -> bool {
-        true
-    }
-    fn explain(&self, command: &str, output: &str, question: &str) -> Option<String> {
-        let reply = self
-            .predictor
-            .explain_streaming(command, output, question, &mut |so_far| {
-                crate::live::emit(&so_far.text)
-            });
-        // Like an answer: an explanation the model was unsure of is not shown. Nor is one with a
-        // number the output does not have: "3G free out of 3G, so it is 3% full" read from a
-        // `df -h` that says 40G and 61% (on the development set most explanations had one).
-        (!reply.text.is_empty()
-            && reply.sureness >= WORDS_SURENESS
-            && dataset::gpt::outputs::grounded(&reply.text, output))
-        .then_some(reply.text)
     }
 }
 
@@ -3203,49 +3169,23 @@ impl Tool for ModelTool {
         })
     }
     fn decide(&self, step: &str, memory: &Memory) -> Decision {
-        // The same about a log just shown is answered by rules, not by a model (logs.rs).
-        if is_output_question(step) || crate::logs::asks(step) {
-            let last = memory.last().map(|l| l.command.as_str()).unwrap_or("");
-            if let Some(text) = crate::logs::explain(last, memory.last_output()) {
-                return Decision::Say(text);
-            }
-        }
-        // "what does this mean?" after a command ran: a brain that can read output (the GPT)
-        // explains it, in words only (add-tiny-gpt). The output never leaves the machine.
-        if self.interpreter.can_explain() && is_output_question(step) {
+        // "what does this mean?" after a command ran: rules that know the command's output
+        // (readings.rs, logs.rs) say it, never a model.
+        if crate::readings::asks(step) {
             let output = memory.last_output();
             let Some(last) = memory.last().filter(|_| !output.trim().is_empty()) else {
                 return Decision::Say(
                     "There is no output to explain yet: run a command first.".to_string(),
                 );
             };
-            // `/explain` alone, or `explain`, asks the general question; `/explain <question>`
-            // asks that question.
-            let question = step.trim().trim_start_matches("/explain").trim();
-            let question = if question.is_empty() || question.eq_ignore_ascii_case("explain") {
-                "what does this mean?"
-            } else {
-                question
-            };
-            let explained = self.interpreter.explain(&last.command, output, question);
-            if crate::live::was_stopped() {
-                return Decision::Say("Stopped: the explanation was not finished.".to_string());
-            }
-            return Decision::Say(match explained {
-                Some(text) => format!(
-                    "{text}\n(The GPT's reading of the output of {}: check it against the output.)",
-                    last.command
-                ),
-                // Unsure, or it gave numbers the output does not have: not shown.
-                None => format!(
-                    "I can't explain the output of {} reliably: my reading of it was unsure or named things that are not in it, so I don't show it.",
-                    last.command
-                ),
-            });
-        }
-        if step.trim().starts_with("/explain") {
+            let readable = crate::readings::READABLE;
             return Decision::Say(
-                "This model cannot explain output: the GPT model files are needed (make gpt-train).".to_string(),
+                crate::readings::explain(&last.command, output).unwrap_or_else(|| {
+                    format!(
+                        "I can't explain this output of {}: I only say what I can read for certain. I know: {readable}.",
+                        last.command
+                    )
+                }),
             );
         }
         // Quoted values ("My Files") become one-word stand-ins for the model (quoting.rs).
@@ -3584,12 +3524,6 @@ mod tests {
                 .to_vec()
             })
         }
-        fn can_explain(&self) -> bool {
-            true
-        }
-        fn explain(&self, _: &str, _: &str, _: &str) -> Option<String> {
-            Some("explained".into())
-        }
     }
 
     /// The routed brain answers a confident command itself and passes the rest to the GPT
@@ -3607,12 +3541,6 @@ mod tests {
             }
             fn known_words(&self) -> &[String] {
                 self.0.known_words()
-            }
-            fn can_explain(&self) -> bool {
-                self.0.can_explain()
-            }
-            fn explain(&self, c: &str, o: &str, q: &str) -> Option<String> {
-                self.0.explain(c, o, q)
             }
         }
         let routed =
@@ -3635,12 +3563,6 @@ mod tests {
         }
         assert_eq!(gpt.0.get(), 3);
 
-        // Explaining output is the GPT's job; the word list is both brains' words, once each.
-        assert!(routed.can_explain());
-        assert_eq!(
-            routed.explain("df -h", "x", "?").as_deref(),
-            Some("explained")
-        );
         // Both brains' words, merged: sorted, each once.
         let words = routed.known_words();
         assert!(words.windows(2).all(|w| w[0] < w[1]), "{words:?}");
@@ -3688,8 +3610,7 @@ mod tests {
         }
     }
 
-    /// A question about output the GPT cannot explain reliably (unsure, or numbers that are not
-    /// in the output) is answered with that, not passed on to the command brains.
+    /// A question about output no rule can read is answered with that, never by a model.
     #[test]
     fn test_unexplained_output_says_so() {
         struct NoExplanation;
@@ -3700,28 +3621,24 @@ mod tests {
             fn known_words(&self) -> &[String] {
                 &[]
             }
-            fn can_explain(&self) -> bool {
-                true
-            }
-            fn explain(&self, _: &str, _: &str, _: &str) -> Option<String> {
-                None
-            }
         }
         let tool = ModelTool {
             interpreter: Box::new(NoExplanation),
         };
         let mut memory = Memory::default();
         memory.remember(crate::memory::Entry {
-            command: "df -h".into(),
+            command: "lscpu".into(),
             slots: BTreeMap::new(),
             outcome: crate::memory::Outcome::Ran(Some(0)),
         });
         memory.set_last_output(
-            "/dev/sda1 40G 24G 16G 61% /\n".into(),
+            "Architecture: x86_64\n".into(),
             std::path::Path::new("/tmp"),
         );
         match tool.decide("what does this mean?", &memory) {
-            Decision::Say(words) => assert!(words.contains("can't explain the output of df -h")),
+            Decision::Say(words) => {
+                assert!(words.starts_with("I can't explain this output of lscpu"))
+            }
             other => panic!("{other:?}"),
         }
     }

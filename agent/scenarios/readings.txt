@@ -1,0 +1,10 @@
+# "What does this mean?" is answered by rules that read the output (add-output-reading).
+show disk space | y | what does this mean?            => says Your main disk && says % full
+show memory | y | explain this                        => says is still available
+who am i | y | is this ok?                            => says You are logged in as
+how many cpu cores | y | what does that mean?         => says near && says fully busy
+ls -la | y | what am I looking at?                    => says This list has 4 files and 2 folders. The biggest file is guide.md
+uptime | y | explain                                  => says This computer has been on for
+wc -l notes.txt | y | what does this mean?            => says notes.txt has 4 lines
+lscpu | y | what does this mean?                      => says can't explain this output of lscpu && says I know: df
+what does this mean?                                  => says no output to explain yet

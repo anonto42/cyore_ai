@@ -24,6 +24,7 @@ pub mod manual;
 pub mod memory;
 pub mod notes;
 pub mod quoting;
+pub mod readings;
 pub mod research;
 pub mod rules;
 pub mod runner;
