@@ -8,6 +8,8 @@ what is defense in depth                     => says multiple layers && nothing 
 what does nist say about backups             => says From NIST CSF 2.0, PR.DS && nothing runs
 what does owasp say about logging            => says From OWASP Top 10 && nothing runs
 what does nist say about pancakes            => says found nothing about "pancakes" in NIST CSF 2.0 && nothing runs
+can you tell me what arp cache poisoning is  => says ARP Cache Poisoning && nothing runs
+what does privilege escalation mean          => says privilege escalation && nothing runs
 # Tools and commands keep their own answers.
 what is nmap                                 => not From MITRE && nothing runs
 explain ls -la                               => not From MITRE && nothing runs

@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-23
 
+## add-log-reading (2026-12-24)
+
+- Logs are explained by rules (`agent/src/logs.rs`), 14 kinds, no model. A GPT trained on 3,500
+  explained logs (data/models/gpt-logs) was turned down: right numbers, wrong names and
+  conclusions (disk sdb for sdc, "none" for a login that worked).
+- The installed GPT's explanations were mostly wrong as well: 80 of 320 shown on dev, 2 equal to
+  the true answer. `outputs::grounded` (names must be in the output, reply finished) leaves 7, of
+  which 2 are right. Next: explain the 16 commands of outputs.rs by rules too, then drop the GPT
+  from explanations. Read replies with `intent eval-gpt --replies FILE`; do not trust the count.
+- Fine-tuning this GPT further has not paid off in nine tries (2026-12-23/24). Dev command
+  accuracy int8: installed 71.6, clean 71.8 (f32), logs 72.4.
+
 ## add-security-knowledge (2026-12-23)
 
 - `agent/src/knowledge.rs` quotes built-in references (`agent/knowledge/*.md`, `make
@@ -11,6 +23,10 @@ Last updated: 2026-12-23
 - AYI-NEDJIMI/nist-csf-en was turned down: it lists 43 categories (CSF 2.0 has 22), some invented.
   Check that publisher's other sets (ISO 27001, SOC, threat hunting, IR) against the standard
   before using them.
+- Teaching the GPT these facts failed (2026-12-24, `gpt-corpus --knowledge`): 1,995 one- or
+  two-sentence answers, 2 epochs: 0/30 topics recalled in a new wording, and broken text in the
+  trained wording ("what is phishing" -> "shises and may acises"). Command accuracy 72.0 vs 72.2.
+  The model is too small; add references to `agent/knowledge/`, not to the corpus.
 - The six GPT fine-tunes (data/models/gpt-new*) are not installed: about level with the current
   one on dev, and trained while the attack refusals were still in the corpus.
 

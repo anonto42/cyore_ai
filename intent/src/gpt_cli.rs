@@ -26,7 +26,7 @@ pub const USAGE: &str = "\
                       [--epochs N] [--seed N] [--lr R] [--batch-tokens N] [--vocab N]
                       [--max-minutes M] [--limit N] [--context N] [--from DIR]
   intent train-gpt    --resume [--data DIR] [--corpus DIR] [--out DIR]
-  intent eval-gpt     [--data DIR] [--corpus DIR] [--model DIR] [--set dev|test|human] [--q8]
+  intent eval-gpt     [--data DIR] [--corpus DIR] [--model DIR] [--set dev|test|human] [--q8] [--replies FILE]
   intent predict-gpt  [--model DIR] [--q8] [--threshold P] [--temperature T] [--top-k K] <request...>
   intent chat-gpt     [--model DIR] [--q8] [--temperature T] [--top-k K]   (one request per line)
   intent quantize-gpt [--data DIR] [--model DIR]
@@ -79,6 +79,8 @@ struct Options {
     context: Option<usize>,
     /// `--from DIR`: fine-tune this model instead of training from scratch.
     from: Option<PathBuf>,
+    /// `eval-gpt`: write each explanation next to the true one here.
+    replies: Option<PathBuf>,
     /// `--resume`: continue the stopped run in `model`.
     resume: bool,
     words: Vec<String>,
@@ -99,6 +101,7 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, GptFailure> {
         limit: None,
         context: None,
         from: None,
+        replies: None,
         resume: false,
         words: Vec::new(),
     };
@@ -132,6 +135,7 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, GptFailure> {
             "--corpus" => o.corpus = PathBuf::from(value),
             "--out" | "--model" => o.model = PathBuf::from(value),
             "--from" => o.from = Some(PathBuf::from(value)),
+            "--replies" => o.replies = Some(PathBuf::from(value)),
             "--size" if ["tiny", "small", "base"].contains(&value.as_str()) => {
                 o.size = value.clone()
             }
@@ -255,6 +259,7 @@ pub fn run(command: &str, args: &[String]) -> Option<Result<(), GptFailure>> {
                 "--model",
                 "--set",
                 "--q8",
+                "--replies",
                 "--copy-boost",
             ],
         )
@@ -577,10 +582,11 @@ fn load(o: &Options) -> Result<GptPredictor, GptFailure> {
 /// Explanation faithfulness on the development corpus: for every transcript that explains a
 /// command's output, generate Cyore's reply from the prompt and check that every number in it
 /// appears in that output. Returns (faithful, total, examples of unfaithful replies, how many
-/// Cyore would show: faithful and sure enough, as the agent's `GptInterpreter::explain` decides).
+/// Cyore would show: grounded and sure enough, as the agent's `GptInterpreter::explain` decides).
 fn faithfulness(
     predictor: &GptPredictor,
     transcripts: &[String],
+    replies: &mut String,
 ) -> (usize, usize, Vec<String>, usize) {
     // The agent's WORDS_SURENESS (agent/src/tools.rs): explanations less sure are not shown.
     const SHOWN_SURENESS: f32 = 0.65;
@@ -597,9 +603,17 @@ fn faithfulness(
         let (text, generated) = predictor.continue_prompt(prompt, &Sampling::default());
         let reply = parse_reply(&text);
         total += 1;
+        // For reading by a person: true numbers do not make an explanation right.
+        let sure = intent::gpt::sureness(&generated) >= SHOWN_SURENESS;
+        let shows = sure && dataset::gpt::outputs::grounded(&reply.text, output);
+        let truth = &parse_reply(&t[cyore + bpe::CYORE.len()..]).text;
+        replies.push_str(&format!(
+            "shown {shows}\ntrue  {truth}\nwrote {}\n\n",
+            reply.text
+        ));
         if faithful(&reply.text, output) {
             ok += 1;
-            if !reply.text.is_empty() && intent::gpt::sureness(&generated) >= SHOWN_SURENESS {
+            if shows {
                 shown += 1;
             }
         } else if bad.len() < 5 {
@@ -750,7 +764,12 @@ fn eval(o: &Options) -> Result<(), GptFailure> {
         loss.exp(),
         rows.len()
     );
-    let (ok, total, bad, shown) = faithfulness(&predictor, &dev);
+    let mut replies = String::new();
+    let (ok, total, bad, shown) = faithfulness(&predictor, &dev, &mut replies);
+    if let Some(path) = &o.replies {
+        std::fs::write(path, &replies)
+            .map_err(|e| GptFailure::Run(format!("{}: {e}", path.display())))?;
+    }
     println!(
         "Explanation faithfulness: {ok}/{total} ({:.1}%) replies use only numbers from their output; {shown} ({:.1}%) are also sure enough to be shown",
         100.0 * ok as f64 / total.max(1) as f64,

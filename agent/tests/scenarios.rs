@@ -121,6 +121,15 @@ fn work_dir(root: &Path) -> PathBuf {
         "ok\nwarning: disk\nerror: none\n",
     )
     .unwrap();
+    // An SSH log with a break-in after three guesses (add-log-reading).
+    let ssh = |what: &str| format!("May  1 10:00:00 pc sshd[812]: {what} port 4000 ssh2\n");
+    std::fs::write(
+        work.join("logs/auth.log"),
+        ssh("Failed password for root from 203.0.113.7").repeat(3)
+            + &ssh("Accepted password for root from 203.0.113.7")
+            + &ssh("Accepted publickey for ana from 192.168.1.4"),
+    )
+    .unwrap();
     // A small guide to read into the library (add-document-reading), in the shape of a book
     // of commands: two programs Cyore already runs, one it can learn (it only reads), and one
     // that downloads (never learned from a document).

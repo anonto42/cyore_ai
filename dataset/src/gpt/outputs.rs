@@ -19,6 +19,9 @@
 // Train and dev use different names (hosts, users, programs, folders, interfaces …) and
 // different value ranges, so a good dev score means the model copies, not that it remembers.
 
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
 use crate::random::Rng;
 
 /// Train and dev use different value ranges and names, so dev measures real copying, not memory.
@@ -133,6 +136,60 @@ pub fn numbers(text: &str) -> Vec<String> {
 pub fn faithful(answer: &str, output: &str) -> bool {
     let known = numbers(output);
     numbers(answer).iter().all(|n| known.contains(n))
+}
+
+/// The words of a text, lowercase; paths, names and versions stay whole ("sda2", "main.rs").
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || "._-/".contains(c)))
+        .map(|w| {
+            w.trim_matches(|c: char| "._-/".contains(c))
+                .to_ascii_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+}
+
+/// What an answer may name: the output's words, and the parts of its paths and versions ("vlc" in
+/// "/usr/bin/vlc").
+fn named_in(output: &str) -> HashSet<String> {
+    let parts = output.split(|c: char| !c.is_ascii_alphanumeric());
+    let parts = parts.filter(|w| !w.is_empty()).map(str::to_ascii_lowercase);
+    words(output).chain(parts).collect()
+}
+
+/// The fixed words of explanations: those a true answer uses although its output does not have
+/// them ("busiest", "logged"). A name is never one, because true answers copy names.
+fn fixed_words() -> &'static HashSet<String> {
+    static WORDS: OnceLock<HashSet<String>> = OnceLock::new();
+    WORDS.get_or_init(|| {
+        let mut rng = Rng::new(1);
+        let mut fixed = HashSet::new();
+        for form in COMMANDS {
+            fixed.extend(words(form));
+        }
+        for index in 0..COMMANDS.len() {
+            for i in 0..300 {
+                let split = if i % 2 == 0 { Split::Train } else { Split::Dev };
+                let s = sample(index, split, &mut rng);
+                let own = named_in(&s.output);
+                fixed.extend(words(&s.answer).filter(|w| !own.contains(w)));
+            }
+        }
+        // `uname -a` answers name the system from a hint such as "fc40": the one kind of name
+        // that is not copied, so it must be in the output to be shown.
+        for system in ["debian", "ubuntu", "fedora", "arch", "kali", "raspberry"] {
+            fixed.remove(system);
+        }
+        fixed
+    })
+}
+
+/// May this explanation be shown? It is finished, its numbers are the output's (`faithful`), and
+/// so is every name in it: "You are logged in as md." is not shown when `whoami` said `priya`.
+pub fn grounded(answer: &str, output: &str) -> bool {
+    let known = named_in(output);
+    answer.trim_end().ends_with('.')
+        && faithful(answer, output)
+        && words(answer).all(|w| known.contains(&w) || fixed_words().contains(&w))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2610,6 +2667,28 @@ mod tests {
         ));
         assert!(!faithful("Five of 10.", "1.5 and 10.5"));
         assert!(faithful("No numbers at all.", "anything 42"));
+    }
+
+    #[test]
+    fn test_grounded() {
+        assert!(grounded(
+            "You are logged in as priya. That is a normal account, not root.",
+            "priya"
+        ));
+        assert!(!grounded(
+            "You are logged in as md. That is a normal account, not root.",
+            "priya"
+        ));
+        // Cut off.
+        assert!(!grounded("You are logged in", "priya"));
+        // Most true answers are allowed, also on names never trained on (about 90%; the rest are
+        // mostly `uname` answers that name the system from a hint).
+        let all = all_samples(Split::Dev, 4);
+        let ok = all
+            .iter()
+            .filter(|s| grounded(&s.answer, &s.output))
+            .count();
+        assert!(ok * 100 >= all.len() * 85, "{ok} of {}", all.len());
     }
 
     #[test]

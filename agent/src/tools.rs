@@ -3032,7 +3032,7 @@ impl Interpreter for GptInterpreter {
         // `df -h` that says 40G and 61% (on the development set most explanations had one).
         (!reply.text.is_empty()
             && reply.sureness >= WORDS_SURENESS
-            && dataset::gpt::outputs::faithful(&reply.text, output))
+            && dataset::gpt::outputs::grounded(&reply.text, output))
         .then_some(reply.text)
     }
 }
@@ -3203,6 +3203,13 @@ impl Tool for ModelTool {
         })
     }
     fn decide(&self, step: &str, memory: &Memory) -> Decision {
+        // The same about a log just shown is answered by rules, not by a model (logs.rs).
+        if is_output_question(step) || crate::logs::asks(step) {
+            let last = memory.last().map(|l| l.command.as_str()).unwrap_or("");
+            if let Some(text) = crate::logs::explain(last, memory.last_output()) {
+                return Decision::Say(text);
+            }
+        }
         // "what does this mean?" after a command ran: a brain that can read output (the GPT)
         // explains it, in words only (add-tiny-gpt). The output never leaves the machine.
         if self.interpreter.can_explain() && is_output_question(step) {
@@ -3231,7 +3238,7 @@ impl Tool for ModelTool {
                 ),
                 // Unsure, or it gave numbers the output does not have: not shown.
                 None => format!(
-                    "I can't explain the output of {} reliably: my reading of it was unsure or gave numbers that are not in it, so I don't show it.",
+                    "I can't explain the output of {} reliably: my reading of it was unsure or named things that are not in it, so I don't show it.",
                     last.command
                 ),
             });

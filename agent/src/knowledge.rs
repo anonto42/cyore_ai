@@ -42,7 +42,21 @@ const WHAT: &[&str] = &[
     "describe ",
     "define ",
     "tell me about ",
+    "about ",
     "how does ",
+];
+
+/// Ways to start a question that change nothing about it.
+const POLITE: &[&str] = &[
+    "can you tell me ",
+    "could you tell me ",
+    "please tell me ",
+    "tell me ",
+    "do you know ",
+    "can you ",
+    "could you ",
+    "please ",
+    "i want to know ",
 ];
 
 /// Questions about how to stop or notice something: "how do I" + one of these + the topic.
@@ -167,16 +181,29 @@ fn asked(step: &str) -> Option<Asked> {
         }
     }
 
+    // "can you tell me what arp cache poisoning is", "do you know what phishing means": the
+    // topic is between the opening and the verb.
+    let low = POLITE
+        .iter()
+        .find_map(|p| low.strip_prefix(p))
+        .unwrap_or(&low);
+    let turned = ["what ", "what a ", "what an "].iter().find_map(|w| {
+        let rest = low.strip_prefix(w)?;
+        [" is", " are", " means", " mean"]
+            .iter()
+            .find_map(|end| rest.strip_suffix(end))
+    });
+    let turned = turned.map(|t| t.trim_start_matches("does ").trim_start_matches("do "));
     let stop = || {
         let rest = HOW.iter().find_map(|h| low.strip_prefix(h))?;
         STOP.iter().find_map(|s| rest.strip_prefix(s))
     };
     let what = WHAT.iter().find_map(|w| low.strip_prefix(w));
-    let topic = match what.or_else(stop) {
+    let topic = match turned.or(what).or_else(stop) {
         // "how does kerberoasting work", "what are phishing attacks"
         Some(rest) => normal(rest.trim_end_matches(" work")),
         // An ID alone; other bare words ("impersonation") are left to the other tools.
-        None if low.contains(|c: char| c.is_ascii_digit()) || low.contains('.') => normal(&low),
+        None if low.contains(|c: char| c.is_ascii_digit()) || low.contains('.') => normal(low),
         None => return None,
     };
     let names = &knowledge().names;
@@ -308,6 +335,17 @@ mod tests {
             ),
             ("what is lateral movement", "TA0008: Lateral Movement"),
             ("A01", "Broken Access Control"),
+            (
+                "can you tell me what arp cache poisoning is?",
+                "ARP Cache Poisoning",
+            ),
+            (
+                "what does privilege escalation mean",
+                "privilege escalation",
+            ),
+            ("tell me about password spraying", "Password Spraying"),
+            ("do you know what a rootkit is", "Rootkit"),
+            ("can you explain sql injection", "What is SQL injection"),
         ] {
             let first = says(step).lines().next().unwrap().to_string();
             assert!(first.contains(title), "{step}: {first}");

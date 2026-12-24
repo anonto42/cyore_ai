@@ -19,6 +19,7 @@ pub mod history;
 pub mod knowledge;
 pub mod library;
 pub mod live;
+pub mod logs;
 pub mod manual;
 pub mod memory;
 pub mod notes;

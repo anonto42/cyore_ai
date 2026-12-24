@@ -1,0 +1,5 @@
+# Logs read by rules (add-log-reading): names, addresses and counts come from the lines.
+tail -n 20 logs/auth.log | y | what does this mean?      => says Look at this first: after 3 failed logins from 203.0.113.7 && says a login as root && says ana logged in
+tail -n 20 logs/auth.log | y | anything suspicious here? => says Look at this first
+cat logs/app.log | y | is there a problem in this log?   => says none of the problems I know && says Other problems are possible
+who am i | y | what does this mean?                      => not problems I know
