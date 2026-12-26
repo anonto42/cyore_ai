@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-23
 
+## improve-manual-coverage (2026-12-26)
+
+- `fdfind` 3 → 26 learned commands, `ffmpeg` 1 → 19 (only those that show something).
+- 71 new requests written before their run: 60 right (85%; the last fresh set was 77%).
+- Tried: Qwen choosing among a tool's learned commands. 1 of 23 right, "none" for nearly all.
+  Left out; do not try again with a model this small.
+- Known gaps: "newest first" (`journalctl -r`), "whole words" (`rg -w`), "raw" (jq), list-seats
+  against show-seat. systemctl is never learned, on purpose (NEVER_LEARN).
+
 ## add-everyday-tools (2026-12-26)
 
 - 29 everyday tools learned from their manuals and used as a person would: 77/106 right, 91 after

@@ -171,7 +171,7 @@ impl SkillStore {
             Closest::One(b.2.clone(), crate::shortcuts::fill(&b.3, &b.4), b.4.clone())
         };
         match best.as_slice() {
-            [] => Closest::None,
+            [] => self.described_as(step).unwrap_or(Closest::None),
             [only] => one(only),
             [first, second, ..] if score(first) != score(second) => one(first),
             [first, ..] => Closest::Several(
@@ -191,6 +191,79 @@ impl SkillStore {
     pub fn fits_alone(&self, step: &str) -> bool {
         matches!(self.closest(step), Closest::One(..))
             && self.ranked(step).first().is_some_and(|b| b.5 == 0)
+    }
+
+    /// When no phrase fits: the one learned option whose description in the manual says every
+    /// word of the request: "make a table of people.txt with column" is `column -t`, "… create a
+    /// table". (Its phrase says only the option's name, so this was not looked at yet.)
+    fn described_as(&self, step: &str) -> Option<Closest> {
+        let name = self.named_tool(step)?;
+        let card = self.card(&name)?;
+        let tool = self.tools.iter().find(|t| t.name == name)?;
+        let mut forms: Vec<(String, String)> = Vec::new();
+        let mut said: Vec<(String, String)> = Vec::new();
+        for (_, command) in &tool.forms {
+            let mut flags = command.split_whitespace().filter(|w| w.starts_with('-'));
+            let (Some(flag), None) = (flags.next(), flags.next()) else {
+                continue;
+            };
+            let Some(flag) = card
+                .flags
+                .iter()
+                .find(|f| f.names.iter().any(|n| n == flag))
+            else {
+                continue;
+            };
+            if forms.iter().any(|(_, c)| c == command) {
+                continue;
+            }
+            // What the option's name is about must be said too: "list docs with details" is not
+            // eza's `--mounts` ("Show mount details").
+            let asked: Vec<String> = request_words(step).iter().map(|w| synonym(w)).collect();
+            let long = flag.names.iter().find(|n| n.starts_with("--"));
+            if long.is_some_and(|n| {
+                crate::device::content_words(&n.replace('-', " "))
+                    .iter()
+                    .any(|w| !asked.contains(&synonym(w)))
+            }) {
+                continue;
+            }
+            let words = format!(
+                "{} {}",
+                flag.names.join(" ").replace('-', " "),
+                flag.summary
+            );
+            let places: Vec<&str> = command
+                .split_whitespace()
+                .filter(|w| crate::shortcuts::placeholder_word(w).is_some())
+                .collect();
+            let phrase = format!(
+                "{name} {} {}",
+                crate::device::content_words(&words).join(" "),
+                places.join(" ")
+            );
+            said.push((command.clone(), flag.summary.clone()));
+            forms.push((phrase, command.clone()));
+        }
+        let (mut other, _) = SkillStore::load(None, false);
+        other.tools.push(LearnedTool { name, forms });
+        let fits: Vec<Candidate> = other
+            .ranked(step)
+            .into_iter()
+            .filter(|b| b.5 == 0 && other.unused(step, &b.2, &b.4).is_empty())
+            .collect();
+        let [first, rest @ ..] = fits.as_slice() else {
+            return None;
+        };
+        if rest.first().is_some_and(|second| second.0 == first.0) {
+            return None; // two options say it: not clear which
+        }
+        let summary = said.into_iter().find(|(c, _)| *c == first.3)?.1;
+        Some(Closest::One(
+            summary,
+            crate::shortcuts::fill(&first.3, &first.4),
+            first.4.clone(),
+        ))
     }
 
     /// The request's words that a chosen command does nothing with ("get the mail servers of
@@ -1327,6 +1400,7 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("content", &["inside", "contents"]),
     ("directory", &["folder"]),
     ("depth", &["level", "deep"]),
+    ("auth", &["login"]),
 ];
 
 /// A word as the matcher compares it: its stem, read through `SYNONYMS` ("showing" → "list").
@@ -1430,6 +1504,8 @@ const CHANGE_VERBS: &[&str] = &[
     "reset",
     "upload",
     "send",
+    "clean",
+    "clear",
 ];
 
 /// First words after which a learned tool's name names it ("list docker containers").
@@ -2513,6 +2589,41 @@ mod tests {
                 .with_program_names("get the sha1 of names.txt"),
             "get the sha1sum of names.txt"
         );
+    }
+
+    #[test]
+    fn test_described_as() {
+        let skills = learned(&[
+            ("eza", "eza mounts {file}", "eza -M {file}"),
+            ("eza", "eza all {file}", "eza -a {file}"),
+        ]);
+        let flag = |short: &str, long: &str, summary: &str| crate::cards::Flag {
+            names: vec![short.into(), long.into()],
+            value: false,
+            summary: summary.into(),
+        };
+        skills.borrow_mut().cards.push(crate::cards::Card {
+            name: "eza".into(),
+            flags: vec![
+                flag("-M", "--mounts", "Show mount details"),
+                flag("-a", "--all", "Show hidden and dot files."),
+            ],
+            ..Default::default()
+        });
+        let skills = skills.borrow();
+        let Closest::One(why, command, _) = skills.closest("list docs/ with hidden files with eza")
+        else {
+            panic!("no command");
+        };
+        assert_eq!(command, "eza -a docs/");
+        assert_eq!(why, "Show hidden and dot files.");
+        // Nothing about mounts was said, and "deleted" is in no description.
+        for request in [
+            "list docs/ with details with eza",
+            "list deleted files in docs/ with eza",
+        ] {
+            assert_eq!(skills.closest(request), Closest::None, "{request}");
+        }
     }
 
     #[test]

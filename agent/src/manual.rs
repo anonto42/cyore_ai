@@ -454,6 +454,9 @@ fn synopsis_texts(tool: &str, lines: &[&str]) -> Option<Vec<String>> {
     // a blank line. A sentence that starts with the name ("jq can transform JSON …") is not a
     // form: a form has at most 3 plain words outside brackets.
     let start = lines.iter().position(|l| l.trim() == "SYNOPSIS")?;
+    // Debian installs fd as `fdfind` and bat as `batcat`; their manuals keep the short name.
+    let own = documented_name(lines).filter(|n| tool.starts_with(n.as_str()));
+    let named = |w: Option<&str>| w == Some(tool) || (w.is_some() && w == own.as_deref());
     let mut forms: Vec<String> = Vec::new();
     let mut open = false;
     let mut form_indent = 0;
@@ -464,7 +467,7 @@ fn synopsis_texts(tool: &str, lines: &[&str]) -> Option<Vec<String>> {
         let text = line.trim().replace(['\u{2010}', '\u{2212}'], "-");
         if text.is_empty() {
             open = false;
-        } else if text.split_whitespace().next() == Some(tool) {
+        } else if named(text.split_whitespace().next()) {
             forms.push(text);
             open = true;
             form_indent = indent(line);
@@ -788,6 +791,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "reports",
     "search",
     "searches",
+    "find",
+    "finds",
     "count",
     "counts",
     "compare",
@@ -1157,10 +1162,56 @@ fn option_entry(line: &str) -> Option<(Option<String>, Option<String>, bool, Str
     Some((short, long, value, rest))
 }
 
+/// ffmpeg's style: a whole word after one dash (`-codecs`, "Show all codecs known to …"). Only
+/// those with no value whose description says that they show something, each on its own: with
+/// files, such a program may write.
+fn learn_one_dash(lines: &[&str], learned: &mut Learned) {
+    for (i, line) in lines.iter().enumerate() {
+        let name = line.trim();
+        let word = name.strip_prefix('-').unwrap_or("");
+        let one_word = indent(line) == ENTRY_INDENT
+            && word.len() > 2
+            && word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        if !one_word {
+            continue;
+        }
+        let rest: Vec<&str> = lines[i + 1..]
+            .iter()
+            .copied()
+            .take_while(|l| l.trim().is_empty() || indent(l) > ENTRY_INDENT)
+            .collect();
+        let summary = summary_of(&rest, 0);
+        let lower = summary.to_ascii_lowercase();
+        let shows = lower
+            .split_whitespace()
+            .next()
+            .is_some_and(|w| ["show", "shows", "list", "lists"].contains(&w));
+        let risky = about_secrets(word)
+            || word.split('_').any(|p| RISKY_OPTION.contains(&p))
+            || RISKY_SUMMARY.iter().any(|w| lower.contains(w));
+        if !shows || risky || learned.forms.len() >= MAX_FORMS {
+            continue;
+        }
+        learned.card.flags.push(crate::cards::Flag {
+            names: vec![name.to_string()],
+            value: false,
+            summary: summary.clone(),
+        });
+        learned.forms.push(Found {
+            sub: name.to_string(),
+            words: word.replace('_', " "),
+            args: name.to_string(),
+            alias: None,
+            summary,
+        });
+    }
+}
+
 /// Find the options that take no value and offer each as a form (see the top of the file).
 fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
     let mut entries = Vec::new();
     let mut above: Option<String> = None;
+    learn_one_dash(lines, learned);
     for (i, line) in lines.iter().enumerate() {
         let Some((short, long, value, same_line)) = option_entry(line) else {
             continue;
@@ -1262,6 +1313,13 @@ fn own_values(tool: &str, lines: &[&str]) -> std::collections::BTreeMap<String, 
         }
     }
     own
+}
+
+/// The name the NAME line gives the program ("fd - find entries in the filesystem").
+fn documented_name(lines: &[&str]) -> Option<String> {
+    let at = lines.iter().position(|l| l.trim() == "NAME")?;
+    let line = lines[at + 1..].iter().find(|l| !l.trim().is_empty())?;
+    line.split_whitespace().next().map(str::to_string)
 }
 
 /// The words of the NAME line's description ("tree - list contents of directories" → `list`,
@@ -1942,6 +2000,27 @@ CLIENTS AND SESSIONS
        list-sessions [-F format]
                A second mention is ignored.
 ";
+
+    #[test]
+    fn test_one_dash_words_and_a_short_name() {
+        let learned = learn_from(
+            "ffmpeg",
+            "NAME\n       ffmpeg - ffmpeg media converter\n\nOPTIONS\n       -codecs\n           Show all codecs known to libavcodec.\n\n       -y  Overwrite output files without asking.\n\n       -report\n           Dump full command line to a file.\n\n       -sources device\n           Show autodetected sources.\n",
+        );
+        let args: Vec<&str> = learned.forms.iter().map(|f| f.args.as_str()).collect();
+        assert_eq!(args, ["-codecs"]);
+        // Debian's fdfind, whose manual says `fd`; not another program with a short name.
+        let page = "NAME\n       fd - find entries in the filesystem\n\nSYNOPSIS\n       fd [-HI] [pattern] [path...]\n\nDESCRIPTION\n       fd is simple.\n";
+        let forms = |tool: &str| -> Vec<String> {
+            learn_from(tool, page)
+                .forms
+                .iter()
+                .map(|f| f.args.clone())
+                .collect()
+        };
+        assert_eq!(forms("fdfind"), ["{pattern} {file}"]);
+        assert!(forms("other").is_empty());
+    }
 
     #[test]
     fn test_tmux_layout() {

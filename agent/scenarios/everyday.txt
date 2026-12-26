@@ -10,3 +10,5 @@ learn the tmux commands | y | y | start a new tmux session called work | n => ru
 learn the tmux commands | y | y | kill the tmux session work             => not Shell(tmux
 learn the dig commands | y | y | get the mail servers of example.com with dig | n => says does nothing for: mail, server
 learn the diff commands | y | y | compare notes.txt and src/main.rs with diff | y => runs diff notes.txt src/main.rs && says they differ
+learn the column commands | y | y | make a table of notes.txt with column | n => runs column -t notes.txt
+learn the journalctl commands | y | y | clean up the journal with journalctl | n => not Shell(journalctl
