@@ -477,6 +477,10 @@ Every command has a time limit (10 s by default, --timeout) and its output is ca
                     the same, without reading its site
   teach tmux sessions = tmux list-sessions
                     teach a form by hand; a {name} in the phrase is a value you say each time
+  what does rg -i do, which rg option shows line numbers, what is ripgrep
+                    once learned: answered from the manual it read; runs nothing
+  do a fast search with regex for T.DO in src
+                    uses a learned search program (rg), also when you do not name it
   learned           what Cyore has learned; unlearn tmux forgets it
   learn all the commands on this device
                     read what every installed program is for (one command: man -s 1,8 -k .);
@@ -490,7 +494,7 @@ must). A learned program runs only in its learned forms, each confirmed with y: 
 (tmux list sessions), the short name (tmux ls), the command (tmux list-sessions), or your own
 words naming the tool (show my tmux sessions). Shells,
 interpreters, sudo and package managers can never be learned. `make release` trains the router
-on what was learned; Qwen, when installed, uses it as examples from the next start.",
+on what was learned; Qwen, when installed, uses it as examples at once.",
     },
     Topic {
         name: "version",

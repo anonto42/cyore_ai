@@ -1,0 +1,27 @@
+# A tool Cyore does not know, from the first question to using it (add-tool-cards). The package
+# is ripgrep, the program is rg. (Reading its site is answered n: no network in tests.)
+what is ripgrep | n | n                                       => says rg is installed here: i can learn && says man -P cat rg
+what is ripgrep | n | y | y                                   => says rg commands && says recursively search the current directory
+use ripgrep to find TODO in src | n                           => says man -P cat rg
+# Learned: what it is and what its options do, from its manual.
+learn ripgrep | n | y | y | what is ripgrep                   => says ripgrep (rg) recursively searches
+learn ripgrep | n | y | y | what does rg -i do                => says --ignore-case && not run this? (y/n, ? explains)   ⎿  src
+learn ripgrep | n | y | y | what does ripgrep -g do           => says --glob <value>
+learn ripgrep | n | y | y | explain rg -c TODO src            => says --count && says todo: a value
+learn ripgrep | n | y | y | which rg option shows line numbers => says --line-number
+learn ripgrep | n | y | y | how do i count matches with ripgrep => says --count
+# Using it in your own words, named or not.
+learn ripgrep | n | y | y | do a fast search with regex for T.DO in src | n => runs rg T.DO src
+learn ripgrep | n | y | y | fast regex search for TODO | n    => runs rg TODO .
+learn ripgrep | n | y | y | search TODO in src fast with ripgrep | n => runs rg TODO src
+learn ripgrep | n | y | y | quickly find TODO in this folder ignoring case | n => runs rg -i TODO .
+learn ripgrep | n | y | y | search for TODO in src | n        => not Shell(rg
+learn ripgrep | n | y | y | do a fast search for TODO in src | y => ran TODO: more
+# Options with their own usage line take only what that line says.
+learn ripgrep | n | y | y | rg --type-list | n                => runs rg --type-list
+learn ripgrep | n | y | y | rg --files src | y                => ran src/main.rs
+learn ripgrep | n | y | y | rg --pre cat TODO src             => not run this? (y/n, ? explains)   ⎿  src && says not one of the rg commands i learned
+learn ripgrep | n | y | y | rg src | n                        => not Shell(rg src)
+learn ripgrep | n | y | y | search hidden files for TODO with rg | n => runs rg --hidden TODO .
+learn ripgrep | n | y | y | what is the difference between -l and -c in rg => says --files-with-matches && says --count
+learn ripgrep | n | y | y | quickly search for "TODO: more" in src | n => not Shell(rg

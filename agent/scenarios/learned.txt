@@ -31,7 +31,7 @@ learn curl | n | y | y | download https://example.com with curl | n       => run
 learn curl | n | y | y | show the headers of https://example.com with curl | n => runs curl -i https://example.com
 learn seq | n | y | y | count from 1 to 10 with seq | n                   => runs seq 1 10
 learn base64 | n | y | y | encode notes.txt with base64 | n               => runs base64 notes.txt
-learn rg | n | y | y | search for todo with ripgrep | n                    => runs rg todo
+learn rg | n | y | y | search for todo with ripgrep | n                    => runs rg todo .
 learn xz | n | y | y                                                     => not → xz {file}
 learn wget | n | y | y                                                   => says learned 2 wget commands
 # Other manual pages (add-command-pages): one more y, for the pages.

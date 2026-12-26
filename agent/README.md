@@ -710,6 +710,22 @@ cyore> open project web                        → both steps for `web`, each y
 - `send-keys` is never learned by itself (it types into a shell: "send" is risky); teach it by
   hand if you want it.
 
+## From "what is ripgrep" to using it (add-tool-cards)
+
+```
+cyore> what is ripgrep                    reads its site (y), then its manual (y), learns (y)
+cyore> what does rg -i do                 -i, --ignore-case: … (from the manual; runs nothing)
+cyore> which rg option shows line numbers
+cyore> do a fast search with regex for T.DO in src
+  `rg T.DO src`  … y …
+```
+
+- A package name is read as its program (`ripgrep` installs `rg`; Debian and Ubuntu packages).
+- What the manual says about the tool and each option is kept in `tools.json` next to
+  `skills.txt`, also for options Cyore never runs. It is text to show: only learned forms run.
+- A request for a fast or regular-expression search uses a learned program that searches files,
+  named or not. "search for TODO in src" stays with `grep`.
+
 ## Using learned tools in your own words (improve-learned-tool-use, add-value-learning, add-command-pages, improve-manual-reading, add-reading-modes)
 
 Tried on 31 programs with 71 everyday requests (2026-12-18), commands proposed went from 12

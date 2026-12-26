@@ -652,7 +652,7 @@ mod tests {
         let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
         let brain = Routed::new(
             Router::load(None, DEFAULT_THRESHOLD).unwrap(),
-            Qwen::new(Default::default(), String::new()),
+            Qwen::new(Default::default(), None),
             DEFAULT_THRESHOLD,
         );
         assert!(brain.fallback.installed(), "run `cyore model install`");
@@ -790,7 +790,7 @@ mod tests {
         );
         let text = std::fs::read_to_string(path).expect("run `make commands-data`");
         let router = Router::load(None, DEFAULT_THRESHOLD).unwrap();
-        let qwen = Qwen::new(Default::default(), String::new());
+        let qwen = Qwen::new(Default::default(), None);
         assert!(qwen.installed(), "run `cyore model install`");
         let brain = Routed::new(router, qwen, DEFAULT_THRESHOLD);
         // right, wrong, a command for an unsupported request; router alone, then the pair

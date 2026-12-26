@@ -337,11 +337,7 @@ fn main() -> ExitCode {
         }
     };
     let skills_file = options.skills.clone().or_else(default_skills_file);
-    let skills = skills_file
-        .as_ref()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .unwrap_or_default();
-    let qwen = Qwen::new(qwen::server::Server::default(), skills);
+    let qwen = Qwen::new(qwen::server::Server::default(), skills_file.clone());
     let interpreter = Box::new(Routed::new(router, qwen, options.threshold));
     let runner = ProcessRunner::default();
     let settings = Settings {

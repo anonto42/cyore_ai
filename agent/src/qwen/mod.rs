@@ -22,7 +22,9 @@ pub mod install;
 pub mod server;
 pub mod sha256;
 
-use std::sync::OnceLock;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 
@@ -59,18 +61,19 @@ pub const NOT_INSTALLED: &str = "the language model (Qwen) is not installed: cyo
 
 pub struct Qwen {
     server: Server,
-    /// Text of the learned tools file, whose forms become examples too.
-    skills: String,
-    /// Made on first use: a typed command should not wait for it.
-    index: OnceLock<Index>,
+    /// The learned tools file, whose forms become examples too.
+    skills: Option<PathBuf>,
+    /// The examples and the learned tools they were made with. Made on first use (a typed
+    /// command should not wait for it), and again when a tool was learned since.
+    index: RefCell<Option<(String, Rc<Index>)>>,
 }
 
 impl Qwen {
-    pub fn new(server: Server, skills: String) -> Self {
+    pub fn new(server: Server, skills: Option<PathBuf>) -> Self {
         Qwen {
             server,
             skills,
-            index: OnceLock::new(),
+            index: RefCell::new(None),
         }
     }
 
@@ -100,8 +103,21 @@ impl Qwen {
         }
     }
 
-    fn index(&self) -> &Index {
-        self.index.get_or_init(|| Index::new(&self.skills))
+    fn index(&self) -> Rc<Index> {
+        let skills = self
+            .skills
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .unwrap_or_default();
+        let mut kept = self.index.borrow_mut();
+        match &*kept {
+            Some((with, index)) if *with == skills => index.clone(),
+            _ => {
+                let index = Rc::new(Index::new(&skills));
+                *kept = Some((skills, index.clone()));
+                index
+            }
+        }
     }
 
     /// Ask for a command, choosing among `shown` only.

@@ -35,7 +35,12 @@ pub struct SkillStore {
     file: Option<PathBuf>,
     /// False in dry-run mode: learned for the session, never written.
     save: bool,
+    /// What was read about each tool (cards.rs), in `tools.json` next to `file`.
+    cards: Vec<crate::cards::Card>,
 }
+
+/// The tool cards, next to skills.txt.
+const CARDS_FILE: &str = "tools.json";
 
 pub type SharedSkills = Rc<RefCell<SkillStore>>;
 
@@ -47,11 +52,42 @@ impl SkillStore {
             .and_then(|f| fs::read_to_string(f).ok())
             .unwrap_or_default();
         let (tools, warnings) = parse(&text);
-        (SkillStore { tools, file, save }, warnings)
+        let cards = file
+            .as_ref()
+            .map(|f| crate::cards::load(&f.with_file_name(CARDS_FILE)))
+            .unwrap_or_default();
+        let store = SkillStore {
+            tools,
+            file,
+            save,
+            cards,
+        };
+        (store, warnings)
     }
 
     pub fn tools(&self) -> &[LearnedTool] {
         &self.tools
+    }
+
+    /// What was read about learned tool `name`.
+    pub fn card(&self, name: &str) -> Option<&crate::cards::Card> {
+        self.cards
+            .iter()
+            .find(|c| c.name == name && self.is_learning(name))
+    }
+
+    /// Keep what was read about a tool, in place of an earlier card.
+    pub fn keep_card(&mut self, card: crate::cards::Card) -> Result<(), String> {
+        self.cards.retain(|c| c.name != card.name);
+        self.cards.push(card);
+        self.save_cards()
+    }
+
+    fn save_cards(&self) -> Result<(), String> {
+        match (&self.file, self.save) {
+            (Some(file), true) => crate::cards::save(&file.with_file_name(CARDS_FILE), &self.cards),
+            _ => Ok(()),
+        }
     }
 
     pub fn is_learning(&self, name: &str) -> bool {
@@ -359,12 +395,12 @@ impl SkillStore {
     /// program: "search for hello with ripgrep" → "search for hello with rg" (the ripgrep
     /// package installs `rg`). Words that are learned programs themselves are kept.
     pub fn with_program_names(&self, step: &str) -> String {
-        if self.tools.is_empty() {
-            return step.to_string();
-        }
         let root = std::path::Path::new("/");
-        step.split(' ')
-            .map(|word| {
+        let words: Vec<&str> = step.split(' ').collect();
+        words
+            .iter()
+            .enumerate()
+            .map(|(i, &word)| {
                 let bare = word.trim_end_matches([',', '.', '?', '!']);
                 let plain = bare.len() >= 3
                     && bare.chars().all(|c| c.is_ascii_lowercase() || c == '-')
@@ -372,9 +408,22 @@ impl SkillStore {
                 if !plain {
                     return word.to_string();
                 }
+                // Not learned yet: only where a request names a program ("what is ripgrep",
+                // "learn ripgrep", "use ripgrep to …"), as a package may be named like any
+                // word.
+                let named = i > 0
+                    && [
+                        "is", "about", "learn", "use", "using", "with", "via", "know", "the",
+                        "tool", "program", "teach", "me",
+                    ]
+                    .contains(&words[i - 1].to_ascii_lowercase().as_str())
+                    && installed_at(bare).is_none();
                 let learned: Vec<String> = crate::device::package_programs(bare, root)
                     .into_iter()
-                    .filter(|p| self.tools.iter().any(|t| t.name == *p))
+                    .filter(|p| {
+                        self.tools.iter().any(|t| t.name == *p)
+                            || (named && not_learnable(p).is_none() && installed_at(p).is_some())
+                    })
                     .collect();
                 match learned.as_slice() {
                     [program] => word.replacen(bare, program, 1),
@@ -417,6 +466,189 @@ impl SkillStore {
             })
             .map(|pair| &pair[1]);
         first.or(after).cloned().or_else(|| self.source_tool(step))
+    }
+
+    /// A search in the usual words ("do a fast search with regex for T.DO in src", "find TODO in
+    /// src with rg") for a learned program that searches files for a pattern: which form, its
+    /// command and values. The program must be named, or the request must ask for speed or a
+    /// regular expression, which Cyore's own `grep` commands do not offer; "search for TODO in
+    /// src" stays theirs. Read by its shape, as a pattern may look like a file (`T.DO`).
+    pub fn pattern_search(
+        &self,
+        step: &str,
+    ) -> Option<(String, String, String, BTreeMap<String, String>)> {
+        const VERBS: &[&str] = &["search", "find", "look", "grep", "searching"];
+        const FAST: &[&str] = &[
+            "fast",
+            "faster",
+            "fastest",
+            "quick",
+            "quickly",
+            "regex",
+            "regexp",
+            "regexes",
+            "regular",
+            "expression",
+            "expressions",
+        ];
+        const SMALL: &[&str] = &[
+            "a", "all", "an", "and", "can", "could", "do", "for", "i", "in", "it", "just", "make",
+            "me", "my", "of", "please", "run", "the", "to", "use", "using", "via", "want", "with",
+            "you",
+        ];
+        if crate::device::asks_about(step) {
+            return None;
+        }
+        let quoted = crate::quoting::extract(step).ok()?;
+        let words: Vec<&str> = quoted
+            .text
+            .split_whitespace()
+            .map(|w| w.trim_end_matches([',', '?', '!']))
+            .collect();
+        let is = |w: &str, list: &[&str]| list.contains(&w.to_ascii_lowercase().as_str());
+        if words.iter().any(|w| w.len() > 1 && w.starts_with('-')) {
+            return None;
+        }
+        let named = self.named_tool(step);
+        if named.is_none() && !words.iter().any(|w| is(w, FAST)) {
+            return None;
+        }
+        // The program's own form, and the forms with one more option.
+        let main = |t: &LearnedTool| {
+            let own = format!("{} {{pattern}} {{file}}", t.name);
+            t.forms.iter().find(|(_, c)| *c == own).cloned()
+        };
+        // Several could do it: the one learned last.
+        let (tool, main) = self
+            .tools
+            .iter()
+            .rev()
+            .filter(|t| named.as_ref().is_none_or(|n| *n == t.name))
+            .find_map(|t| Some((t, main(t)?)))?;
+        // "… search … for <pattern> in <place> …", "find <pattern> in <place>".
+        let verb = words.iter().position(|w| is(w, VERBS))?;
+        let start = words[verb..]
+            .iter()
+            .position(|w| is(w, &["for"]))
+            .map_or(verb + 1, |i| verb + i + 1);
+        let within = words[start..]
+            .iter()
+            .rposition(|w| is(w, &["in", "inside", "under", "within"]))
+            .map(|i| start + i);
+        // Where the search's own words end: "… with rg", "… fast", "… ignoring case".
+        let ends = |from: usize| {
+            words[from..]
+                .iter()
+                .position(|w| is(w, FAST) || is(w, &["with", "using", "via", "ignoring", "please"]))
+                .map_or(words.len(), |i| from + i)
+        };
+        let pattern_end = within.unwrap_or_else(|| ends(start));
+        let mut pattern = &words[start..pattern_end];
+        let edge = |w: &&str| {
+            is(w, FAST)
+                || is(
+                    w,
+                    &[
+                        "the", "word", "text", "pattern", "with", "every", "all", "any", "each",
+                    ],
+                )
+        };
+        while pattern.len() > 1 && edge(&pattern[0]) {
+            pattern = &pattern[1..];
+        }
+        while pattern.len() > 1 && edge(&pattern[pattern.len() - 1]) {
+            pattern = &pattern[..pattern.len() - 1];
+        }
+        let real = |w: &str| {
+            quoted
+                .values
+                .iter()
+                .find(|(stand_in, _)| stand_in == w)
+                .map_or(w.to_string(), |(_, v)| v.clone())
+        };
+        let pattern: String = pattern
+            .iter()
+            .map(|w| real(w))
+            .collect::<Vec<_>>()
+            .join(" ");
+        // A learned command takes one word for each value (safety::matches_form), so a phrase in
+        // quotes is left to Cyore's own search.
+        if pattern.is_empty()
+            || pattern.starts_with('-')
+            || pattern == tool.name
+            || pattern.contains(' ')
+        {
+            return None;
+        }
+        let place_end = within.map_or(pattern_end, |w| ends(w + 1));
+        let place: Vec<&str> = within.map_or(Vec::new(), |w| {
+            words[w + 1..place_end]
+                .iter()
+                .copied()
+                .filter(|w| {
+                    !is(
+                        w,
+                        &[
+                            "the",
+                            "my",
+                            "this",
+                            "folder",
+                            "directory",
+                            "here",
+                            "repo",
+                            "project",
+                            "repository",
+                            "current",
+                            "all",
+                            "file",
+                            "files",
+                        ],
+                    )
+                })
+                .collect()
+        });
+        let file = match place.as_slice() {
+            [] => ".".to_string(),
+            [one] => real(one),
+            _ => return None,
+        };
+        // "in rust files" is a kind of file, not a folder called rust.
+        let kind = words[within.unwrap_or(pattern_end)..place_end]
+            .iter()
+            .any(|w| is(w, &["files"]));
+        if kind && file != "." && !std::path::Path::new(&file).exists() {
+            return None;
+        }
+        // What else is asked: one of the program's options ("ignoring case"), or nothing Cyore
+        // understands, and then this is not the answer.
+        let extra: Vec<String> = words[..start]
+            .iter()
+            .chain(&words[place_end..])
+            .filter(|w| {
+                !is(w, FAST)
+                    && !is(w, SMALL)
+                    && !is(w, VERBS)
+                    && !w.eq_ignore_ascii_case(&tool.name)
+            })
+            .flat_map(|w| crate::device::content_words(w))
+            .map(|w| synonym(&w))
+            .filter(|w| !generic(w)) // "search hidden files": the option is about "hidden"
+            .collect();
+        let (phrase, command) = if extra.is_empty() {
+            main
+        } else {
+            tool.forms
+                .iter()
+                .filter(|(_, c)| c.ends_with(" {pattern} {file}") && c.matches('{').count() == 2)
+                .find(|(phrase, _)| {
+                    let said: Vec<String> = phrase.split_whitespace().map(synonym).collect();
+                    extra.iter().all(|w| said.contains(w))
+                })?
+                .clone()
+        };
+        let values = BTreeMap::from([("pattern".to_string(), pattern), ("file".to_string(), file)]);
+        let filled = crate::shortcuts::fill(&command, &values);
+        Some((tool.name.clone(), phrase, filled, values))
     }
 
     /// The learned tool a question asks for its answer, not about itself: "what is my hostname
@@ -632,6 +864,8 @@ impl SkillStore {
         if self.tools.len() == before {
             return Ok(false);
         }
+        self.cards.retain(|c| c.name != name);
+        self.save_cards()?;
         self.persist().map(|_| true)
     }
 
@@ -852,11 +1086,13 @@ fn request_values(
     // Numbers and web addresses are taken only from words that look like values: "count from 1
     // to 10 with seq" is `seq 1 10`, never `seq count 1 10` (add-value-learning).
     let shaped = names.iter().any(|n| n.starts_with("count") || *n == "url");
+    let given = left.len();
     if left.len() != names.len() || shaped {
         left.retain(|(_, value)| *value);
     }
     // A missing folder is the current one: "show only directories with tree" → `tree -d .`.
-    if names.last() == Some(&"dir") && left.len() + 1 == names.len() {
+    // Not when the request had a word for it that was left out: "show the folders of src".
+    if names.last() == Some(&"dir") && left.len() + 1 == names.len() && left.len() == given {
         left.push((".".to_string(), true));
     }
     (left.len() == names.len() && !names.is_empty()).then(|| {
@@ -925,6 +1161,7 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     // "show what is inside archive.tar" → `tar -t -f` ("list the contents of an archive").
     // (Singular: a phrase's words are made singular before they are compared.)
     ("content", &["inside", "contents"]),
+    ("directory", &["folder"]),
 ];
 
 /// A word as the matcher compares it: its stem, read through `SYNONYMS` ("showing" → "list").
@@ -1428,6 +1665,7 @@ impl Tool for SkillTool {
     fn claims(&self, step: &str) -> bool {
         let skills = self.skills.borrow();
         skills.lookup(step).is_some()
+            || skills.pattern_search(step).is_some()
             || skills.closest(step) != Closest::None
             || skills.unlearned(step).is_some()
     }
@@ -1435,11 +1673,15 @@ impl Tool for SkillTool {
     /// a window in dev" fits several, so it may be split into tasks.
     fn sure(&self, step: &str) -> bool {
         let skills = self.skills.borrow();
-        skills.lookup(step).is_some() || skills.fits_alone(step)
+        skills.lookup(step).is_some()
+            || skills.pattern_search(step).is_some()
+            || skills.fits_alone(step)
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
         let skills = self.skills.borrow();
-        if let Some((tool, phrase, command, slots)) = skills.lookup(step) {
+        if let Some((tool, phrase, command, slots)) =
+            skills.lookup(step).or_else(|| skills.pattern_search(step))
+        {
             return Decision::Propose(Proposal {
                 command,
                 slots,
@@ -1734,6 +1976,55 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(skills.borrow().forms(), ["ssh -G {host}"]);
+    }
+
+    #[test]
+    fn test_pattern_search() {
+        let mut skills = SkillStore::load(None, false).0;
+        skills.start("rg").unwrap();
+        let forms = [
+            (
+                "rg recursively search {pattern} in {file}",
+                "rg {pattern} {file}",
+            ),
+            (
+                "rg ignore case {pattern} in {file}",
+                "rg -i {pattern} {file}",
+            ),
+        ];
+        let forms: Vec<(String, String)> = forms
+            .iter()
+            .map(|(p, c)| (p.to_string(), c.to_string()))
+            .collect();
+        skills.add_forms("rg", &forms).unwrap();
+        let got = |step: &str| {
+            skills
+                .pattern_search(step)
+                .map(|(_, _, command, _)| command)
+        };
+        for (step, want) in [
+            ("do a fast search with regex for T.DO in src", "rg T.DO src"),
+            ("fast regex search for TODO", "rg TODO ."),
+            ("find every TODO in src quickly", "rg TODO src"),
+            ("search files for TODO with rg", "rg TODO ."),
+            ("search for fast in notes.txt with rg", "rg fast notes.txt"),
+            (
+                "quickly find TODO in the src folder ignoring case",
+                "rg -i TODO src",
+            ),
+        ] {
+            assert_eq!(got(step).as_deref(), Some(want), "{step}");
+        }
+        for not in [
+            "search for TODO in src",
+            "how fast is my disk",
+            "fast search for TODO in rust files",
+            "what is a regex search",
+            "find TODO in src with rg sorted by date",
+            "search for \"call bank\" in notes.txt with rg",
+        ] {
+            assert_eq!(got(not), None, "{not}");
+        }
     }
 
     #[test]

@@ -45,6 +45,8 @@ pub struct Learned {
     /// The options left out as risky, by every name (`-O` and `--remote-name`): a form saved
     /// under either name is no longer offered (see `SkillStore::left_out`).
     pub left_flags: Vec<String>,
+    /// What the tool is and every option described, runnable or not (cards.rs).
+    pub card: crate::cards::Card,
 }
 
 /// At most this many forms are offered from one manual, so a huge manual stays reviewable.
@@ -228,7 +230,50 @@ pub fn learn_from(tool: &str, manual: &str) -> Learned {
     learn_options(tool, &lines, &mut learned);
     plain_forms(tool, &lines, &mut learned);
     mode_forms(tool, &lines, &mut learned);
+    learned.card.name = tool.to_string();
+    let name = section(&lines, "NAME");
+    learned.card.purpose = match name.split_once(" - ") {
+        Some((_, purpose)) => purpose.trim().to_string(),
+        None => name,
+    };
+    learned.card.about = first_sentences(&section(&lines, "DESCRIPTION"));
     learned
+}
+
+/// The first paragraph of a section, as one line, with the words `man` broke joined again.
+fn section(lines: &[&str], heading: &str) -> String {
+    let Some(at) = lines.iter().position(|l| l.trim() == heading) else {
+        return String::new();
+    };
+    let mut text = String::new();
+    for line in lines[at + 1..]
+        .iter()
+        .skip_while(|l| l.trim().is_empty())
+        .take_while(|l| !l.trim().is_empty() && l.starts_with(' '))
+    {
+        for word in line.split_whitespace() {
+            if text.ends_with('\u{2010}') {
+                text.pop();
+            } else if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+        }
+    }
+    text.replace(['\u{2010}', '\u{2013}', '\u{2014}', '\u{2212}'], "-")
+}
+
+/// The first two sentences, at most 300 characters.
+fn first_sentences(text: &str) -> String {
+    let end = text
+        .match_indices(". ")
+        .nth(1)
+        .map_or(text.len(), |(i, _)| i + 1);
+    let mut short: String = text[..end].chars().take(300).collect();
+    if short.len() < end {
+        short.push('…');
+    }
+    short
 }
 
 /// A mode's own SYNOPSIS line (tar's `tar -t [-f ARCHIVE] [OPTIONS] [MEMBER...]`) as one
@@ -479,6 +524,14 @@ fn synopsis_forms(tool: &str, lines: &[&str]) -> (Takes, Vec<Vec<&'static str>>)
             .is_some_and(|w| w.starts_with('-') && w.len() > 1)
     });
     for form in &forms {
+        // The same after `[OPTIONS]`: rg's `rg [OPTIONS] -e PATTERN... [PATH...]` gave
+        // `rg {file}`, which searches *for* the file's name. Still read below: awk's
+        // `awk [options] -f progfile` says that it runs code.
+        let mode = form
+            .split_whitespace()
+            .skip(1)
+            .find(|w| !w.to_ascii_lowercase().starts_with("[option"))
+            .is_some_and(|w| w.starts_with('-') && w.len() > 1);
         // Top-level groups: `[-c shell-command]`, `[FILE...]`, `PATTERNS`.
         let mut groups: Vec<String> = Vec::new();
         let mut depth = 0i32;
@@ -557,6 +610,7 @@ fn synopsis_forms(tool: &str, lines: &[&str]) -> (Takes, Vec<Vec<&'static str>>)
         if usable && values.is_empty() && unnamed && !prints_only(lines) {
             usable = false;
         }
+        usable &= !mode;
         if usable && !values.is_empty() && !all.contains(&values) {
             all.push(values.clone());
         }
@@ -1156,7 +1210,33 @@ fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
     } else {
         synopsis_of(tool, lines)
     };
-    offer_options(&takes, entries, learned);
+    offer_options(&takes, &own_values(tool, lines), entries, learned);
+}
+
+/// The options that have a SYNOPSIS line of their own, and the values that line gives them:
+/// rg's `rg [OPTIONS] --files [PATH...]` takes a path and no pattern, `--type-list` nothing
+/// (`rg --files {pattern} {file}` read the pattern as a path).
+fn own_values(tool: &str, lines: &[&str]) -> std::collections::BTreeMap<String, Vec<&'static str>> {
+    let mut own = std::collections::BTreeMap::new();
+    for form in synopsis_texts(tool, lines).unwrap_or_default() {
+        let mut words = form
+            .split_whitespace()
+            .skip(1)
+            .skip_while(|w| w.starts_with('[') && w.to_ascii_lowercase().contains("option"));
+        let Some(flag) = words
+            .next()
+            .filter(|w| w.starts_with("--") && !w.contains(['=', '[', '|']))
+        else {
+            continue;
+        };
+        let values: Option<Vec<&'static str>> = words
+            .map(|w| value_name(w).ok().filter(|v| *v != "count"))
+            .collect();
+        if let Some(values) = values {
+            own.insert(flag.to_string(), values);
+        }
+    }
+    own
 }
 
 /// The words of the NAME line's description ("tree - list contents of directories" → `list`,
@@ -1233,7 +1313,22 @@ fn option_value(line: &str) -> Option<&'static str> {
 }
 
 /// Offer each option as a form (see the top of the file), with the values `takes` names.
-fn offer_options(takes: &Takes, entries: Vec<OptionEntry>, learned: &mut Learned) {
+fn offer_options(
+    takes: &Takes,
+    own: &std::collections::BTreeMap<String, Vec<&'static str>>,
+    entries: Vec<OptionEntry>,
+    learned: &mut Learned,
+) {
+    // Every option described goes on the card, also those never offered below.
+    for (short, long, value, summary, _) in &entries {
+        if !summary.is_empty() {
+            learned.card.flags.push(crate::cards::Flag {
+                names: short.iter().chain(long.iter()).cloned().collect(),
+                value: *value,
+                summary: summary.clone(),
+            });
+        }
+    }
     let mut seen: std::collections::BTreeSet<String> =
         learned.forms.iter().map(|f| f.args.clone()).collect();
     for (short, long, value, summary, value_kind) in entries {
@@ -1249,7 +1344,8 @@ fn offer_options(takes: &Takes, entries: Vec<OptionEntry>, learned: &mut Learned
             _ => continue,
         };
         let flag = short.clone().or_else(|| long.clone()).expect("a name");
-        if summary.is_empty() {
+        // "DEPRECATED. Use --sort instead.": not worth learning.
+        if summary.is_empty() || summary.to_ascii_lowercase().starts_with("deprecated") {
             continue;
         }
         let long_name = long
@@ -1281,6 +1377,13 @@ fn offer_options(takes: &Takes, entries: Vec<OptionEntry>, learned: &mut Learned
         let (words, args) = match (alone, takes) {
             (Some(alone), _) => (alone.to_string(), flag.clone()),
             (None, Takes::Values(values)) => {
+                // Its own SYNOPSIS line, or `--pcre2-version`: not the program's usual values.
+                let version = long.as_deref().is_some_and(|l| l.ends_with("-version"));
+                let values = match long.as_ref().and_then(|l| own.get(l)) {
+                    Some(values) => values,
+                    None if version => &Vec::new(),
+                    None => values,
+                };
                 let risky_name = long_name
                     .as_deref()
                     .is_some_and(|n| n.split('-').any(|p| RISKY_OPTION.contains(&p)));
@@ -1445,7 +1548,14 @@ pub fn learn_from_help(tool: &str, help: &str) -> Learned {
             value_kind,
         ));
     }
-    offer_options(&takes, entries, &mut learned);
+    offer_options(&takes, &Default::default(), entries, &mut learned);
+    learned.card.name = tool.to_string();
+    // What clap prints first: the program's own one-line description.
+    learned.card.purpose = lines
+        .iter()
+        .take_while(|l| !l.trim().to_ascii_lowercase().starts_with("usage:"))
+        .find(|l| l.trim().contains(' ') && !l.trim().starts_with(tool))
+        .map_or_else(|| "from its --help".to_string(), |l| l.trim().to_string());
     learned
 }
 
@@ -1897,7 +2007,7 @@ GIT COMMANDS
         );
         // A bare word is only a candidate: without flags or an alias it is not offered.
         let bare = "       the\n               word in a sentence.\n";
-        assert_eq!(learn_from("tmux", bare), Learned::default());
+        assert_eq!(offered(&learn_from("tmux", bare)), (0, 0));
     }
 
     #[test]
@@ -1922,12 +2032,74 @@ GIT COMMANDS
         }
     }
 
+    /// How many commands a reading offers and leaves out.
+    fn offered(learned: &Learned) -> (usize, usize) {
+        (learned.forms.len(), learned.skipped.len())
+    }
+
+    /// ripgrep's manual, shortened (add-tool-cards).
+    #[test]
+    fn test_own_synopsis_lines_deprecated_and_card() {
+        let manual = "NAME
+       rg  - recursively search the current directory for lines matching a pat\u{2010}
+       tern
+
+SYNOPSIS
+       rg [OPTIONS] PATTERN [PATH...]
+
+       rg [OPTIONS] --files [PATH...]
+
+       rg [OPTIONS] --type-list
+
+DESCRIPTION
+       ripgrep (rg) recursively searches. It is fast. It has options.
+
+OPTIONS
+       -i, --ignore-case
+               Search case insensitively.
+
+       -g GLOB, --glob=GLOB
+               Include or exclude files.
+
+       --files
+               Print each file that would be searched.
+
+       --type-list
+               Show all supported file types.
+
+       --pcre2-version
+               Print the version of PCRE2 in use.
+
+       --sort-files
+               DEPRECATED. Use --sort instead.
+";
+        let learned = learn_from("rg", manual);
+        let args: Vec<&str> = learned.forms.iter().map(|f| f.args.as_str()).collect();
+        for want in [
+            "-i {pattern} {file}",
+            "--files {file}",
+            "--type-list",
+            "--pcre2-version",
+        ] {
+            assert!(args.contains(&want), "{want}: {args:?}");
+        }
+        assert!(!args.iter().any(|a| a.contains("sort-files")), "{args:?}");
+        let card = learned.card;
+        assert!(card.purpose.ends_with("matching a pattern"), "{card:?}");
+        assert_eq!(card.about, "ripgrep (rg) recursively searches. It is fast.");
+        // Every option is described, also one Cyore never runs.
+        assert!(
+            card.flags
+                .iter()
+                .any(|f| f.value && f.names == ["-g", "--glob"])
+        );
+    }
+
     #[test]
     fn test_no_entries() {
-        assert_eq!(
-            learn_from("ls", "NAME\n       ls - list directory contents\n"),
-            Learned::default()
-        );
+        let learned = learn_from("ls", "NAME\n       ls - list directory contents\n");
+        assert_eq!(offered(&learned), (0, 0));
+        assert_eq!(learned.card.purpose, "list directory contents");
     }
 
     /// jq's layout: names end with `:`, the description below.

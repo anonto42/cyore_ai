@@ -7,6 +7,7 @@ pub mod activity;
 pub mod agent;
 pub mod brain;
 pub mod builtin;
+pub mod cards;
 pub mod clipboard;
 pub mod conversation;
 pub mod device;

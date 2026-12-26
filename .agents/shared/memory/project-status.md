@@ -2,6 +2,19 @@
 
 Last updated: 2026-12-23
 
+## add-tool-cards (2026-12-26)
+
+- "what is ripgrep" → learn `rg` → "do a fast search with regex for T.DO in src" → `rg T.DO src`.
+  Package name → program (dpkg), a card per tool (`tools.json`), `SkillStore::pattern_search`.
+- Sweep over 60+ installed tools before and after: only rg's forms changed (7 wrong or deprecated
+  ones gone, 3 right ones new).
+- 30 new requests over 6 tools, written before the run: 19 right, then 23 after general fixes.
+  Known gaps: `jq` has no plain form (its manual does not say it only prints), "showing only file
+  names" → `-l`, values with spaces (one word each: safety rule), a tool used without its name for
+  anything but searching ("shuffle the lines").
+- Lesson: skipping SYNOPSIS lines that start with an option hid awk's `-f progfile` (runs code).
+  Such lines are still read for that, only no form comes from them.
+
 ## add-chat-memory (2026-12-26)
 
 - Follow-ups with a new name: a rule (`FollowUpTool`, looser forms); "it"/"that": replaced by the
@@ -10,6 +23,9 @@ Last updated: 2026-12-23
 - `make chat-eval` (150 held-out follow-ups): giving Qwen the earlier turns to write the command
   got 68 right and 30 wrong commands; the rule gets 149 right, 0 wrong. The rule was adjusted after
   seeing these failures, so 149 is not a blind score. 0 of 503 development requests changed.
+- New conversations in the real program, written before each run: 28/32; after rules for exact
+  phrases, a second set got 20/32, so the rule is now general (one word that names something that
+  exists, among connecting words): third set 24/32, first two 32 and 30.
 - Known gaps: "now logs" (a word requests are made of), "which of them changed today" (the catalog
   command has no folder). Answers in words are not scored, only looked at.
 - Qwen repeated its paragraph, which raised its sureness: it now stops after one. Sureness does not

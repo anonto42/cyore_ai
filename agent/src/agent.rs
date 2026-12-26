@@ -573,6 +573,11 @@ impl<'r> Agent<'r> {
             // "what is phishing", "T1566": the built-in security references, quoted
             // (add-security-knowledge). After the library: the owner's own documents win.
             Box::new(crate::knowledge::KnowledgeTool),
+            // "what does rg -i do": from what was read about a learned tool (cards.rs), before
+            // the tools that would read "tree flag" as a request for the folder tree.
+            Box::new(crate::cards::CardTool {
+                skills: skills.clone(),
+            }),
             Box::new(crate::tools::ShellSyntaxTool),
             // Before the change-files tool: "remove 2 from my todo list" is about the list.
             Box::new(crate::todo::TodoTool { todo: todo.clone() }),
@@ -2471,6 +2476,15 @@ impl<'r> Agent<'r> {
     }
 
     fn decide(&self, step: &str) -> Decision {
+        // A question about a learned tool ("the difference between -l and -c in rg") is answered
+        // from its manual, before a comparison is read as a web search (cards.rs).
+        let named = self.skills.borrow().with_program_names(step);
+        let card = crate::cards::CardTool {
+            skills: self.skills.clone(),
+        };
+        if card.claims(&named) {
+            return card.decide(&named, &self.memory);
+        }
         // "serch …", "learn about X", "compare X and Y": read as meant (research.rs).
         let rewritten = crate::research::rewrite(step, &self.cwd);
         // "… with ripgrep": the learned program its package installs (`rg`).
@@ -3295,6 +3309,7 @@ impl<'r> Agent<'r> {
             skills
                 .start(tool)
                 .and_then(|_| skills.add_forms(tool, &forms))
+                .and_then(|_| skills.keep_card(learned.card.clone()))
         };
         // A listing makes the best first try (`tmux attach` would need a real terminal).
         let example = forms
@@ -3317,6 +3332,8 @@ impl<'r> Agent<'r> {
             Err(e) => format!("Learned {commands} {tool} commands for this session, but {e}."),
         };
         writeln!(out, "{}", style.say(&text))?;
+        // What it is, for whoever asked "what is ripgrep".
+        writeln!(out, "{}", style.say(&learned.card.describe()))?;
         self.forget_left_out(tool, &learned, &forms, input, out)?;
         Ok(forms.len())
     }
