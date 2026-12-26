@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: brain-eval scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import knowledge-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: brain-eval chat-eval scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import knowledge-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -56,6 +56,7 @@ help:
 	@printf '%s\n' '  make release       Dataset → train → int8 → one-file ./target/dist/cyore, models built in'
 	@printf '%s\n' '                     (then once: ./target/dist/cyore model install)'
 	@printf '%s\n' '  make brain-eval     Score the router with Qwen behind it on the development set'
+	@printf '%s\n' '  make chat-eval      Score follow-up questions in a conversation'
 	@printf '%s\n' '  make cross-arm64   Cross-compile a static Linux ARM64 cyore (e.g. Raspberry Pi)'
 	@printf '%s\n' '  make docker-build  Build the container image for CRATE'
 	@printf '%s\n' '  make docker-run    Run the container image for CRATE'
@@ -159,6 +160,10 @@ router-seeds:
 # Needs the installed model (`cyore model install`) and `make commands-data`.
 brain-eval:
 	@$(CARGO) test --release -q -p agent --lib eval_routed -- --ignored --nocapture
+
+# Conversations: follow-ups, and requests that must not be changed by the turn before them.
+chat-eval:
+	@$(CARGO) test --release -q -p agent --lib eval_chat -- --ignored --nocapture
 
 # Router alone, GPT alone and the routed pair, as cyore used them before Qwen (needs both trained).
 router-routed:

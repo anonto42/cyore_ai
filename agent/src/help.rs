@@ -117,7 +117,8 @@ In your own shell: add  eval \"$(cyore --shell-init zsh)\"  to ~/.zshrc (or bash
 Understand before you run: answer ? at \"Run this?\" (or type explain ls -la, or \"what does
   df -h do\") to see what each part of the command does.
 Follow-ups: after a command, \"now the same for docs\" or \"what about src?\" runs it again with the
-  new folder, file or word; \"sort it by size\" (time, name), \"show more\" / \"show fewer\" /
+  new folder, file or word (also \"try docs instead\"); in \"how big is it\", it is the last file or
+  folder; \"why?\" or \"explain that more simply\" is about the last answer; \"sort it by size\" (time, name), \"show more\" / \"show fewer\" /
   \"show 50 lines\", \"only the big ones\", \"with hidden files\", \"reverse it\", \"do it
   recursively\" change its options (Cyore remembers the last command; you still answer y).
 Mistakes: a mistyped program is read as the one it was meant to be (gti status → git status,

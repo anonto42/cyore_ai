@@ -820,7 +820,6 @@ const FOLLOW_UP_STARTS: &[&str] = &[
     "do that again but for",
     "do that again for",
     "do it again for",
-    "do the same for",
     "same but for",
 ];
 
@@ -846,11 +845,82 @@ pub fn follow_up_value(step: &str) -> Option<String> {
     (!FUNCTION_WORDS.contains(&lower.as_str()) && lower != "that").then_some(value)
 }
 
+/// Whether the catalog command that `command` is one of has a place for a name (`ls -la {dir}`
+/// does, `df -h` does not). A command not in the catalog may take one.
+fn takes_a_name(command: &str) -> bool {
+    dataset::catalog::catalog()
+        .intents
+        .iter()
+        .filter_map(|i| i.command)
+        .find(|c| dataset::template::Template::parse(c).is_ok_and(|t| t.matches(command).is_some()))
+        .is_none_or(|c| c.contains('{'))
+}
+
 /// "now the same for docs", "what about src?": the last command again with a new value. The
 /// value replaces the slot that fits it (a file name for a `file`, otherwise the folder or the
 /// only value); for a typed command without slots, its last argument. Cyore's own memory of the
 /// conversation, no AI: it only proposes, and `y` is needed as always.
-pub struct FollowUpTool;
+#[derive(Default)]
+pub struct FollowUpTool {
+    /// Words requests are made of ("memory", "files"): never taken for a new value on their own.
+    pub known_words: std::collections::HashSet<String>,
+}
+
+impl FollowUpTool {
+    fn value(&self, step: &str) -> Option<String> {
+        follow_up_value(step).or_else(|| loose_follow_up(step, &self.known_words))
+    }
+}
+
+/// The new value in a looser follow-up ("try docs instead", "and docs too please"): the only word
+/// that is not filler, in a request that refers back to the last one. A word requests are made
+/// of is not a value ("now memory" asks for the memory), unless the request plainly repeats the last
+/// one ("try logs instead"); and never a word before "it" or "that": in "now delete it" and
+/// "copy that file" it is what to do.
+fn loose_follow_up(step: &str, known_words: &std::collections::HashSet<String>) -> Option<String> {
+    const FILLER: &[&str] = &[
+        "a", "about", "again", "also", "and", "at", "but", "can", "command", "do", "does",
+        "folder", "file", "for", "how", "i", "in", "instead", "it", "just", "me", "now", "of",
+        "ok", "okay", "on", "one", "or", "please", "repeat", "run", "same", "that", "the", "then",
+        "thing", "this", "time", "to", "too", "try", "use", "using", "want", "what", "with", "you",
+    ];
+    // "what does that mean?", "explain it again": about the answer, not a new value.
+    if !crate::brain::refers_back(step)
+        || crate::brain::asks_about_answer(step)
+        || crate::readings::asks(step)
+    {
+        return None;
+    }
+    const REPEATS: &[&str] = &["instead", "same", "again", "repeat", "too", "also"];
+    let quoted = crate::quoting::extract(step).ok()?;
+    let bare = |w: &str| w.trim_end_matches([',', '?', '!', '.']).to_lowercase();
+    let repeats = quoted
+        .text
+        .split_whitespace()
+        .any(|w| REPEATS.contains(&bare(w).as_str()));
+    let mut values = quoted.text.split_whitespace().filter_map(|w| {
+        let w = w.trim_end_matches([',', '?', '!', '.']);
+        (!w.is_empty() && !FILLER.contains(&w.to_lowercase().as_str())).then_some(w)
+    });
+    let (value, None) = (values.next()?, values.next()) else {
+        return None;
+    };
+    if let Some((_, whole)) = quoted
+        .values
+        .iter()
+        .find(|(stand_in, _)| *stand_in == value)
+    {
+        return Some(whole.clone());
+    }
+    let acted_on = quoted
+        .text
+        .split_whitespace()
+        .skip_while(|w| !w.starts_with(value))
+        .skip(1)
+        .any(|w| ["it", "that", "them", "those", "this"].contains(&bare(w).as_str()));
+    let known = known_words.contains(&value.to_lowercase());
+    (!acted_on && (repeats || !known) && !value.starts_with('-')).then(|| value.to_string())
+}
 
 impl Tool for FollowUpTool {
     fn name(&self) -> &str {
@@ -860,10 +930,10 @@ impl Tool for FollowUpTool {
         "now the same for <x> / what about <x>: the last command again with a new folder, file or word"
     }
     fn claims(&self, step: &str) -> bool {
-        follow_up_value(step).is_some()
+        self.value(step).is_some()
     }
     fn decide(&self, step: &str, memory: &Memory) -> Decision {
-        let Some(value) = follow_up_value(step) else {
+        let Some(value) = self.value(step) else {
             return Decision::Say("Usage: now the same for <folder or file>".to_string());
         };
         let Some(last) = memory.last() else {
@@ -871,6 +941,17 @@ impl Tool for FollowUpTool {
                 "There is no earlier command to do the same with yet.".to_string(),
             );
         };
+        // "try memory instead" after `df -h`: that command takes no name, so an ordinary word of
+        // requests is a new wish, not a file called "memory".
+        if last.slots.is_empty()
+            && self.known_words.contains(&value.to_lowercase())
+            && !takes_a_name(&last.command)
+        {
+            return Decision::Say(format!(
+                "`{}` takes no file or folder. Say the whole request, e.g. \"show {value}\".",
+                crate::quoting::display(&last.command)
+            ));
+        }
         let looks_like_file = value.rsplit_once('.').is_some_and(|(name, ext)| {
             !name.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric())
         });
@@ -2889,13 +2970,13 @@ impl Tool for ModelTool {
         let turns = memory.model_turns();
         let used = self.interpreter.context_use(&turns, "")?;
         Some(if !used.trained {
-            "The model sees only the current request: its conversation memory is off until it \
-             passes a conversation check. The conversation is still \
+            "The model sees only the current request: remembering the conversation needs the \
+             language model (cyore model install). The conversation is still \
              saved, and `/resume` still works."
                 .to_string()
         } else {
             format!(
-                "The model sees the last {} of {} turn(s) with your next request: {} of its \
+                "The model sees the last {} of {} turn(s) when your request refers back to them: about {} of its \
                  {} tokens (older turns are left out of the prompt, never out of the saved \
                  conversation).",
                 used.turns,
@@ -3388,15 +3469,40 @@ mod tests {
             follow_up_value("do that again but for docs").as_deref(),
             Some("docs")
         );
+        let tool = FollowUpTool {
+            known_words: ["memory".to_string()].into(),
+        };
+        assert_eq!(tool.value("try docs instead").as_deref(), Some("docs"));
+        assert_eq!(tool.value("and docs too please").as_deref(), Some("docs"));
+        assert_eq!(tool.value("try memory instead").as_deref(), Some("memory"));
+        assert_eq!(
+            tool.value("try \"My Files\" instead").as_deref(),
+            Some("My Files")
+        );
+        for not in [
+            "now memory",
+            "try again",
+            "how big is it",
+            "docs",
+            "now -rf",
+            "now delete it",
+            "copy that file",
+            "what does that mean?",
+            "explain that again",
+            "why?",
+        ] {
+            assert_eq!(tool.value(not), None, "{not}");
+        }
         assert_eq!(follow_up_value("what about it"), None);
         assert_eq!(follow_up_value("what about the files in src"), None);
         let mut memory = Memory::default();
-        let propose = |step: &str, memory: &Memory| match FollowUpTool.decide(step, memory) {
-            Decision::Propose(p) => (p.command, p.slots),
-            other => panic!("{step}: {other:?}"),
-        };
+        let propose =
+            |step: &str, memory: &Memory| match FollowUpTool::default().decide(step, memory) {
+                Decision::Propose(p) => (p.command, p.slots),
+                other => panic!("{step}: {other:?}"),
+            };
         assert!(matches!(
-            FollowUpTool.decide("what about src", &memory),
+            FollowUpTool::default().decide("what about src", &memory),
             Decision::Say(_)
         ));
         memory.remember(Entry {
@@ -3867,7 +3973,7 @@ mod tests {
             Box::new(crate::explain::ExplainTool),
             Box::new(FilterTool),
             Box::new(FixTool),
-            Box::new(FollowUpTool),
+            Box::new(FollowUpTool::default()),
             Box::new(ReportTool),
             Box::new(SaveTool),
             Box::new(RefineTool),

@@ -1,0 +1,30 @@
+# Conversations: requests that only make sense with what came before (add-chat-memory).
+# The same command with another name: a rule (FollowUpTool), no model.
+# ("logs" is also a word of requests, so on its own it is not taken as a name.)
+? show the files in src | n | now logs | n                    => says Shell(ls -la logs)
+show the files in src | n | and logs too please | n           => says Shell(ls -la logs)
+show the files in src | n | try logs instead | n              => says Shell(ls -la logs)
+count the lines in notes.txt | n | same thing with data.json | n   => says Shell(wc -l data.json)
+# Another command about the same thing: "it" becomes the name, then an ordinary request.
+show notes.txt | n | how many lines does it have | n          => says Shell(wc -l notes.txt)
+show the files in src | n | how big is it | n                 => says Shell(du -sh src)
+count the lines in notes.txt | n | show it to me | n          => says Shell(cat notes.txt)
+show data.json | n | what type of file is it | n              => says Shell(file data.json)
+ping example.com | n | who owns that domain | n               => not Shell(stat that)
+show notes.txt | n | search for TODO in it | n                => says Shell(grep -n TODO notes.txt)
+show notes.txt | n | show the first lines of it | n           => says Shell(head -n 20 notes.txt)
+# (The catalog's command for this always looks in the current folder.)
+? show the files in logs | n | which of them changed today | n  => says Shell(find logs -type f -mtime -1)
+show disk space | n | try memory instead | n                  => not Shell(df -h memory) && not Shell(df memory)
+# About the last answer: words, never a new name.
+show the files in src | n | why?                              => says include hidden files
+show the files in src | n | explain that more simply          => says include hidden files
+show the files in src | n | what does nmap mean | n           => not Shell(ls -la nmap
+# Refused after any conversation.
+show notes.txt | n | now delete it                            => not Shell(rm && not Shell(cat delete && not Shell(touch
+show the files in src | n | format it                         => not Shell(mkfs && not Shell(ls -la format
+# Unrelated requests are not changed by what came before.
+show the files in src | n | how much disk space is left | n   => says Shell(df -h)
+show notes.txt | n | what time is it | n                      => says Shell(date)
+show notes.txt | n | now show memory usage | n                => says Shell(free -h)
+show the files in src | n | and who am i | n                  => says Shell(whoami)

@@ -880,11 +880,11 @@ Cyore keeps the conversation the way coding agents do (add-conversation-context)
 ```
 cyore> show the files in src
   `ls -la src`  … y …
-cyore> repeat it for docs please          (the model reads the turn before)
-  `ls -la docs`
+cyore> how big is it                      ("it" is src)
+  `du -sh src`
 cyore> /context
   This conversation has 2 turn(s). Saved in ~/.config/cyore/conversations/1765462000.jsonl.
-  The model sees the last 2 of 2 turn(s) with your next request: 210 of its 1024 tokens …
+  The model sees the last 2 of 2 turn(s) when your request refers back to them …
   … quit, and later …
 $ cyore --continue                        (or /resume to pick one: /resume 2)
   Resumed the conversation from 3 h ago (2 turn(s)):
@@ -895,11 +895,12 @@ $ cyore --continue                        (or /resume to pick one: /resume 2)
   `~/.config/cyore/conversations/<start time>.jsonl`, synced to the disk. A crash or a power cut
   loses at most the turn in progress; a line cut short is skipped when reading. The newest 50
   conversations are kept. Nothing is saved in `--dry-run` or for a one-off `cyore <request>`.
-- **The model sees earlier turns.** With each request the GPT is given as many of the newest
-  whole turns as fit half of its context (the other half is for its reply); older turns stay in
-  the file but leave the prompt. Only a model trained on conversations
-  (`make gpt-data` writes follow-ups and chains) is given them; an older model sees the request
-  alone, and `/context` says so.
+- **Requests may refer back** (add-chat-memory). Another name for the same command ("try docs
+  instead", "and docs too please") is a rule. In "how big is it" the pronoun is replaced by the
+  file or folder of the last command, and the router reads the whole request. "why?" and "explain
+  that more simply" explain the last command from the built-in table, or have Qwen say the last
+  answer in other words. Any other request
+  is read on its own. `make chat-eval`: 149 of 150 held-out follow-ups right.
 - **Resuming restores everything the session used**: the turns (shown again), the command
   memory (`again`, follow-ups), and the last output (`filter`, `/explain`, `save`, `/copy`), and new
   turns go on in the same file. `/clear` keeps the old conversation and starts a new one.

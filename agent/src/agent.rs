@@ -582,7 +582,9 @@ impl<'r> Agent<'r> {
             // "hi there": conversation, never a command.
             Box::new(GreetingTool),
             // "now the same for docs": the last command with a new value (own memory, no AI).
-            Box::new(FollowUpTool),
+            Box::new(FollowUpTool {
+                known_words: known_words.clone(),
+            }),
             // Research and this computer (improve-research-and-basics, research.rs): a web
             // address is read, not searched for; "open 2" reads a search result; the folder
             // structure and installed software use read-only built-ins.
@@ -4102,14 +4104,16 @@ mod tests {
         fn answer_with(&self, text: &str, turns: &[crate::brain::Turn]) -> crate::tools::Answer {
             let listed = turns.iter().any(|t| t.reply == "<|cmd|>ls -la src<|/cmd|>");
             match text {
-                "repeat it for docs please" if listed => crate::tools::Answer::Command(prediction(
-                    "list_files",
-                    0.95,
-                    Some("ls -la docs"),
-                    &[("dir", "docs")],
-                    None,
-                )),
-                "repeat it for docs please" => {
+                "list docs that way as well please" if listed => {
+                    crate::tools::Answer::Command(prediction(
+                        "list_files",
+                        0.95,
+                        Some("ls -la docs"),
+                        &[("dir", "docs")],
+                        None,
+                    ))
+                }
+                "list docs that way as well please" => {
                     crate::tools::Answer::Words("Repeat what? Nothing has run yet.".into())
                 }
                 _ => self.answer(text),
@@ -4149,7 +4153,7 @@ mod tests {
         let out = saved_session(
             &runner,
             &dir,
-            "show the files in src\ny\nrepeat it for docs please\ny\n/context\nquit\n",
+            "show the files in src\ny\nlist docs that way as well please\ny\n/context\nquit\n",
         );
         assert_eq!(*runner.ran.borrow(), ["ls -la src", "ls -la docs"], "{out}");
         assert!(out.contains("This conversation has 2 turn(s)."), "{out}");
@@ -4166,7 +4170,7 @@ mod tests {
         );
         // A new session knows nothing of it...
         let runner = RecordingRunner::default();
-        let out = saved_session(&runner, &dir, "repeat it for docs please\nquit\n");
+        let out = saved_session(&runner, &dir, "list docs that way as well please\nquit\n");
         assert!(out.contains("Repeat what?"), "{out}");
         assert!(runner.ran.borrow().is_empty());
         // ...until it is resumed: shown again, and the model has the earlier turns once more.
@@ -4174,7 +4178,7 @@ mod tests {
         let out = saved_session(
             &runner,
             &dir,
-            "/resume\n/resume 2\nrepeat it for docs please\ny\nagain\ny\nquit\n",
+            "/resume\n/resume 2\nlist docs that way as well please\ny\nagain\ny\nquit\n",
         );
         assert!(out.contains("Saved conversations"), "{out}");
         assert!(

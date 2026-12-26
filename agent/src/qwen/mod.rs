@@ -26,7 +26,7 @@ use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
-use crate::brain::{Prediction, UNKNOWN};
+use crate::brain::{Prediction, Turn, UNKNOWN};
 use crate::tools::{Answer, WORDS_SURENESS};
 use examples::Index;
 use server::Server;
@@ -43,6 +43,13 @@ const COMMAND_SURENESS: f32 = 0.5;
 const COMMAND_PROMPT: &str = "You turn a request into one terminal command. Use the form of the example that means the same, and copy names from the request. If no example fits, reply: unknown. Reply with the command only.";
 
 const WORDS_PROMPT: &str = "You are Cyore, a terminal assistant. Answer the question in at most three short plain sentences. You cannot run, change or delete anything yourself, so never say that you did. If you do not know, say so.";
+
+/// The least sureness for saying the last answer in other words. Lower than `WORDS_SURENESS`: the
+/// facts are in the prompt and on the screen (five tried: 0.43–0.78, all true to the answer).
+const REWORD_SURENESS: f32 = 0.4;
+
+/// Under every answer in words.
+const SMALL_MODEL: &str = "\n(Written by a small language model: it can be wrong.)";
 
 /// Said for a request that is neither a command Cyore has nor a question.
 pub const NOT_A_COMMAND: &str = "That is not something I do as a command: I don't delete or format things, install software or control the computer for you. Ask in other words, or type `help` to see what I can do.";
@@ -83,7 +90,7 @@ impl Qwen {
         if !is_question(text) {
             return Answer::Words(NOT_A_COMMAND.to_string());
         }
-        match self.words(text) {
+        match self.words(text, &[]) {
             Some(words) => Answer::Words(words),
             None => Answer::Command(none(
                 UNKNOWN,
@@ -147,17 +154,29 @@ impl Qwen {
 
     /// An answer in words, shown as it is written. None when the model is unsure of it, was
     /// stopped before writing anything, or failed.
-    pub fn words(&self, text: &str) -> Option<String> {
+    /// `turns` are the earlier exchanges it may refer to.
+    pub fn words(&self, text: &str, turns: &[Turn]) -> Option<String> {
         if !self.installed() {
             return None;
         }
+        let mut messages = vec![json!({"role": "system", "content": WORDS_PROMPT})];
+        for t in turns {
+            let reply = match t.command() {
+                Some(command) => format!("I proposed the command: {command}"),
+                // The start of a long answer says what it was about; all of it would fill the
+                // context.
+                None => t.reply.replace(SMALL_MODEL, "").chars().take(700).collect(),
+            };
+            messages.push(json!({"role": "user", "content": t.request}));
+            messages.push(json!({"role": "assistant", "content": reply}));
+        }
+        messages.push(json!({"role": "user", "content": text}));
         let body = json!({
-            "messages": [
-                {"role": "system", "content": WORDS_PROMPT},
-                {"role": "user", "content": text},
-            ],
+            "messages": messages,
             "temperature": 0,
             "max_tokens": 160,
+            // One paragraph: after it, the model tends to write the same one again.
+            "stop": ["\n\n"],
             "logprobs": true,
             "stream": true,
             "chat_template_kwargs": {"enable_thinking": false},
@@ -177,8 +196,13 @@ impl Qwen {
             })
             .ok()?;
         let said = said.trim();
-        (!said.is_empty() && sureness(&Value::Array(tokens)) >= WORDS_SURENESS)
-            .then(|| format!("{said}\n(Written by a small language model: it can be wrong.)"))
+        let least = if turns.is_empty() {
+            WORDS_SURENESS
+        } else {
+            REWORD_SURENESS
+        };
+        (!said.is_empty() && sureness(&Value::Array(tokens)) >= least)
+            .then(|| format!("{said}{SMALL_MODEL}"))
     }
 }
 

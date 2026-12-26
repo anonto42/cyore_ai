@@ -107,7 +107,7 @@ fn fresh_dir(name: &str) -> PathBuf {
 
 /// The work folder every case starts in: a few files and folders to ask about.
 fn work_dir(root: &Path) -> PathBuf {
-    let work = root.join("work");
+    let work = root.to_path_buf();
     std::fs::create_dir_all(work.join("src")).unwrap();
     std::fs::create_dir_all(work.join("logs")).unwrap();
     std::fs::write(work.join("notes.txt"), "one two\n\nthree\nTODO: four\n").unwrap();
@@ -191,8 +191,10 @@ fn run(case: &Case, n: usize, root: &Path) -> String {
     std::fs::create_dir_all(&config).unwrap();
     let tmux = root.join(format!("tmux-{n}"));
     std::fs::create_dir_all(&tmux).unwrap();
+    // Its own work folder: a case that saves a file must not change what another one lists.
+    let work = work_dir(&root.join(format!("work-{n}")));
     let mut child = Command::new(env!("CARGO_BIN_EXE_cyore"))
-        .current_dir(root.join("work"))
+        .current_dir(&work)
         .env("XDG_CONFIG_HOME", &config)
         // A private tmux server, never the owner's sessions.
         .env("TMUX_TMPDIR", &tmux)
@@ -281,7 +283,6 @@ fn scenarios() {
         cases.extend(parse(&name, &std::fs::read_to_string(file).unwrap()));
     }
     let root = fresh_dir("run");
-    work_dir(&root);
     // Several cases at a time: each has its own configuration and tmux server.
     let threads = std::thread::available_parallelism()
         .map_or(4, |n| n.get())

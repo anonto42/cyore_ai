@@ -2,6 +2,20 @@
 
 Last updated: 2026-12-23
 
+## add-chat-memory (2026-12-26)
+
+- Follow-ups with a new name: a rule (`FollowUpTool`, looser forms); "it"/"that": replaced by the
+  last command's file or folder (`brain.rs`), then an ordinary request; "why?"/"explain that":
+  the explain table for a command, Qwen for an answer in words.
+- `make chat-eval` (150 held-out follow-ups): giving Qwen the earlier turns to write the command
+  got 68 right and 30 wrong commands; the rule gets 149 right, 0 wrong. The rule was adjusted after
+  seeing these failures, so 149 is not a blind score. 0 of 503 development requests changed.
+- Known gaps: "now logs" (a word requests are made of), "which of them changed today" (the catalog
+  command has no folder). Answers in words are not scored, only looked at.
+- Qwen repeated its paragraph, which raised its sureness: it now stops after one. Sureness does not
+  tell true from invented (a made-up battle 0.62, the blue sky 0.58), so 0.65 stays for questions.
+- Scenarios now have a work folder each (one case's saved file changed another's listing).
+
 ## add-pretrained-brain (2026-12-26)
 
 - Qwen3.5-0.8B (Q4_K_M, llama.cpp b13718 as a child process) replaced the tiny GPT behind the router.
@@ -10,8 +24,7 @@ Last updated: 2026-12-23
   4; router then Qwen 94.3% / 2. Lesson: a 120-request sample said 92.5% for Qwen alone and
   full dev said 86%: decide on the full set only.
 - LFM2.5-230M/350M and Granite-4.0-H-350M were clearly worse on the first sample.
-- Gone with the GPT: multi-step plans for one goal. Free-form follow-ups ("do that again but for
-  docs") are not understood; only the rule forms ("now the same for docs", "and for docs") are.
+- Gone with the GPT: multi-step plans for one goal. Follow-ups: see add-chat-memory.
 - Not measured: ARM64 speed, macOS, Windows, the test set.
 
 ## add-output-reading (2026-12-24)
