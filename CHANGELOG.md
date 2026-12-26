@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-26
+
 ### Changed
 - The language model works out of the box: the installers and `cyore upgrade` download it with
   Cyore (about 560 MB, once, checksum checked). `--no-model` leaves it out, and it is not brought
@@ -812,7 +814,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/anonto42/cyore_ai/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/anonto42/cyore_ai/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/anonto42/cyore_ai/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/anonto42/cyore_ai/compare/v0.17.0...v0.18.0
