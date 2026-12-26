@@ -1,0 +1,53 @@
+name: model
+# The real thing on every system: the installer downloads the language model (about 560 MB), and
+# cyore answers a request that its router alone is not sure of (add-model-with-install). Only when
+# something about the model or the installers changes, since the download is large.
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "agent/src/qwen/**"
+      - "install.sh"
+      - "install.ps1"
+      - ".github/workflows/model.yml"
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Rust
+        shell: bash
+        run: rustup toolchain install
+      - name: Build cyore with its router
+        shell: bash
+        run: |
+          cargo run --release --locked -p dataset
+          cargo run --release --locked -p intent -- train-router
+          cargo run --release --locked -p intent -- quantize-router
+          cargo build --release --locked -p agent
+      - name: Install (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh install.sh --binary target/release/cyore --dir "$RUNNER_TEMP/bin" --no-modify-path
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\install.ps1 -Binary target\release\cyore.exe -Dir "$env:RUNNER_TEMP\bin" -NoModifyPath
+      - name: Ask what needs the model
+        shell: bash
+        run: |
+          bin="$RUNNER_TEMP/bin/cyore"
+          "$bin" model status | tee status.txt
+          grep -q "is installed" status.txt
+          mkdir -p docs
+          ask() { echo n | "$bin" "could you tell me the biggest things in docs" 2>&1 | tee "$1"; }
+          ask with.txt
+          CYORE_LLM_DIR="$RUNNER_TEMP/none" ask without.txt
+          # Without the model Cyore asks to rephrase; with it, it knows what is meant.
+          grep -q "not sure what you mean" without.txt
+          ! grep -q "not sure what you mean" with.txt
+          ! grep -qi "error\|could not start\|gave no usable" with.txt
