@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+### Changed
+- The language model works out of the box: the installers and `cyore upgrade` download it with
+  Cyore (about 560 MB, once, checksum checked). `--no-model` leaves it out, and it is not brought
+  back after you removed it or said no. Started without it, Cyore offers it once.
+- Uninstalling removes the language model too.
+
 ## [0.20.0] - 2026-12-26
 
 ### Added

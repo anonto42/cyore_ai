@@ -191,7 +191,10 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      again, then goes through `safety::check` and `y` like any other. When the router is sure a
      request is out of scope, Qwen may answer a question in words, never with a command.
    - `cyore model install` shows source, size and license, downloads only after `y`, and keeps only
-     files whose SHA-256 matches the pinned value.
+     files whose SHA-256 matches the pinned value. The installers (and `cyore upgrade`, which says
+     so before its `y`) run it with `--yes` (add-model-with-install): running them is the yes. They
+     leave it out with `--no-model`, on a computer with under 1.5 GB of memory, and after the
+     owner once said no or removed it. Without the model, the first interactive start asks once.
 
 16. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,

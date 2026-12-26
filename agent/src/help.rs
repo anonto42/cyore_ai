@@ -442,6 +442,7 @@ Cyore uses two models. Both run on this computer's CPU; nothing you type is sent
           chooses among the commands Cyore knows, and answers some questions in words (shown,
           never run; a small model can be wrong). It starts when first needed, uses about
           750 MB of memory, and stops after two idle minutes.
+The installer sets Qwen up; without it, the first start asks once.
 cyore model install   download Qwen once (about 560 MB, checked; asks y)
 cyore model status    is it installed, and where
 cyore model remove    delete it again

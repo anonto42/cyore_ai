@@ -6,6 +6,8 @@
 # -Version / $env:CYORE_VERSION), stop if it is already installed, download the release zip and
 # SHA256SUMS.txt from GitHub Releases, refuse to install on a checksum mismatch, put cyore.exe in
 # %USERPROFILE%\.cyore\bin (no admin), and add that folder to your user PATH once.
+# Then it downloads Cyore's language model (about 560 MB, once, checksum checked) into
+# %LOCALAPPDATA%\cyore; -NoModel or $env:CYORE_NO_MODEL leaves it out. Cyore works without it.
 # Your shortcuts and learned tools are never touched. Run it again (or `cyore upgrade`) to update.
 #
 # With options, download it first:  .\install.ps1 -Version 0.9.0   .\install.ps1 -Uninstall
@@ -16,6 +18,7 @@ param(
     [string]$Binary = "",
     [switch]$Force,
     [switch]$NoModifyPath,
+    [switch]$NoModel,
     [switch]$Uninstall
 )
 
@@ -65,11 +68,27 @@ function Add-ToUserPath {
     Write-Host "Added $Dir to your user PATH. Open a new terminal to use cyore everywhere."
 }
 
+# Versions before 0.21 would read `model install --yes` as a request.
+function Test-KnowsModel {
+    try { return [bool]((& $Exe --help 2>$null) -match 'model install --yes') } catch { return $false }
+}
+
+# The language model, once Cyore itself is in place; cyore pins and checks it. A failure leaves a
+# working Cyore, and the next run continues it.
+function Add-Model {
+    if ($NoModel -or $env:CYORE_NO_MODEL -or -not (Test-KnowsModel)) { return }
+    & $Exe model install --yes
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Cyore works without its language model. To try again: cyore model install"
+    }
+}
+
 # Everything below is one function, so finishing early is a `return`, not an `exit`.
 function Invoke-CyoreInstall {
 # ---- uninstall -------------------------------------------------------------------------------
 
 if ($Uninstall) {
+    if ((Test-Path $Exe) -and (Test-KnowsModel)) { & $Exe model remove --yes }
     foreach ($file in @($Exe, (Join-Path $Dir "cyore.old.exe"))) {
         if (Test-Path $file) { Remove-Item -Force $file }
     }
@@ -100,6 +119,7 @@ try {
         if (-not $Force -and (Get-InstalledVersion) -eq $Version) {
             Write-Host "Cyore $Version is already installed in ${Dir}: up to date."
             Add-ToUserPath
+            Add-Model
             return
         }
         if ($env:PROCESSOR_ARCHITECTURE -notin @("AMD64", "ARM64")) {
@@ -139,6 +159,7 @@ try {
 
     Write-Host "Installed Cyore $Version to $Exe."
     Add-ToUserPath
+    Add-Model
     Write-Host "Run: cyore    (update later with: cyore upgrade)"
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

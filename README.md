@@ -60,6 +60,7 @@ release's `SHA256SUMS.txt`** (it refuses to install on a mismatch), puts `cyore`
 |---|---|
 | Update | `cyore upgrade`, or `update` inside cyore (both ask `y` first), or run the install command again |
 | Check the version | `cyore --version` |
+| Without the language model (about 560 MB) | `curl -fsSL …/install.sh \| sh -s -- --no-model` (Windows: `$env:CYORE_NO_MODEL=1` first) |
 | A specific version | `curl -fsSL …/install.sh \| sh -s -- --version 0.9.0` |
 | Uninstall | `curl -fsSL …/install.sh \| sh -s -- --uninstall` (Windows: download `install.ps1`, run `.\install.ps1 -Uninstall`) |
 | From source | `make install` (builds and installs into `~/.cyore/bin`) |

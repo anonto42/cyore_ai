@@ -45,3 +45,15 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Run tests
         run: cargo test --workspace --locked
+      # install.ps1 with this build, without the model's download (add-model-with-install)
+      - name: Install and uninstall
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          cargo build -p agent --locked
+          $dir = Join-Path $env:RUNNER_TEMP "cyore-bin"
+          .\install.ps1 -Binary target\debug\cyore.exe -Dir $dir -NoModifyPath -NoModel
+          & "$dir\cyore.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "cyore does not run" }
+          .\install.ps1 -Dir $dir -Uninstall
+          if (Test-Path "$dir\cyore.exe") { throw "uninstall left cyore.exe" }
