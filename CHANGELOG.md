@@ -5,7 +5,37 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-26
+
+### Added
+- An optional language model, Qwen3.5-0.8B, for requests the router is not sure of: `cyore model
+  install` downloads it and its engine (checksums pinned, asked first), `cyore model status` and
+  `remove`. It runs on your computer, only while it answers, and stops after two idle minutes.
+  Without it Cyore works with the router alone.
+- Requests that refer to the conversation: "show docs", then "now music", "what is inside it",
+  "no, todo.txt".
+- From "what is ripgrep" to using it: a package name is read as its program (`rg`), Cyore reads its
+  site and its manual, and then answers "what does rg -i do" or "which rg option shows line
+  numbers" from the manual. "Do a fast search with regex for T.DO in src" uses a learned `rg`.
+- Options with a value, from a short list checked by hand: a column with `cut` or `sort`, a kind of
+  DNS record with `dig`, network connections with `lsof`, errors or one service with `journalctl`.
+  Run `learn <tool>` again to get them for a tool learned before.
+
+### Changed
+- The tiny GPT is no longer in `cyore`; the binary is smaller. It stays in the repository as a
+  learning milestone.
+- Learned tools understand many more everyday requests, and say before the `y` which of your words
+  a command does nothing with. `fdfind` and `ffmpeg` can be learned.
+- "Stop", "kill", "disconnect" or "clean up" never propose a learned command that only lists.
+- `diff` finding a difference, or `grep` finding nothing, is an answer, not a failure.
+
+### Fixed
+- Windows: the built-in security knowledge was read with the wrong line endings.
+- `teach` accepts a lone comma (`cut -d , …`) and commands with `{count}` or `{url}`.
+
 ## [0.19.0] - 2026-12-24
+
+Tagged, but never published: a Windows test failed. Its changes are in 0.20.0.
 
 ### Added
 - Security knowledge, offline: "what is phishing", "how do I prevent sql injection", an ID such as
@@ -776,7 +806,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/anonto42/cyore_ai/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/anonto42/cyore_ai/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/anonto42/cyore_ai/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/anonto42/cyore_ai/compare/v0.16.0...v0.17.0

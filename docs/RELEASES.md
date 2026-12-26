@@ -33,7 +33,7 @@ Pushing a tag that matches `v*.*.*` starts `.github/workflows/release.yml`.
 
 ## 2. What the Release Workflow Builds
 
-Each target runs on its own native GitHub runner. The workflow runs the full test suite (without a model, which proves a fresh clone builds), then generates the seeded dataset, trains and quantizes the router (seconds), downloads the published GPT (below), and builds every binary listed in `BINS` (`package:binary:profile`). `cyore` uses the size-optimised `dist` profile and has the int8 model built in. Each archive also contains `README.md` and `LICENSE`:
+Each target runs on its own native GitHub runner. The workflow runs the full test suite (without a model, which proves a fresh clone builds), then generates the seeded dataset, trains and quantizes the router (seconds), and builds every binary listed in `BINS` (`package:binary:profile`). `cyore` uses the size-optimised `dist` profile and has the int8 model built in. Each archive also contains `README.md` and `LICENSE`:
 
 | Target | Runner | Archive |
 |---|---|---|
@@ -48,22 +48,11 @@ A final job collects every archive, adds `install.sh` and `install.ps1` stamped 
 
 `releases/latest/download/install.sh` (and `.ps1`) always serves the newest release's script, which installs its own version. The script checks the archive against `SHA256SUMS.txt` before installing, installs to `~/.cyore/bin` (`--dir`, `CYORE_INSTALL_DIR`), adds the PATH line once (`--no-modify-path`), stops when that version is already installed (`--force`), and has `--version`, `--binary FILE` and `--uninstall`. `cyore upgrade` downloads the latest script, reads its stamped version, and if it is newer asks `y` and runs it for its own folder (`--no-modify-path`); a binary under a cargo `target/` folder is told to update with git instead. `make test-install` (also in CI) runs both against a fake release on disk (`CYORE_RELEASE_URL=file://…`).
 
-### The GPT is trained once, not per release (reuse-gpt-in-releases)
+### The language model is not in a release (add-pretrained-brain)
 
-Training the tiny GPT takes hours, so the release workflow never does it. It embeds the int8 GPT
-trained on the owner's machine and published once:
-
-```bash
-make release        # fine-tunes the GPT when its corpus changed (~35 min), else keeps it
-make gpt-publish    # uploads model-q8.bpk, meta.json, tokenizer.json to a gpt-<date>-<hash>
-                    # pre-release (never "latest") and writes release/gpt-model.txt
-git add release/gpt-model.txt && git commit -m "chore: publish the GPT model"
-```
-
-`release/gpt-model.txt` names that pre-release and the SHA-256 of each file; the workflow
-downloads them and stops if one differs. Without the file the release is router-only. After a
-dataset change, publish a fine-tuned GPT again so it learns the new requests; the router is
-retrained in every release either way. A release takes about 15 minutes.
+`cyore model install` downloads Qwen3.5-0.8B and llama.cpp's engine when the user asks for it. Both
+are pinned by address and SHA-256 in `agent/src/qwen/install.rs`, so a release needs nothing from
+them; before a release, check that the addresses still answer. A release takes about 10 minutes.
 
 To ship a new milestone binary, add a `package:binary:profile` entry to `BINS` at the top of the workflow.
 
@@ -87,6 +76,8 @@ make docker-run CRATE=mnist
 ## 4. Footprint Budget
 
 Stage 4 targets a **5–30 MB** binary that uses **under 100 MB of RAM**. The shipped `cyore` comes in well under it:
+
+v0.20.0 (router only, x86_64, `dist`): **5.33 MiB**; the optional language model is separate.
 
 Measured for v0.13.0 (router + tiny GPT built in):
 
