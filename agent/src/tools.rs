@@ -872,54 +872,65 @@ impl FollowUpTool {
     }
 }
 
-/// The new value in a looser follow-up ("try docs instead", "and docs too please"): the only word
-/// that is not filler, in a request that refers back to the last one. A word requests are made
-/// of is not a value ("now memory" asks for the memory), unless the request plainly repeats the last
-/// one ("try logs instead"); and never a word before "it" or "that": in "now delete it" and
-/// "copy that file" it is what to do.
+/// Is this word surely the name of something: a file name or path by its form, or a file or folder
+/// that is there?
+fn names_something_here(word: &str) -> bool {
+    word.contains(['.', '/']) || std::path::Path::new(word).exists()
+}
+
+/// The new value in a looser follow-up or a correction ("try docs instead", "no, todo.txt", "could
+/// you do that for docs as well"): the only word that is not a connecting one. What it has to be
+/// depends on how plainly the rest refers to the last request:
+/// - the name of a file or folder that is there: any connecting words will do;
+/// - "try logs instead" repeats the last request, so any word will do;
+/// - "now docs", "i meant docs": not a word requests are made of ("now memory" asks for the memory).
+///
+/// Never a word before "it" or "that": in "now delete it" and "copy that file" it is what to do.
 fn loose_follow_up(step: &str, known_words: &std::collections::HashSet<String>) -> Option<String> {
-    const FILLER: &[&str] = &[
-        "a", "about", "again", "also", "and", "at", "but", "can", "command", "do", "does",
-        "folder", "file", "for", "how", "i", "in", "instead", "it", "just", "me", "now", "of",
-        "ok", "okay", "on", "one", "or", "please", "repeat", "run", "same", "that", "the", "then",
-        "thing", "this", "time", "to", "too", "try", "use", "using", "want", "what", "with", "you",
+    const CONNECTING: &[&str] = &[
+        "a", "about", "actually", "again", "alright", "also", "and", "another", "as", "at", "but",
+        "can", "command", "could", "do", "does", "file", "folder", "for", "from", "have", "how",
+        "i", "in", "instead", "it", "just", "mean", "meant", "me", "need", "next", "no", "nope",
+        "not", "now", "of", "oh", "ok", "okay", "on", "one", "oops", "or", "other", "please",
+        "repeat", "run", "said", "same", "so", "sorry", "that", "the", "then", "thing", "this",
+        "time", "to", "too", "try", "use", "using", "wait", "want", "well", "what", "with",
+        "would", "wrong", "you",
     ];
+    const REPEATS: &[&str] = &["instead", "same", "again", "repeat", "too", "also"];
     // "what does that mean?", "explain it again": about the answer, not a new value.
-    if !crate::brain::refers_back(step)
-        || crate::brain::asks_about_answer(step)
-        || crate::readings::asks(step)
-    {
+    if crate::brain::asks_about_answer(step) || crate::readings::asks(step) {
         return None;
     }
-    const REPEATS: &[&str] = &["instead", "same", "again", "repeat", "too", "also"];
     let quoted = crate::quoting::extract(step).ok()?;
-    let bare = |w: &str| w.trim_end_matches([',', '?', '!', '.']).to_lowercase();
-    let repeats = quoted
+    let words: Vec<&str> = quoted
         .text
         .split_whitespace()
-        .any(|w| REPEATS.contains(&bare(w).as_str()));
-    let mut values = quoted.text.split_whitespace().filter_map(|w| {
-        let w = w.trim_end_matches([',', '?', '!', '.']);
-        (!w.is_empty() && !FILLER.contains(&w.to_lowercase().as_str())).then_some(w)
-    });
-    let (value, None) = (values.next()?, values.next()) else {
+        .map(|w| w.trim_end_matches([',', '?', '!', '.']))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let is = |w: &str, list: &[&str]| list.contains(&w.to_lowercase().as_str());
+    let mut values = words.iter().enumerate().filter(|(_, w)| !is(w, CONNECTING));
+    let (Some((at, value)), None) = (values.next(), values.next()) else {
         return None;
     };
-    if let Some((_, whole)) = quoted
+    // "not todo.txt" says what it is not; a name alone is no follow-up.
+    let refused = at > 0 && is(words[at - 1], &["not"]);
+    let acted_on = words[at + 1..]
+        .iter()
+        .any(|w| is(w, &["it", "that", "them", "those", "this"]));
+    if words.len() < 2 || refused || acted_on || value.starts_with('-') {
+        return None;
+    }
+    let whole = quoted
         .values
         .iter()
-        .find(|(stand_in, _)| *stand_in == value)
-    {
-        return Some(whole.clone());
-    }
-    let acted_on = quoted
-        .text
-        .split_whitespace()
-        .skip_while(|w| !w.starts_with(value))
-        .skip(1)
-        .any(|w| ["it", "that", "them", "those", "this"].contains(&bare(w).as_str()));
+        .find(|(stand_in, _)| stand_in == value)
+        .map(|(_, v)| v.clone());
+    let repeats = words.iter().any(|w| is(w, REPEATS));
+    let refers = crate::brain::refers_back(step) || words.iter().any(|w| is(w, &["meant"]));
     let known = known_words.contains(&value.to_lowercase());
-    (!acted_on && (repeats || !known) && !value.starts_with('-')).then(|| value.to_string())
+    (names_something_here(value) || repeats || (refers && (whole.is_some() || !known)))
+        .then(|| whole.unwrap_or_else(|| value.to_string()))
 }
 
 impl Tool for FollowUpTool {
@@ -961,6 +972,9 @@ impl Tool for FollowUpTool {
             Some("file")
         } else if last.slots.contains_key("dir") && !looks_like_file {
             Some("dir")
+        } else if last.slots.contains_key("text") && !names_something_here(&value) {
+            // "now for bread" after a search in a file: another word to search for.
+            Some("text")
         } else if last.slots.len() == 1 {
             last.slots.keys().next().map(String::as_str)
         } else {
@@ -3479,7 +3493,31 @@ mod tests {
             tool.value("try \"My Files\" instead").as_deref(),
             Some("My Files")
         );
+        for (step, value) in [
+            ("no, todo.txt", "todo.txt"),
+            ("no todo.txt", "todo.txt"),
+            ("i meant the music folder", "music"),
+            ("could you do that for src as well", "src"),
+            ("alright, next src", "src"),
+            ("wrong file, i want todo.txt", "todo.txt"),
+            ("no sorry, I meant todo.txt", "todo.txt"),
+            ("not that one, music", "music"),
+            ("ok now do music", "music"),
+        ] {
+            assert_eq!(tool.value(step).as_deref(), Some(value), "{step}");
+        }
         for not in [
+            "no thanks",
+            "no, thanks",
+            "no internet",
+            "not todo.txt",
+            "todo.txt",
+            "no",
+            "sorry",
+            "i meant memory",
+            "i mean it",
+            "actually stop",
+            "nothing",
             "now memory",
             "try again",
             "how big is it",

@@ -73,15 +73,20 @@ pub fn refers_back(text: &str) -> bool {
         .collect();
     // "what time is it", "is it raining": this "it" is nothing said earlier.
     let time = words.contains(&"time") || words.contains(&"day") || words.contains(&"date");
-    words.first().is_some_and(|w| FIRST.contains(w))
+    // "ok now do music": the opening is after the "ok".
+    let first = words
+        .iter()
+        .find(|w| !["ok", "okay", "so", "well", "alright", "then"].contains(w));
+    first.is_some_and(|w| FIRST.contains(w))
         || (!time && words.iter().any(|w| ANYWHERE.contains(w)))
 }
 
 /// Words that stand for the thing spoken of.
-const PRONOUNS: &[&str] = &["it", "that", "them", "those"];
+const PRONOUNS: &[&str] = &["it", "that", "them", "those", "its"];
 
-/// The file or folder (else the only value) a command was about: `wc -l notes.txt` → notes.txt.
-fn subject(command: &str) -> Option<String> {
+/// The file or folder (else the only value) a command was about, and whether it is a folder:
+/// `wc -l notes.txt` → notes.txt.
+fn subject(command: &str) -> Option<(String, bool)> {
     static TEMPLATES: OnceLock<Vec<Template>> = OnceLock::new();
     let templates = TEMPLATES.get_or_init(|| {
         dataset::catalog::catalog()
@@ -98,11 +103,16 @@ fn subject(command: &str) -> Option<String> {
         .or_else(only)
         // A name with spaces is not one word of a request (quoting.rs handles those).
         .filter(|v| !v.contains(crate::safety::ARG_SPACE))
-        .cloned()
+        .map(|v| {
+            (
+                v.clone(),
+                !slots.contains_key("file") && slots.contains_key("dir"),
+            )
+        })
 }
 
 /// `text` with its last pronoun replaced by `subject`; None if it has none.
-fn with_subject(text: &str, subject: &str) -> Option<String> {
+fn with_subject(text: &str, subject: &str, is_folder: bool) -> Option<String> {
     let mut words: Vec<String> = text.split_whitespace().map(String::from).collect();
     let bare = |w: &str| {
         w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -111,8 +121,40 @@ fn with_subject(text: &str, subject: &str) -> Option<String> {
     let i = words
         .iter()
         .rposition(|w| PRONOUNS.contains(&bare(w).as_str()))?;
+    let plain = words.iter().map(|w| bare(w)).collect::<Vec<_>>().join(" ");
+    // "what is inside it", "show me what's in it": written plainly, as the router does not know
+    // whether "what is inside photos" asks about a folder, a file or the world.
+    const LOOKING: &[&str] = &[
+        "and", "are", "can", "files", "i", "is", "look", "me", "now", "ok", "okay", "please",
+        "see", "show", "so", "the", "there", "what", "what's", "whats", "what’s",
+    ];
+    if i > 0
+        && ["in", "inside", "into"].contains(&bare(&words[i - 1]).as_str())
+        && words
+            .iter()
+            .enumerate()
+            .all(|(n, w)| n == i || n == i - 1 || LOOKING.contains(&bare(w).as_str()))
+    {
+        return Some(if is_folder {
+            format!("show the files in {subject}")
+        } else {
+            format!("show {subject}")
+        });
+    }
+    // "what does it say".
+    if !is_folder && ["what does it say", "what does it contain"].contains(&plain.as_str()) {
+        return Some(format!("show {subject}"));
+    }
+    // "what is its size" → "what is the size of src".
+    if bare(&words[i]) == "its" {
+        words.remove(i);
+        words.insert(i, "the".into());
+        words.push("of".into());
+        words.push(subject.to_string());
+        return Some(words.join(" "));
+    }
     // "which of them changed": the ones in the folder.
-    if i > 0 && bare(&words[i - 1]) == "of" && !subject.contains('.') {
+    if i > 0 && bare(&words[i - 1]) == "of" && is_folder {
         words[i - 1] = "in".to_string();
     }
     words[i] = subject.to_string();
@@ -362,7 +404,7 @@ impl<R: Interpreter, F: Fallback> Interpreter for Routed<R, F> {
         // "how big is it" → "how big is src": then it is an ordinary request, which the router
         // reads far better than a small model reads a conversation (measured: add-chat-memory).
         let subject = turns.iter().rev().find_map(|t| subject(t.command()?));
-        match subject.and_then(|s| with_subject(text, &s)) {
+        match subject.and_then(|(s, is_folder)| with_subject(text, &s, is_folder)) {
             Some(whole) => self.answer(&whole),
             None => self.answer(text),
         }
@@ -555,14 +597,27 @@ mod tests {
 
     #[test]
     fn test_subject_and_pronoun() {
-        assert_eq!(subject("wc -l notes.txt").as_deref(), Some("notes.txt"));
-        assert_eq!(subject("grep -rn TODO src").as_deref(), Some("src"));
+        assert_eq!(
+            subject("wc -l notes.txt"),
+            Some(("notes.txt".into(), false))
+        );
+        assert_eq!(subject("grep -rn TODO src"), Some(("src".into(), true)));
         assert_eq!(subject("df -h"), None);
         assert_eq!(
-            with_subject("search for TODO in it?", "a.txt").as_deref(),
+            with_subject("search for TODO in it?", "a.txt", false).as_deref(),
             Some("search for TODO in a.txt")
         );
-        assert_eq!(with_subject("show the files", "a.txt"), None);
+        assert_eq!(with_subject("show the files", "a.txt", false), None);
+        for (text, is_folder, want) in [
+            ("what is inside it", true, "show the files in x"),
+            ("ok show me what's in it", true, "show the files in x"),
+            ("what is in it?", false, "show x"),
+            ("what does it say?", false, "show x"),
+            ("what is its size", true, "what is the size of x"),
+            ("which of them changed", true, "which in x changed"),
+        ] {
+            assert_eq!(with_subject(text, "x", is_folder).as_deref(), Some(want));
+        }
         let mut p = prediction("show_head", 0.9, Some("head -n 20 it"));
         p.slots.insert("file".into(), "it".into());
         assert!(names_a_pronoun(&p));
@@ -571,6 +626,7 @@ mod tests {
     #[test]
     fn test_refers_back() {
         for text in [
+            "ok now do docs",
             "now docs",
             "why?",
             "how big is it",

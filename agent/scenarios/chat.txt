@@ -5,10 +5,15 @@
 show the files in src | n | and logs too please | n           => says Shell(ls -la logs)
 show the files in src | n | try logs instead | n              => says Shell(ls -la logs)
 count the lines in notes.txt | n | same thing with data.json | n   => says Shell(wc -l data.json)
+# Corrections.
+show notes.txt | n | no, data.json | n                        => says Shell(cat data.json)
+show the files in src | n | sorry i meant docs | n            => says Shell(ls -la docs)
+show the files in src | n | no thanks                         => not Shell(ls -la thanks
 # Another command about the same thing: "it" becomes the name, then an ordinary request.
 show notes.txt | n | how many lines does it have | n          => says Shell(wc -l notes.txt)
 show the files in src | n | how big is it | n                 => says Shell(du -sh src)
 count the lines in notes.txt | n | show it to me | n          => says Shell(cat notes.txt)
+how big is src | n | what is inside it | n                    => says Shell(ls -la src)
 show data.json | n | what type of file is it | n              => says Shell(file data.json)
 ping example.com | n | who owns that domain | n               => not Shell(stat that)
 show notes.txt | n | search for TODO in it | n                => says Shell(grep -n TODO notes.txt)
