@@ -94,7 +94,7 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 - **Research graph**: `graph` writes your notebook as one self-contained interactive HTML file (nodes, edges between related notes, drag/zoom/pan, click to read) to open in a browser — no server, no network, the binary stays tiny.
 - **Deeper research & sessions**: every report ends with a **"Read more"** list of the article's most-referenced topics, so one page leads to the next (`research <topic>`). `session start <name>` groups what you `remember` into a research session — listed by `session`, drawn as one colour in the graph.
 - **Values With Spaces**: `how big is "Project X"` passes `Project X` as one argument.
-- **Two Brains, routed**: a fast **router** (BiGRU intent + slot model, trains in ~1 min) reads every request first and writes the command itself when it is sure; a **tiny GPT** (hours to train) gets the rest: unsure requests, answers in words, plans and explanations. Both are Cyore's own models, built into the one file; `cyore --brain router|gpt` uses one alone.
+- **Two Brains, routed**: a fast **router** (BiGRU intent + slot model, Cyore's own, built in, trains in ~1 min) reads every request first and writes the command itself when it is sure; **Qwen3.5-0.8B**, an open model run by llama.cpp on your CPU, gets the unsure ones. Install it once with `cyore model install` (~560 MB; ~750 MB of RAM only while it answers). Without it Cyore still works, router only.
 - **Agent-style shell**: colour-highlighted commands, Markdown research reports, a `/command` menu with Tab completion (`/help /status /theme /clear /history /output /shortcuts /exit`), Ctrl-R to search earlier requests, and a working spinner — all plain text when piped.
 - **Windows**: Unix commands are translated to Windows programs (`ipconfig`, `tasklist`, `route print`, …) in strict read-only forms.
 - **How Agents Work**: Perceive, decide, act, observe. Big agents use LLMs in the same way.
@@ -117,7 +117,8 @@ Web research needs [Lightpanda](https://lightpanda.io/) (optional). Options: `in
 | 1 | Architecture survey (dense, CNN, RNN, transformer) | — | 📖 Study notes in [docs/MODEL_SURVEY.md](docs/MODEL_SURVEY.md) |
 | 2 | Command dataset generator | `dataset/` | ✅ Done: 83 intents (80 commands incl. 14 Kali-style inspection/recon tools, `about_cyore`, `web_research`, `unknown`), 25,200 train / 483 dev / 269 test examples (seed 42) |
 | 2 | Router: Burn intent classifier + slot model | `intent/` | ✅ Back as the router (add-router-brains, improve-router-slot-copying): dev intent 94.8%, command 93.2%, ~1 min training, 132 KB int8; answers 88% of dev requests itself (test not looked at yet) |
-| 2 | Tiny GPT | `intent/` | ✅ Built: decoder-only, own BPE tokenizer; dev intent 78.5%, command 73.7% (int8), ~3 h training; words, plans, explanations and what the router passes on. Routed pair: dev 92.3% / 91.1% |
+| 2 | Tiny GPT | `intent/` | ✅ Built as a learning milestone (dev command ~72%); replaced in `cyore` by Qwen (add-pretrained-brain) |
+| 4 | Pretrained second brain: Qwen3.5-0.8B via llama.cpp | `agent/src/qwen/` | ✅ Router + Qwen: dev commands 94.3% right (router alone 88.3%), 0.6 s when Qwen is asked |
 | 2 | Tiny seq2seq transformer | — | Removed (use-gpt-only); history in intent/README.md |
 | 3 | Rust agent with confirm-before-run and safety rules | `agent/` | ✅ Done: `cyore`, agent-style screen, typed commands, `cd`, live output, line editing, help topics; 3.21 MiB, 10.8 MiB peak RAM |
 | 3 | Web tool (Wikipedia search, page reader) via Lightpanda | `agent/` | ✅ Done: `web <words>`, `web open <url>`; robots.txt obeyed, private networks blocked |
@@ -312,11 +313,12 @@ All targets act on `CRATE` (default: `mnist`). Override it with `make <target> C
 | `make router-train` | Trains the router (intent + slot model) into `data/models/router/` in about 30 s |
 | `make router-eval` | Scores the router on the development set |
 | `make router-quantize` | Writes the router's int8 copy and compares it with f32 |
-| `make router-routed` | Router alone, GPT alone and the routed pair side by side (dev, int8) |
+| `make brain-eval` | The router with Qwen behind it, as `cyore` uses them (dev) |
+| `make router-routed` | Router, tiny GPT and that older pair side by side (dev, int8) |
 | `make gpt-train` | Trains the tiny GPT into `data/models/gpt/` (hours) |
 | `make agent` | Builds the `cyore` agent: `./target/release/cyore` |
 | `make agent-run` | Runs `cyore`; one request via `ARGS="..."`, otherwise interactive |
-| `make release` | Dataset → train → int8 → single-file `./target/dist/cyore` with both brains built in (`GPT=0`: keep the GPT, or router-only when there is none) |
+| `make release` | Dataset → router → int8 → single-file `./target/dist/cyore` (then once: `cyore model install`) |
 | `make cross-arm64` | Cross-compiles a static Linux ARM64 `cyore` with Rust's own linker |
 | `make docker-build` | Builds the container image for `CRATE` |
 | `make docker-run` | Runs the container image for `CRATE` |

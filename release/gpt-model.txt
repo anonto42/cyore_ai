@@ -1,7 +1,0 @@
-# The int8 GPT every cyore release embeds, written by make gpt-publish (reuse-gpt-in-releases).
-# The release workflow downloads these files from the GitHub release named on the tag line
-# and stops if a SHA-256 differs.
-tag gpt-20261218-2c206a5d
-2c206a5d491b0f92df5a69bd199900515b9d4b35b0297fabdf8fa9441205e715  model-q8.bpk
-e79598beabcf60f22c32d6caf7933d296497fd6805b99f33d2d21ea9f49c5e52  meta.json
-143d298a32df84100ec85d3fb940ca7e2cdd5fe7baa8f9dfeacca1ef17343136  tokenizer.json

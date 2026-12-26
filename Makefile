@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: gpt-publish scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import knowledge-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat gpt-release intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: brain-eval scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import knowledge-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -40,7 +40,7 @@ help:
 	@printf '%s\n' '  make router-seeds    Train the router with seeds 1, 2, 42 and print the mean dev scores'
 	@printf '%s\n' '  make router-routed   Score router, GPT and the routed pair side by side (dev, int8)'
 	@printf '%s\n' '  make gpt-data        Write the GPT corpus (chat transcripts) into data/gpt/'
-	@printf '%s\n' '  make gpt-train       Train the tiny GPT, for words, plans and unsure requests (hours on a laptop CPU)'
+	@printf '%s\n' '  make gpt-train       Train the tiny GPT, a learning milestone cyore no longer uses (hours)'
 	@printf '%s\n' '  make gpt-resume      Continue a stopped GPT training from its last finished epoch'
 	@printf '%s\n' '  make gpt-eval        Score the GPT on the development set (commands, perplexity, explanations)'
 	@printf '%s\n' '  make gpt-quantize    Write the int8 copy of the GPT and compare it with f32'
@@ -54,11 +54,8 @@ help:
 	@printf '%s\n' '  make agent         Build the cyore agent (release): ./target/release/cyore'
 	@printf '%s\n' '  make agent-run     Run cyore; one request via ARGS="show me the files", else interactive'
 	@printf '%s\n' '  make release       Dataset → train → int8 → one-file ./target/dist/cyore, models built in'
-	@printf '%s\n' '                     (the router is always retrained: seconds; the GPT is fine-tuned when'
-	@printf '%s\n' '                     its corpus changed, e.g. after teach; GPT=1 trains it from scratch,'
-	@printf '%s\n' '                     GPT=0 keeps it, or builds router-only when there is none)'
-	@printf '%s\n' '  make gpt-publish   Upload the local int8 GPT for releases to embed (GitHub pre-release,'
-	@printf '%s\n' '                     not latest) and write release/gpt-model.txt: commit that file'
+	@printf '%s\n' '                     (then once: ./target/dist/cyore model install)'
+	@printf '%s\n' '  make brain-eval     Score the router with Qwen behind it on the development set'
 	@printf '%s\n' '  make cross-arm64   Cross-compile a static Linux ARM64 cyore (e.g. Raspberry Pi)'
 	@printf '%s\n' '  make docker-build  Build the container image for CRATE'
 	@printf '%s\n' '  make docker-run    Run the container image for CRATE'
@@ -133,7 +130,7 @@ test-install:
 	@$(CARGO) build --release -q -p agent
 	@CYORE_BIN=target/release/cyore sh scripts/test-install.sh
 
-# Build the one-file cyore with the GPT already in data/models/gpt and install it like a release
+# Build the one-file cyore with the router already in data/models/router and install it like a release
 # would (~/.cyore/bin, PATH line). To retrain first: make release && make install.
 install:
 	@$(CARGO) build --profile dist -q -p agent
@@ -158,7 +155,12 @@ router-quantize:
 router-seeds:
 	@sh scripts/router-seeds.sh $(SEEDS)
 
-# Router alone, GPT alone and the routed pair, as cyore uses them (needs both trained).
+# The pair cyore uses: the router, then Qwen for what the router is unsure of (add-pretrained-brain).
+# Needs the installed model (`cyore model install`) and `make commands-data`.
+brain-eval:
+	@$(CARGO) test --release -q -p agent --lib eval_routed -- --ignored --nocapture
+
+# Router alone, GPT alone and the routed pair, as cyore used them before Qwen (needs both trained).
 router-routed:
 	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- eval-routed --q8 $(ARGS)
 
@@ -206,53 +208,6 @@ gpt-quantize:
 gpt-chat:
 	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- chat-gpt $(ARGS)
 
-# `make release` trains the GPT only when its corpus changed since the last training (the
-# corpus's checksum is kept next to the model), e.g. after you taught Cyore a tool (`learn`,
-# `teach`). With a GPT already there it is fine-tuned (--from: minutes, it keeps what it knew);
-# without one it is trained from scratch (hours). GPT=1 always trains from scratch, GPT=0 never
-# trains.
-GPT ?= auto
-GPT_DIR := data/models/gpt
-GPT_STAMP := $(GPT_DIR)/corpus.cksum
-GPT_TRAIN := $(CARGO) run --release -q -p intent $(GPT_FEATURES) -- train-gpt
-GPT_QUANTIZE := $(CARGO) run --release -q -p intent $(GPT_FEATURES) -- quantize-gpt
-# (No $(MAKE) in the recipe below: make runs such lines even for `make -n`, which would train.)
-gpt-release: gpt-data
-	@if [ "$(GPT)" = 0 ]; then \
-		printf '%s\n' 'GPT=0: keeping $(GPT_DIR).'; \
-	elif [ "$(GPT)" = 1 ] || [ ! -f $(GPT_DIR)/model.bpk ]; then \
-		$(GPT_TRAIN) && $(GPT_QUANTIZE) && \
-		cksum data/gpt/train.txt data/gpt/dev.txt > $(GPT_STAMP); \
-	elif ! cksum data/gpt/train.txt data/gpt/dev.txt | cmp -s - $(GPT_STAMP); then \
-		$(GPT_TRAIN) --from $(GPT_DIR) && $(GPT_QUANTIZE) && \
-		cksum data/gpt/train.txt data/gpt/dev.txt > $(GPT_STAMP); \
-	elif [ ! -f $(GPT_DIR)/model-q8.bpk ]; then \
-		$(GPT_QUANTIZE); \
-	else \
-		printf '%s\n' 'GPT: its corpus is unchanged, keeping $(GPT_DIR) (GPT=1 retrains it).'; \
-	fi
-
-# Releases do not train the GPT (hours): they embed the one trained here, uploaded once to its own
-# GitHub pre-release (never "latest", so releases/latest stays the newest cyore) and pinned with
-# SHA-256 sums in release/gpt-model.txt, which the release workflow checks (reuse-gpt-in-releases).
-GPT_FILES := model-q8.bpk meta.json tokenizer.json
-gpt-publish:
-	@cd $(GPT_DIR) && for f in $(GPT_FILES); do test -f $$f || { printf '%s\n' "Missing $(GPT_DIR)/$$f: run make release first"; exit 1; }; done
-	@set -e; hash=$$(cd $(GPT_DIR) && sha256sum model-q8.bpk | cut -c1-8); \
-	tag="gpt-$$(date -u +%Y%m%d)-$$hash"; \
-	gh release view "$$tag" > /dev/null 2>&1 || gh release create "$$tag" --target main --prerelease --latest=false \
-		--title "GPT model $$tag" \
-		--notes "The int8 tiny GPT that cyore releases embed (pinned in release/gpt-model.txt). Not a cyore release." \
-		$(addprefix $(GPT_DIR)/,$(GPT_FILES)); \
-	mkdir -p release; \
-	{ printf '%s\n' '# The int8 GPT every cyore release embeds, written by make gpt-publish (reuse-gpt-in-releases).' \
-		'# The release workflow downloads these files from the GitHub release named on the tag line' \
-		'# and stops if a SHA-256 differs.'; \
-	  printf 'tag %s\n' "$$tag"; \
-	  (cd $(GPT_DIR) && sha256sum $(GPT_FILES)); } > release/gpt-model.txt; \
-	cat release/gpt-model.txt; \
-	printf '%s\n' 'Commit release/gpt-model.txt: the next release embeds this GPT.'
-
 # Asks for requests one at a time and appends checked lines to dataset/human_test.txt.
 human-add:
 	@$(CARGO) run --release -q -p dataset --bin human-add
@@ -269,12 +224,12 @@ agent:
 agent-run:
 	@$(CARGO) run --release -q -p agent -- $(ARGS)
 
-# Stage 4: everything from scratch into one file. The build script embeds the int8 router and GPT.
-# commands-data first: both models learn from the command dataset (and your learned tools).
+# Stage 4: everything from scratch into one file. The build script embeds the int8 router;
+# the language model is installed separately (`cyore model install`).
+# commands-data first: the router learns from the command dataset (and your learned tools).
 release: commands-data
 	@$(CARGO) run --release -q -p intent -- train-router
 	@$(CARGO) run --release -q -p intent -- quantize-router
-	@$(MAKE) --no-print-directory gpt-release
 	@$(CARGO) build --profile dist -p agent
 	@printf 'Single-file binary: ./target/dist/cyore (%s bytes)\n' "$$(wc -c < target/dist/cyore)"
 	@./target/dist/cyore --help | tail -n 1

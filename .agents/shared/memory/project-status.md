@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-23
 
+## add-pretrained-brain (2026-12-26)
+
+- Qwen3.5-0.8B (Q4_K_M, llama.cpp b13718 as a child process) replaced the tiny GPT behind the router.
+  Nearest catalog examples + the router's guesses + a grammar; no fine-tuning.
+- Dev (470 commands, 33 to refuse): router alone 88.3% / 1 wrongly answered refusal; Qwen alone 85.5% /
+  4; router then Qwen 94.3% / 2. Lesson: a 120-request sample said 92.5% for Qwen alone and
+  full dev said 86%: decide on the full set only.
+- LFM2.5-230M/350M and Granite-4.0-H-350M were clearly worse on the first sample.
+- Gone with the GPT: multi-step plans for one goal. Free-form follow-ups ("do that again but for
+  docs") are not understood; only the rule forms ("now the same for docs", "and for docs") are.
+- Not measured: ARM64 speed, macOS, Windows, the test set.
+
 ## add-output-reading (2026-12-24)
 
 - "What does this mean?" is answered by rules only (`agent/src/readings.rs`, 15 programs, plus

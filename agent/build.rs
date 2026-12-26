@@ -1,15 +1,12 @@
-// Stage 4: embed Cyore's int8 brains in the `cyore` binary when they have been trained: the
-// router (add-router-brains) and the GPT. Each is optional.
+// Stage 4: embed Cyore's int8 router in the `cyore` binary when it has been trained.
 //
 // `include_bytes!` refuses to compile if its file is missing, so this script always writes every
-// file into OUT_DIR: copies of the model files if all of a brain's files exist, or empty
+// file into OUT_DIR: copies of the model files if both exist, or empty
 // placeholders otherwise. `src/embedded.rs` treats empty as "not embedded", and `cyore` then
 // loads that brain from disk (or goes without it). A fresh clone therefore builds without models.
 //
 // Router: `model-q8.bpk` + `meta.json` from $CYORE_ROUTER_DIR, default
 // <workspace>/data/models/router (`make router-train`, then `make router-quantize`).
-// GPT: `model-q8.bpk` + `meta.json` + `tokenizer.json` from $CYORE_GPT_DIR, default
-// <workspace>/data/models/gpt (`make gpt-train`, then `make gpt-quantize`).
 
 use std::env;
 use std::fs;
@@ -50,12 +47,5 @@ fn main() {
         &out,
         &["model-q8.bpk", "meta.json"],
         &["router-q8.bpk", "router-meta.json"],
-    );
-    let gpt = model_dir("CYORE_GPT_DIR", &manifest, "../data/models/gpt");
-    embed(
-        &gpt,
-        &out,
-        &["model-q8.bpk", "meta.json", "tokenizer.json"],
-        &["gpt-q8.bpk", "gpt-meta.json", "gpt-tokenizer.json"],
     );
 }

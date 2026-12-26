@@ -14,12 +14,11 @@ env:
   BINS: mnist:mnist:release agent:cyore:dist
 
 jobs:
-  # Every platform build below embeds the same int8 models (add-router-brains): the router,
-  # retrained here from the seeded data (seconds), and the tiny GPT, which is NOT trained here
-  # (hours): it is the one trained on the owner's machine and published with `make gpt-publish`,
-  # named and checksummed in release/gpt-model.txt (reuse-gpt-in-releases).
-  gpt:
-    name: prepare the models
+  # Every platform build below embeds the same int8 router, retrained here from the seeded data
+  # (about a minute). The language model (Qwen) is not in a release: `cyore model install`
+  # downloads it, pinned and checksummed in agent/src/qwen/install.rs (add-pretrained-brain).
+  router:
+    name: train the router
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -59,39 +58,8 @@ jobs:
             data/models/router/meta.json
           if-no-files-found: error
 
-      # Downloads the published GPT and checks every file against its pinned SHA-256; with no
-      # release/gpt-model.txt the release is router-only (the agent builds without a GPT).
-      - name: Download and check the GPT
-        id: gpt
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p data/models/gpt
-          if [ ! -f release/gpt-model.txt ]; then
-            echo "::warning::no release/gpt-model.txt: this release is router-only"
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          tag=$(sed -n 's/^tag //p' release/gpt-model.txt)
-          gh release download "$tag" --dir data/models/gpt \
-            --pattern model-q8.bpk --pattern meta.json --pattern tokenizer.json
-          cd data/models/gpt
-          grep -v -e '^#' -e '^tag ' ../../../release/gpt-model.txt | sha256sum --check --strict
-          echo "present=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the GPT
-        if: steps.gpt.outputs.present == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: gpt
-          path: |
-            data/models/gpt/model-q8.bpk
-            data/models/gpt/meta.json
-            data/models/gpt/tokenizer.json
-          if-no-files-found: error
-
   build:
-    needs: gpt
+    needs: router
     name: build (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -138,20 +106,12 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
-      # Stage 4: cyore embeds the int8 router and GPT at build time (agent/build.rs): the router
-      # trained above and the published GPT checked above (absent in a router-only release).
+      # Stage 4: cyore embeds the int8 router trained above at build time (agent/build.rs).
       - name: Download the router
         uses: actions/download-artifact@v4
         with:
           name: router
           path: data/models/router
-
-      - name: Download the GPT
-        if: hashFiles('release/gpt-model.txt') != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: gpt
-          path: data/models/gpt
 
       - name: Build release binaries
         shell: bash
@@ -194,7 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Only the platform archives (artifacts named after a target, e.g. x86_64-pc-windows-msvc):
-      # the `router` and `gpt` artifacts are inside every cyore already, not release downloads.
+      # the `router` artifact is inside every cyore already, not a release download.
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:

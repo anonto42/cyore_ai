@@ -1,4 +1,5 @@
-// Scenario tests (add-scenarios): the real `cyore` binary, with its embedded models, on the
+// Scenario tests (add-scenarios): the real `cyore` binary, with its embedded router and the
+// installed Qwen, on the
 // cases in agent/scenarios/*.txt. Each case runs in a fresh, empty configuration (nothing
 // learned, no notes), from a work folder with a few files, and checks what Cyore proposes or
 // says. Run with `make scenarios` (it needs the trained models, so it is ignored by default).
@@ -19,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// How long one case may take (the GPT answers in well under a second; reading a manual is
+/// How long one case may take (Qwen answers in a second or two; reading a manual is
 /// the slowest step).
 const TIMEOUT: Duration = Duration::from_secs(60);
 

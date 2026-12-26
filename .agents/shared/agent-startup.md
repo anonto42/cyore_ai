@@ -32,7 +32,7 @@ When starting any new task, bug fix, or feature in this repository, follow these
    - `intent/src/` (two models, add-router-brains): `router/` (the joint intent + slot model:
      `model.rs`, `ngrams.rs`, `vocab.rs`, `batch.rs`, `train.rs`, `store.rs`, `predict.rs` with
      `decode` and the routing rule `router_answers`; CLI in `router_cli.rs`, model in
-     `data/models/router/`), and the tiny GPT: `bpe.rs` (byte-level BPE tokenizer),
+     `data/models/router/`), and the tiny GPT (a milestone `cyore` no longer uses): `bpe.rs` (byte-level BPE tokenizer),
      `gpt.rs` (model, masked loss, cached generation, reply parsing, int8, `GptPredictor`, word
      list for typo correction), `gpt_train.rs` (AdamW, warmup + cosine, token batches, best
      epoch by dev loss), `gpt_cli.rs` (`train-gpt|eval-gpt|predict-gpt|chat-gpt|quantize-gpt`),
@@ -45,11 +45,9 @@ When starting any new task, bug fix, or feature in this repository, follow these
    - `agent/src/`: `safety.rs` (`check` → `CheckedCommand`, the only runnable type; allowlist,
      blocklist, option injection, `~` expansion), `runner.rs` (`Runner` trait, `ProcessRunner`:
      no shell, timeout, caps), `knowledge.rs` (built-in security references, quoted), `logs.rs` and `readings.rs` (logs and command output explained by rules), `steps.rs`, `memory.rs`, `tools.rs` (`Tool` trait, built-ins,
-     `ModelTool`/`Interpreter`; `RouterInterpreter`, `RoutedInterpreter` route router → GPT), `agent.rs` (the loop; IO, model and runner are injected for
+     `ModelTool`/`Interpreter`), `brain.rs` (`Routed`: router, then Qwen), `qwen/` (engine process, nearest examples + grammar, install), `agent.rs` (the loop; IO, model and runner are injected for
      tests), `main.rs` (binary `cyore`), `embedded.rs` + `build.rs` (int8 router built in when
-     `data/models/router/{model-q8.bpk,meta.json}` exist, int8 GPT when
-     `data/models/gpt/{model-q8.bpk,meta.json,tokenizer.json}` exist at build time;
-     `CYORE_ROUTER_DIR` / `CYORE_GPT_DIR` override; `Brain` = `--brain auto|router|gpt`).
+     `data/models/router/{model-q8.bpk,meta.json}` exist at build time; `CYORE_ROUTER_DIR` overrides).
      Any change here must keep "nothing runs without y".
 5. **Keep Evaluations Honest:**
    Before changing the dataset, the model, or reporting scores, read

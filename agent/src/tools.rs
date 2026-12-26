@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use intent::predict::Prediction;
+use crate::brain::Prediction;
 
 use crate::memory::Memory;
 use crate::safety::{WEB_FLAGS, is_domain, private_target_problem};
@@ -817,6 +817,11 @@ const FOLLOW_UP_STARTS: &[&str] = &[
     "and for",
     "and in",
     "now in",
+    "do that again but for",
+    "do that again for",
+    "do it again for",
+    "do the same for",
+    "same but for",
 ];
 
 /// The new value in a follow-up ("now the same for docs" → `docs`), if `step` is one: one value
@@ -2682,20 +2687,19 @@ pub trait Interpreter {
 
     /// `answer`, with the earlier turns of the conversation for a brain that can read them
     /// (add-conversation-context). Others answer the request alone.
-    fn answer_with(&self, text: &str, _turns: &[intent::gpt::Turn]) -> Answer {
+    fn answer_with(&self, text: &str, _turns: &[crate::brain::Turn]) -> Answer {
         self.answer(text)
     }
 
     /// How much of the conversation this brain would see before `request`: (turns, tokens,
     /// context size, trained on conversations). `None` for brains without a context.
-    fn context_use(&self, _turns: &[intent::gpt::Turn], _request: &str) -> Option<ContextUse> {
+    fn context_use(&self, _turns: &[crate::brain::Turn], _request: &str) -> Option<ContextUse> {
         None
     }
 
     /// Is `text` on its own a request this brain answers with a command, surely and quickly?
     /// Used to split "show disk space and list the files" into tasks (add-multi-task): only when
-    /// every part is sure. The routed brains ask the router alone (milliseconds); the GPT says
-    /// no (it would be slow, and is not sure in this sense).
+    /// every part is sure. `Routed` asks the router alone (milliseconds).
     fn sure(&self, text: &str) -> bool {
         let p = self.interpret(text);
         p.command.is_some() && p.intent != UNKNOWN_INTENT
@@ -2714,7 +2718,7 @@ pub struct ContextUse {
     pub trained: bool,
 }
 
-/// The least sureness (the geometric mean of its token probabilities) at which the GPT's words
+/// The least sureness (the geometric mean of its token probabilities) at which the model's words
 /// are shown. Measured on the int8 model: real answers 0.73–0.85, nonsense 0.30–0.53 ("what is
 /// ssh" → "pgrep finds running, and for that, for that …").
 pub const WORDS_SURENESS: f32 = 0.65;
@@ -2724,7 +2728,7 @@ pub const WORDS_SURENESS: f32 = 0.65;
 pub enum Answer {
     /// A command (or the reason there is none), as every brain gives.
     Command(Prediction),
-    /// An answer in words (the GPT): shown, never run.
+    /// An answer in words (Qwen): shown, never run.
     Words(String),
     /// A plan (the GPT): its opening words and its commands, each still checked and confirmed.
     Plan {
@@ -2734,274 +2738,7 @@ pub enum Answer {
 }
 
 /// The model's name for "out of scope".
-pub const UNKNOWN_INTENT: &str = intent::predict::UNKNOWN;
-
-/// The GPT built into the binary, or an error if this build has none.
-pub fn load_embedded_gpt(threshold: f32) -> Result<Box<dyn Interpreter>, String> {
-    let (weights, meta, tokenizer) = crate::embedded::embedded()
-        .ok_or("the GPT is not built into this binary (make gpt-train, then rebuild)")?;
-    intent::gpt::GptPredictor::from_static(weights, meta, tokenizer).map(|predictor| {
-        Box::new(GptInterpreter {
-            predictor,
-            threshold,
-        }) as Box<dyn Interpreter>
-    })
-}
-
-/// The router built into the binary (add-router-brains), or an error if this build has none.
-pub fn load_embedded_router(threshold: f32) -> Result<Box<dyn Interpreter>, String> {
-    let (weights, meta) = crate::embedded::router()
-        .ok_or("the router is not built into this binary (make router-train, then rebuild)")?;
-    intent::router::Predictor::from_static(weights, meta).map(|predictor| {
-        Box::new(RouterInterpreter::new(predictor, threshold)) as Box<dyn Interpreter>
-    })
-}
-
-/// The router alone (add-router-brains): the joint intent + slot model. It answers with a
-/// command filled from the intent's template, or says why it has none (unsure, unsupported, a
-/// missing value). It never answers in words, plans or explains: that is the GPT's job.
-pub struct RouterInterpreter {
-    predictor: intent::router::Predictor,
-    threshold: f32,
-    /// The router's context words, for typo correction (lowercase, sorted).
-    words: Vec<String>,
-}
-
-impl RouterInterpreter {
-    pub fn new(predictor: intent::router::Predictor, threshold: f32) -> Self {
-        let words = predictor.vocab().words().to_vec();
-        RouterInterpreter {
-            predictor,
-            threshold,
-            words,
-        }
-    }
-}
-
-impl Interpreter for RouterInterpreter {
-    fn interpret(&self, text: &str) -> Prediction {
-        self.predictor.predict(text, self.threshold)
-    }
-    fn interpret_for(&self, text: &str, program: &str) -> Option<Prediction> {
-        self.predictor.predict_for(text, program)
-    }
-    fn known_words(&self) -> &[String] {
-        &self.words
-    }
-}
-
-/// The router in front of the GPT (add-router-brains, design.md §3). Each request goes to the
-/// router first: when it made a command (`intent::router::predict::router_answers`), that is the
-/// answer, and the GPT is never woken. Everything else (unsure, `unknown`, a missing value)
-/// goes to the GPT, which answers in words, plans or writes a command. Questions about output
-/// go to the GPT. Both brains' commands are checked and confirmed by the agent as usual.
-pub struct RoutedInterpreter {
-    router: Box<dyn Interpreter>,
-    gpt: Box<dyn Interpreter>,
-    threshold: f32,
-    /// Both brains' words, merged once (lowercase, sorted, no repeats).
-    words: Vec<String>,
-}
-
-impl RoutedInterpreter {
-    pub fn new(router: Box<dyn Interpreter>, gpt: Box<dyn Interpreter>, threshold: f32) -> Self {
-        let mut words: Vec<String> = router
-            .known_words()
-            .iter()
-            .chain(gpt.known_words())
-            .cloned()
-            .collect();
-        words.sort();
-        words.dedup();
-        RoutedInterpreter {
-            router,
-            gpt,
-            threshold,
-            words,
-        }
-    }
-
-    /// The words of `text` no brain knows, if every word is one ("asdf qwer zxcv"). Words with
-    /// a digit, a dot or a slash are values (`notes.txt`, `~/x`, `5`) and are not counted.
-    fn all_unknown(&self, text: &str) -> Option<Vec<String>> {
-        let words: Vec<String> = text
-            .split_whitespace()
-            .map(|w| {
-                w.trim_matches(|c: char| !c.is_alphanumeric())
-                    .to_lowercase()
-            })
-            .filter(|w| !w.is_empty())
-            .collect();
-        let values =
-            |w: &String| w.contains(['.', '/', '~']) || w.chars().any(|c| c.is_ascii_digit());
-        let plain: Vec<String> = words.iter().filter(|w| !values(w)).cloned().collect();
-        // (Brains that know no words, as in tests, cannot judge.)
-        let unknown = !self.words.is_empty()
-            && !plain.is_empty()
-            && plain.len() == words.len()
-            && plain.iter().all(|w| self.words.binary_search(w).is_err());
-        unknown.then_some(plain)
-    }
-}
-
-/// How sure the router must be that a request is out of scope (`unknown`) before the GPT may
-/// not turn it into a command (teach-more): "delete all files" made the GPT write `ls -la`.
-pub const SURE_UNKNOWN: f32 = 0.8;
-
-/// How sure the GPT must be of a command for a request the router passed on (it was unsure of
-/// it). On the development set, the GPT's commands for those were right 17 of 29 times at 0.9 or
-/// more, 5 of 22 between 0.7 and 0.9, and 0 of 5 below: under 0.9 Cyore says it is not sure
-/// instead of proposing a command that is most often wrong (`intent eval-routed` prints these).
-pub const GPT_COMMAND_SURE: f32 = 0.9;
-
-/// Said instead of a command for a request the router is sure Cyore does not do.
-pub const NOT_A_COMMAND: &str = "That is not something I do as a command: I don't delete, copy, move or format things, install software or control the computer for you. Ask in other words, or type `help` to see what I can do.";
-
-impl Interpreter for RoutedInterpreter {
-    fn sure(&self, text: &str) -> bool {
-        let p = self.router.interpret(text);
-        intent::router::predict::router_answers(&p, self.threshold)
-    }
-    fn interpret(&self, text: &str) -> Prediction {
-        let p = self.router.interpret(text);
-        if intent::router::predict::router_answers(&p, self.threshold)
-            || (p.intent == UNKNOWN_INTENT && p.confidence >= SURE_UNKNOWN)
-        {
-            return p;
-        }
-        self.gpt.interpret(text)
-    }
-    fn interpret_for(&self, text: &str, program: &str) -> Option<Prediction> {
-        self.router.interpret_for(text, program)
-    }
-    fn known_words(&self) -> &[String] {
-        &self.words
-    }
-    fn answer(&self, text: &str) -> Answer {
-        self.answer_with(text, &[])
-    }
-    fn answer_with(&self, text: &str, turns: &[intent::gpt::Turn]) -> Answer {
-        // No word any brain knows: say so instead of guessing (`readelf -h zxcv`).
-        if let Some(words) = self.all_unknown(text) {
-            return Answer::Words(format!(
-                "I don't know the words {}. Ask in other words, or type `help` to see what I can do.",
-                words.join(", ")
-            ));
-        }
-        let p = self.router.interpret(text);
-        if intent::router::predict::router_answers(&p, self.threshold) {
-            return Answer::Command(p);
-        }
-        let answer = self.gpt.answer_with(text, turns);
-        // Out of scope, and the router is sure of it: the GPT may answer in words, never with
-        // a command or a plan.
-        let sure_unknown = p.intent == UNKNOWN_INTENT && p.confidence >= SURE_UNKNOWN;
-        match answer {
-            Answer::Command(gpt) if sure_unknown && gpt.command.is_some() => {
-                Answer::Words(NOT_A_COMMAND.to_string())
-            }
-            Answer::Plan { .. } if sure_unknown => Answer::Words(NOT_A_COMMAND.to_string()),
-            Answer::Command(mut gpt)
-                if gpt.command.is_some() && gpt.confidence < GPT_COMMAND_SURE =>
-            {
-                gpt.command = None;
-                gpt.reason = Some(format!(
-                    "not sure enough of a command (confidence {:.2})",
-                    gpt.confidence
-                ));
-                Answer::Command(gpt)
-            }
-            answer => answer,
-        }
-    }
-    fn context_use(&self, turns: &[intent::gpt::Turn], request: &str) -> Option<ContextUse> {
-        self.gpt.context_use(turns, request)
-    }
-}
-
-/// The tiny GPT (add-tiny-gpt): the specialist for words, plans and explanations, and the
-/// brain the router passes unsure requests to (add-router-brains). Commands come back as a
-/// `Prediction` (its intent found by matching the catalog's templates);
-/// words and plans come back as `Answer::Words` / `Answer::Plan`. Only text the GPT wrote inside
-/// `<|cmd|>…<|/cmd|>` ever becomes a command, and the agent checks and confirms it as usual.
-pub struct GptInterpreter {
-    pub predictor: intent::gpt::GptPredictor,
-    pub threshold: f32,
-}
-
-impl Interpreter for GptInterpreter {
-    fn sure(&self, _: &str) -> bool {
-        false
-    }
-    fn interpret(&self, text: &str) -> Prediction {
-        self.predictor.predict(text, self.threshold)
-    }
-    fn known_words(&self) -> &[String] {
-        self.predictor.words()
-    }
-    fn answer(&self, text: &str) -> Answer {
-        self.answer_with(text, &[])
-    }
-    fn answer_with(&self, text: &str, turns: &[intent::gpt::Turn]) -> Answer {
-        // The earlier turns go before the request for a model trained on conversations
-        // (`context_prompt`). The words are shown as they are written (live.rs); a command is
-        // never shown half written: it appears as a proposal once the reply is finished. Esc
-        // stops generation.
-        let (_, reply, confidence) = self.predictor.reply_in_context_streaming(
-            turns,
-            text,
-            &intent::gpt::Sampling::default(),
-            &mut |so_far| {
-                if so_far.commands.is_empty() {
-                    crate::live::emit(&so_far.text)
-                } else {
-                    crate::live::emit("")
-                }
-            },
-        );
-        // A plan whose steps still hold the model's own markers ("file vim/ steps: <|cmd|>…") is
-        // a reply that went wrong: not shown as a plan.
-        let malformed = reply.commands.iter().any(|c| c.contains("<|"));
-        if reply.plan && !reply.commands.is_empty() && confidence >= self.threshold && !malformed {
-            Answer::Plan {
-                intro: reply.text.clone(),
-                commands: reply.commands.clone(),
-            }
-        } else if reply.commands.is_empty()
-            && reply.finished
-            && !reply.text.is_empty()
-            && reply.sureness >= WORDS_SURENESS
-        {
-            Answer::Words(reply.text.clone())
-        } else if reply.commands.is_empty() && !reply.text.is_empty() {
-            // Words the model was unsure of are usually nonsense: not shown. A question about
-            // the world then goes to the web lookup (ModelTool, `knowledge_topic`).
-            let mut p = self
-                .predictor
-                .to_prediction(text, &reply, confidence, self.threshold);
-            p.reason = Some(format!(
-                "I don't know that well enough to answer in words (sureness {:.2}); try `research <topic>`",
-                reply.sureness
-            ));
-            Answer::Command(p)
-        } else {
-            Answer::Command(
-                self.predictor
-                    .to_prediction(text, &reply, confidence, self.threshold),
-            )
-        }
-    }
-    fn context_use(&self, turns: &[intent::gpt::Turn], request: &str) -> Option<ContextUse> {
-        let (prompt, seen) = self.predictor.context_prompt(turns, request);
-        let (tokens, context) = self.predictor.context_use(&prompt);
-        Some(ContextUse {
-            turns: seen,
-            tokens,
-            context,
-            trained: self.predictor.uses_turns(),
-        })
-    }
-}
+pub const UNKNOWN_INTENT: &str = crate::brain::UNKNOWN;
 
 /// Whether `step` asks about the output just shown ("what does this mean?", "explain this",
 /// `/explain`), rather than for a new command.
@@ -3153,7 +2890,7 @@ impl Tool for ModelTool {
         let used = self.interpreter.context_use(&turns, "")?;
         Some(if !used.trained {
             "The model sees only the current request: its conversation memory is off until it \
-             passes the conversation check (`intent eval-gpt`). The conversation is still \
+             passes a conversation check. The conversation is still \
              saved, and `/resume` still works."
                 .to_string()
         } else {
@@ -3244,9 +2981,9 @@ impl Tool for ModelTool {
         }
         let mut p = match answer {
             Answer::Command(p) => p,
-            // The GPT answered in words: shown, never run.
+            // Answered in words: shown, never run.
             Answer::Words(words) => return Decision::Say(words),
-            // The GPT planned several commands: each becomes an ordinary proposal, with any
+            // A brain planned several commands: each becomes an ordinary proposal, with any
             // quoted value put back, and the agent checks and confirms each one.
             Answer::Plan { intro, commands } => {
                 let steps = commands
@@ -3257,7 +2994,7 @@ impl Tool for ModelTool {
                         Proposal {
                             command,
                             slots,
-                            why: "a step of the GPT's plan".to_string(),
+                            why: "a step of the plan".to_string(),
                         }
                     })
                     .collect();
@@ -3408,7 +3145,7 @@ mod tests {
             fn interpret(&self, text: &str) -> Prediction {
                 Table(Vec::new()).interpret(text)
             }
-            fn context_use(&self, turns: &[intent::gpt::Turn], _: &str) -> Option<ContextUse> {
+            fn context_use(&self, turns: &[crate::brain::Turn], _: &str) -> Option<ContextUse> {
                 Some(ContextUse {
                     turns: if self.0 { turns.len() } else { 0 },
                     tokens: 30,
@@ -3462,154 +3199,6 @@ mod tests {
         assert_eq!(help_word("help learn").as_deref(), Some("learn"));
     }
 
-    /// A fake router: a confident command for the requests it knows, unsure otherwise.
-    struct FakeRouter;
-    impl Interpreter for FakeRouter {
-        fn interpret(&self, text: &str) -> Prediction {
-            let (intent, confidence, command) = match text {
-                "list the files in src" => ("list_files", 0.95, Some("ls -la src")),
-                "show it" => ("show_file", 0.95, None), // missing the file name
-                "delete everything" => ("unknown", 0.99, None),
-                _ => ("disk_free", 0.4, None),
-            };
-            Prediction {
-                tokens: vec![],
-                tags: vec![],
-                intent: intent.into(),
-                confidence,
-                top: vec![(intent.into(), confidence)],
-                slots: BTreeMap::new(),
-                command: command.map(String::from),
-                reason: command.is_none().then(|| "not sure".to_string()),
-            }
-        }
-        fn known_words(&self) -> &[String] {
-            static WORDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-            WORDS.get_or_init(|| vec!["files".into(), "list".into()])
-        }
-    }
-
-    /// A fake GPT that counts how often it is asked, and always answers in words.
-    struct CountingGpt(std::cell::Cell<usize>);
-    impl Interpreter for CountingGpt {
-        fn interpret(&self, _: &str) -> Prediction {
-            self.0.set(self.0.get() + 1);
-            Table(Vec::new()).interpret("")
-        }
-        fn answer_with(&self, _: &str, _: &[intent::gpt::Turn]) -> Answer {
-            self.0.set(self.0.get() + 1);
-            Answer::Words("an answer in words".into())
-        }
-        fn known_words(&self) -> &[String] {
-            static WORDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-            // The words of the requests these tests send (a real brain knows thousands).
-            WORDS.get_or_init(|| {
-                [
-                    "disk",
-                    "files",
-                    "how",
-                    "is",
-                    "left",
-                    "much",
-                    "space",
-                    "what",
-                    "are",
-                    "in",
-                    "delete",
-                    "everything",
-                    "show",
-                    "it",
-                ]
-                .map(String::from)
-                .to_vec()
-            })
-        }
-    }
-
-    /// The routed brain answers a confident command itself and passes the rest to the GPT
-    /// (add-router-brains).
-    #[test]
-    fn test_routing_between_brains() {
-        let gpt = std::rc::Rc::new(CountingGpt(std::cell::Cell::new(0)));
-        struct Shared(std::rc::Rc<CountingGpt>);
-        impl Interpreter for Shared {
-            fn interpret(&self, t: &str) -> Prediction {
-                self.0.interpret(t)
-            }
-            fn answer_with(&self, t: &str, turns: &[intent::gpt::Turn]) -> Answer {
-                self.0.answer_with(t, turns)
-            }
-            fn known_words(&self) -> &[String] {
-                self.0.known_words()
-            }
-        }
-        let routed =
-            RoutedInterpreter::new(Box::new(FakeRouter), Box::new(Shared(gpt.clone())), 0.7);
-
-        // A confident command with its values: the router's command, and the GPT is not asked.
-        match routed.answer_with("list the files in src", &[]) {
-            Answer::Command(p) => assert_eq!(p.command.as_deref(), Some("ls -la src")),
-            other => panic!("{other:?}"),
-        }
-        assert_eq!(gpt.0.get(), 0);
-
-        // Unsure, unknown, or a missing value: the GPT answers.
-        for request in ["how much space is left", "delete everything", "show it"] {
-            assert_eq!(
-                routed.answer_with(request, &[]),
-                Answer::Words("an answer in words".into()),
-                "{request}"
-            );
-        }
-        assert_eq!(gpt.0.get(), 3);
-
-        // Both brains' words, merged: sorted, each once.
-        let words = routed.known_words();
-        assert!(words.windows(2).all(|w| w[0] < w[1]), "{words:?}");
-        for word in ["disk", "files", "list", "space"] {
-            assert!(words.iter().any(|w| w == word), "{word}");
-        }
-    }
-
-    /// A command the GPT is not sure of, for a request the router passed on, is not proposed:
-    /// on the development set most of those were wrong (`GPT_COMMAND_SURE`).
-    #[test]
-    fn test_unsure_gpt_command_is_not_proposed() {
-        struct CommandGpt(f32);
-        impl Interpreter for CommandGpt {
-            fn interpret(&self, _: &str) -> Prediction {
-                Table(Vec::new()).interpret("")
-            }
-            fn answer_with(&self, _: &str, _: &[intent::gpt::Turn]) -> Answer {
-                let mut p = Table(Vec::new()).interpret("");
-                p.intent = "disk_free".into();
-                p.confidence = self.0;
-                p.command = Some("df -h".into());
-                p.reason = None;
-                Answer::Command(p)
-            }
-            fn known_words(&self) -> &[String] {
-                CountingGpt(std::cell::Cell::new(0))
-                    .known_words()
-                    .to_vec()
-                    .leak()
-            }
-        }
-        for (confidence, command) in [(0.95, Some("df -h")), (0.8, None)] {
-            let routed =
-                RoutedInterpreter::new(Box::new(FakeRouter), Box::new(CommandGpt(confidence)), 0.7);
-            match routed.answer_with("how much space is left", &[]) {
-                Answer::Command(p) => {
-                    assert_eq!(p.command.as_deref(), command, "{confidence}");
-                    if command.is_none() {
-                        assert!(p.reason.unwrap().contains("not sure"));
-                    }
-                }
-                other => panic!("{other:?}"),
-            }
-        }
-    }
-
     /// A question about output no rule can read is answered with that, never by a model.
     #[test]
     fn test_unexplained_output_says_so() {
@@ -3643,56 +3232,6 @@ mod tests {
         }
     }
 
-    /// The whole agent step with the routed brain: the router's command is a proposal (shown
-    /// and confirmed later), never run here.
-    #[test]
-    fn test_routed_command_is_a_proposal() {
-        let tool = ModelTool {
-            interpreter: Box::new(RoutedInterpreter::new(
-                Box::new(FakeRouter),
-                Box::new(CountingGpt(std::cell::Cell::new(0))),
-                0.7,
-            )),
-        };
-        match tool.decide("list the files in src", &Memory::default()) {
-            Decision::Propose(p) => assert_eq!(p.command, "ls -la src"),
-            other => panic!("{other:?}"),
-        }
-        match tool.decide("how much space is left", &Memory::default()) {
-            Decision::Say(words) => assert_eq!(words, "an answer in words"),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    /// The real router built into this binary (skipped when the build has none): names are
-    /// copied into the command exactly as typed.
-    #[test]
-    fn test_embedded_router_copies_names() {
-        let Ok(router) = load_embedded_router(0.7) else {
-            return;
-        };
-        let p = router.interpret("what files are in Downloads");
-        assert_eq!(p.intent, "list_files");
-        assert_eq!(p.command.as_deref(), Some("ls -la Downloads"));
-        assert!(intent::router::predict::router_answers(&p, 0.7));
-    }
-
-    /// The router alone (a router-only build): its command, or its reason when unsure.
-    #[test]
-    fn test_router_alone() {
-        let tool = ModelTool {
-            interpreter: Box::new(FakeRouter),
-        };
-        match tool.decide("list the files in src", &Memory::default()) {
-            Decision::Propose(p) => assert_eq!(p.command, "ls -la src"),
-            other => panic!("{other:?}"),
-        }
-        match tool.decide("how much space is left", &Memory::default()) {
-            Decision::Say(text) => assert!(text.contains("not sure"), "{text}"),
-            other => panic!("{other:?}"),
-        }
-    }
-
     /// A fake brain answering from a table (unknown requests: unsure, no command).
     struct Table(Vec<(&'static str, &'static str, Option<&'static str>)>);
     impl Interpreter for Table {
@@ -3703,8 +3242,6 @@ mod tests {
                 .find(|(t, _, _)| *t == text)
                 .map_or(("list_files", None), |(_, i, c)| (*i, *c));
             Prediction {
-                tokens: vec![],
-                tags: vec![],
                 intent: intent.into(),
                 confidence: 0.9,
                 top: vec![],
@@ -3846,6 +3383,10 @@ mod tests {
         assert_eq!(
             follow_up_value("again for \"My Files\"").as_deref(),
             Some("My Files")
+        );
+        assert_eq!(
+            follow_up_value("do that again but for docs").as_deref(),
+            Some("docs")
         );
         assert_eq!(follow_up_value("what about it"), None);
         assert_eq!(follow_up_value("what about the files in src"), None);

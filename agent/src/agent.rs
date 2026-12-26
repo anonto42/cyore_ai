@@ -50,7 +50,7 @@ const COPY_TIMEOUT: Duration = Duration::from_secs(300);
 pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("help", "what Cyore can do (help scan, help web, …)"),
     ("status", "brain, folder, branch, files, Lightpanda"),
-    ("explain", "the GPT explains the last output"),
+    ("explain", "explain the last output, by fixed rules"),
     ("theme", "change the accent colour (theme to list them)"),
     ("clear", "clear the screen and start a fresh conversation"),
     (
@@ -377,7 +377,7 @@ pub struct Settings {
     /// Where typed requests are kept between sessions for ↑ and ↓ (history.rs); `None` keeps
     /// them for this session only.
     pub history_file: Option<PathBuf>,
-    /// The brain that reads requests, for `/status` (e.g. "GPT, embedded int8 (2239 KB)").
+    /// The brain that reads requests, for `/status` (brain::describe).
     pub brain_info: String,
     /// Where conversations are saved (conversation.rs); `None` saves nothing (one-off requests,
     /// a dry run, tests).
@@ -1055,7 +1055,7 @@ impl<'r> Agent<'r> {
             }
             "status" => writeln!(out, "{}", style.say(&self.status_text()))?,
             "theme" => writeln!(out, "{}", style.say(&self.set_theme(rest.trim())))?,
-            // `/explain`: the GPT explains the last output (add-tiny-gpt), as "what does this
+            // `/explain`: rules explain the last output, as "what does this
             // mean?" does; the model tool answers, or says which brain is needed.
             "explain" => {
                 // Straight to the model tool: `/explain` typed as a request would look like a
@@ -3843,7 +3843,7 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    use intent::predict::Prediction;
+    use crate::brain::Prediction;
 
     use crate::safety::CheckedCommand;
 
@@ -3872,8 +3872,6 @@ mod tests {
         reason: Option<&str>,
     ) -> Prediction {
         Prediction {
-            tokens: Vec::new(),
-            tags: Vec::new(),
             intent: intent.to_string(),
             confidence,
             top: vec![(intent.to_string(), confidence), ("other".to_string(), 0.1)],
@@ -4101,7 +4099,7 @@ mod tests {
         }
         // A follow-up only the conversation explains (add-conversation-context): it repeats
         // the last listing it was shown for the new folder.
-        fn answer_with(&self, text: &str, turns: &[intent::gpt::Turn]) -> crate::tools::Answer {
+        fn answer_with(&self, text: &str, turns: &[crate::brain::Turn]) -> crate::tools::Answer {
             let listed = turns.iter().any(|t| t.reply == "<|cmd|>ls -la src<|/cmd|>");
             match text {
                 "repeat it for docs please" if listed => crate::tools::Answer::Command(prediction(
@@ -4119,7 +4117,7 @@ mod tests {
         }
         fn context_use(
             &self,
-            turns: &[intent::gpt::Turn],
+            turns: &[crate::brain::Turn],
             _request: &str,
         ) -> Option<crate::tools::ContextUse> {
             Some(crate::tools::ContextUse {

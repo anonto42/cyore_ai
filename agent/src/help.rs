@@ -71,7 +71,7 @@ must be saved as .docx or PDF; install pdftotext (poppler-utils) or unzip if Cyo
         text: "Asking in plain English
 What it does: turns a sentence into one of about 80 kinds of commands (files, disk, memory, processes,
   network settings, git, inspection, security checks, exploit search) and fills in the names you mention.
-How it works: Cyore's own small model, a tiny GPT built into the binary, reads the sentence.
+How it works: a small router built into the binary reads the sentence; when it is unsure it asks Qwen.
   It never runs anything itself: it only proposes a command.
 Examples:
   show the files in Downloads          → ls -la Downloads
@@ -421,33 +421,30 @@ History lasts until you quit.",
 Cyore is a learning project: one person building, from first principles in Rust, a tiny model
 that turns plain English into terminal commands, a safe agent around it, and one small file that
 runs on small computers (the plan is in the README of its repository).
-Everything in it is its own: its examples are written by its own generator, and both of its
-models (a fast router and a tiny GPT) were trained from scratch on them. It uses no outside AI,
-and goes online only when you research something, always after your y.
+Its examples are written by its own generator, and the router, the model that reads every
+request first, was trained from scratch on them. For what the router is unsure of it uses an open
+model made by others, Qwen3.5-0.8B, on this computer. It goes online only when you research or
+install something, always after your y.
 More: help brains (the models), help safety (why nothing runs without your y).",
     },
     Topic {
         name: "brains",
-        keywords: &["brain", "brains", "model", "gpt"],
+        keywords: &["brain", "brains", "model", "qwen"],
         // Not "router": "what is my router" asks about the network (routes intent).
         summary: "the models that read your requests",
-        text: "Brains: a fast router, and a tiny GPT for the rest
-Cyore has two small models, both trained from scratch on Cyore's own examples, built into the one
-cyore file, run on the CPU, with no internet or outside AI:
-  router  reads every request first (a few milliseconds). When it is sure what you want and
-          found every name it needs, it writes the command itself, copying names as you typed.
-  GPT     gets what the router is unsure of (about 2-5 million weights). It can do more than
-          write a command:
-  show the files in src        a command, shown first and run only after your y
-  what is grep                 an answer in words (shown, never run)
-  check my network setup       a plan: every step shown first, then each one checked and
-                               confirmed on its own; a no, a refusal or a failure ends the plan
-  what does this mean?         after a command ran: its reading of the output (also /explain);
-                               check it against the output, a tiny model can be wrong
-cyore --brain router or --brain gpt uses one of them alone (the default, auto, uses both).
-Training: both learned from about 25,000 example requests that Cyore's own generator writes
-(make commands-data); the router trains in about a minute, the GPT in hours, on an ordinary CPU.
-Nothing you type is sent anywhere or used for training, except tools you teach (help learn).
+        text: "Brains: a fast router, and Qwen for the rest
+Cyore uses two models. Both run on this computer's CPU; nothing you type is sent anywhere.
+  router  Cyore's own, trained from scratch and built into the cyore file. It reads every
+          request first (a few milliseconds). When it is sure what you want and found every
+          name it needs, it writes the command itself, copying names as you typed.
+  Qwen    Qwen3.5-0.8B, an open model (Apache-2.0), gets what the router is unsure of. It
+          chooses among the commands Cyore knows, and answers some questions in words (shown,
+          never run; a small model can be wrong). It starts when first needed, uses about
+          750 MB of memory, and stops after two idle minutes.
+cyore model install   download Qwen once (about 560 MB, checked; asks y)
+cyore model status    is it installed, and where
+cyore model remove    delete it again
+Without Qwen, Cyore still works: when the router is unsure it asks you to say it another way.
 Neither can run anything: they propose, the safety check decides, you answer y.",
     },
     Topic {
@@ -492,7 +489,7 @@ must). A learned program runs only in its learned forms, each confirmed with y: 
 (tmux list sessions), the short name (tmux ls), the command (tmux list-sessions), or your own
 words naming the tool (show my tmux sessions). Shells,
 interpreters, sudo and package managers can never be learned. `make release` trains the router
-on what was learned, so it understands other ways of asking.",
+on what was learned; Qwen, when installed, uses it as examples from the next start.",
     },
     Topic {
         name: "version",
@@ -511,14 +508,12 @@ on what was learned, so it understands other ways of asking.",
         keywords: &["footprint"],
         summary: "how much memory and disk Cyore needs",
         text: "Resources: how much Cyore needs (measured on a laptop, one request per run)
-  the cyore file      about 6 MB, both models built in (about 4 MB with the router only)
+  the cyore file      about 4 MB, the router built in
+  Qwen on disk        about 600 MB (cyore model install; optional)
   memory, usually     about 11 MB: a command the router writes, a two-step request
-  memory, words       about 15 MB: an answer in words or a short session (the GPT)
-  memory, at most     about 40 MB: the GPT explaining a long output (ps aux); its context of 1024
-                      tokens caps it
-  with --brain router about 6 MB (the GPT is not loaded)
-No internet or outside AI is needed. The commands Cyore runs use their own memory, as they would
-from any terminal.",
+  memory, with Qwen   about 750 MB more while it answers, and for two minutes after
+No internet or online AI is needed once Qwen is installed. The commands Cyore runs use their own
+memory, as they would from any terminal.",
     },
     Topic {
         name: "limits",
@@ -530,7 +525,7 @@ from any terminal.",
   - Use a shell: no pipes, redirection or && (one command at a time; join requests with then).
   - Know every program: it writes commands for the requests it was trained on (help requests);
     a new tool must be learned first (help learn).
-  - Be always right: its models are tiny. When the router is unsure the GPT answers, and when
+  - Be always right: its models are tiny. When the router is unsure Qwen answers, and when
     both are unsure it asks you to rephrase. Check what it proposes before you answer y.
   - Remember facts about the world: questions like that go to Wikipedia (help web).
   - Drive full-screen programs (vim, top, tmux attach): output is captured, not a terminal.",

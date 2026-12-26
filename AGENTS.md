@@ -29,17 +29,13 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   `llm-data` (`make llm-data`, add-llm-data): Cyore's data in standard fine-tuning formats
   (OpenAI/ChatML messages, ShareGPT, Gemini, Alpaca, prompt-completion) plus check/split/convert
   for any JSONL; skills `teach-cyore-tool` and `llm-dataset` in `.agents/skills/`.
-- **`intent/`** (Stage 2): Cyore's two models on Burn 0.22.1 (`flex` CPU backend)
-  (add-router-brains). The **router** (`router/`: the joint BiGRU intent + slot model, back from
-  use-gpt-only's removal; `intent train-router|eval-router|predict-router|quantize-router|eval-routed`,
-  model in `data/models/router/`, ~1 min training, slot word swap 0.3) reads every request first and fills the
-  template itself when confident (`router::predict::router_answers`). The **tiny GPT**
-  (`bpe.rs`, `gpt.rs`, `gpt_train.rs`; `intent train-gpt|eval-gpt|predict-gpt|chat-gpt|quantize-gpt`,
-  model in `data/models/gpt/`, corpus from `make gpt-data`, hours of training) gets what the
-  router passes on, answers in words, plans several steps and explains output. The seq2seq
-  transformer is history in intent/README.md.
+- **`intent/`** (Stage 2): Cyore's own models on Burn 0.22.1 (`flex` CPU backend). The **router**
+  (`router/`: joint BiGRU intent + slot model; `intent train-router|eval-router|predict-router|quantize-router`,
+  model in `data/models/router/`, ~1 min training) reads every request first and fills the
+  template itself when confident. The **tiny GPT** (`bpe.rs`, `gpt.rs`, `gpt_train.rs`,
+  `intent *-gpt`) is a learning milestone: since add-pretrained-brain `cyore` no longer uses it.
 - **`agent/`** (Stage 3, done): the `cyore` binary. Perceive → decide → act → observe loop over
-  the routed brains (`RoutedInterpreter`: router, then GPT; `--brain auto|router|gpt`); `safety.rs` is the single choke point (allowlist, blocklist, option
+  the brains (`brain.rs` `Routed`: router, then Qwen3.5-0.8B when the router is unsure; `qwen/`: llama.cpp child process, nearest catalog examples + a grammar, `cyore model install|status|remove`); `safety.rs` is the single choke point (allowlist, blocklist, option
   injection, no shell); every command is shown and needs `y`. Tool trait, 20-entry memory,
   multi-step requests, dry run. `web` tool: Wikipedia search and page reading through the
   optional Lightpanda browser (`lightpanda` allowed only with `WEB_FLAGS` + one http(s) URL).
@@ -48,9 +44,9 @@ It is a Cargo workspace (root `Cargo.toml`); each learning milestone is its own 
   Shell mode: agent-style screen (`ui.rs`), `cd`, typed commands run as typed (`CommandTool`, still checked
   and confirmed). User shortcuts (`teach`/`forget`/`shortcuts`, re-checked on use), learned tools (`learn <tool>` then `teach`: `skills.rs`, `skills.txt`; or its commands read from its manual, `man -P cat <tool>` + `manual.rs`, saved after one `y`: add-self-learning; `device.rs`: what every installed program is for (`man -s 1,8 -k .` → `device.txt`), offers to learn a named tool, `SkillStore::closest` for own words, research kept in notes: add-device-knowledge; a learned program runs only in its learned forms, `safety::check_with`, `NEVER_LEARN`; `make release` trains on them), quoted values with spaces
   (`quoting.rs`, `ARG_SPACE`), Windows translation (`windows.rs`, read-only argument rules).
-- **Stage 4** (done, in `intent/` + `agent/`): `intent quantize-router|quantize-gpt` → int8
-  `model-q8.bpk`; `agent/build.rs` embeds the int8 router and GPT in `cyore`, each optional (empty
-  placeholder if absent, so fresh clones build; a router-only build needs no GPT training); `make release` → one-file `target/dist/cyore` (`dist` profile = `opt-level "z"`);
+- **Stage 4** (done, in `intent/` + `agent/`): `intent quantize-router` → int8 `model-q8.bpk`;
+  `agent/build.rs` embeds it in `cyore` (empty placeholder if absent, so fresh clones build);
+  `make release` → one-file `target/dist/cyore` (`dist` profile = `opt-level "z"`);
   `make cross-arm64` → static ARM64 via `rust-lld`. Install/update (add-easy-install): `install.sh` /
   `install.ps1` (release assets, version stamped by release.yml, SHA-256 checked, `~/.cyore/bin`),
   `cyore upgrade` / `--version` (`agent/src/upgrade.rs`), `make install`, `make test-install`.
@@ -69,8 +65,9 @@ The owner is learning; prefer clear, well-commented code that explains *why* ove
 4. **Human-in-the-Loop Execution:** The agent (Stage 3) never runs a command without showing it and
    getting explicit confirmation, and always enforces the allowlist/blocklist in
    `.agents/shared/rules/safety.md`.
-5. **Minimal Footprint:** Avoid heavy dependencies; the end target is a 5–30 MB single binary using
-   under 100 MB of RAM.
+5. **Minimal Footprint:** Avoid heavy dependencies; `cyore` itself is a 5–30 MB single binary using
+   under 100 MB of RAM, and must work without the language model. The optional model may use up to
+   800 MB, only while it answers: it is stopped after two idle minutes.
 6. **Spec-Driven Changes:** Non-trivial changes start as an OpenSpec proposal in `openspec/changes/`.
 7. **No AI Artifacts in Git/GitHub:** Commits, PRs, issues, and comments are authored as the configured
    git user, with no AI `Co-Authored-By` trailers, "Generated with" footers, or other AI attribution.

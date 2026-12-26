@@ -210,7 +210,7 @@ mod tests {
     }
 
     /// Measurement on the development set (not a check): how many sentences correction changes,
-    /// and the GPT's intent accuracy with and without it. Run with
+    /// and the router's intent accuracy with and without it. Run with
     /// `cargo test -p agent --release typo_dev -- --ignored --nocapture` after `make release`.
     #[test]
     #[ignore]
@@ -228,13 +228,10 @@ mod tests {
                 )
             })
             .collect();
-        let mut brains: Vec<(&str, Box<dyn Interpreter>)> = vec![(
-            "gpt",
-            crate::tools::load_embedded_gpt(0.7).expect("built-in GPT"),
+        let brains: Vec<(&str, Box<dyn Interpreter>)> = vec![(
+            "router",
+            Box::new(crate::brain::Router::load(None, 0.7).expect("a trained router")),
         )];
-        if let Ok(router) = crate::tools::load_embedded_router(0.7) {
-            brains.push(("router", router));
-        }
         for (name, brain) in &brains {
             let (mut plain, mut fixed, mut changed) = (0, 0, 0);
             for (text, intent) in &rows {

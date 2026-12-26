@@ -1,9 +1,11 @@
-// Cyore's Stage 3 agent: turns plain-English requests into commands with the `intent` model,
+// Cyore's Stage 3 agent: turns plain-English requests into commands with a small router
+// and a language model (brain.rs),
 // and runs each one only after a safety check and the user's explicit confirmation.
 // See agent/README.md and the add-agent design.
 
 pub mod activity;
 pub mod agent;
+pub mod brain;
 pub mod builtin;
 pub mod clipboard;
 pub mod conversation;
@@ -24,6 +26,7 @@ pub mod manual;
 pub mod memory;
 pub mod notes;
 pub mod quoting;
+pub mod qwen;
 pub mod readings;
 pub mod research;
 pub mod rules;

@@ -67,7 +67,7 @@ apply:
 │ ✻ Cyore v0.7.0                               │
 │   Type plain English or a command.           │
 │                                              │
-│   brain: router + GPT, embedded int8         │
+│   brain: router (built in) + Qwen (optional) │
 │   cwd:   ~/Code/Ananto/cyore-ai              │
 │                                              │
 │   Nothing runs until you answer y.           │
@@ -1011,63 +1011,36 @@ Each Windows program is allowed only in exactly these read-only forms (`ipconfig
 `route delete` or `certutil -urlcache` are refused). Tested in Windows mode on Linux; not run on a
 real Windows machine here.
 
-## Two brains: a router and a GPT (`--brain`)
+## Two brains: a router and Qwen
 
-Cyore has two of its own models; no outside AI, no internet (add-router-brains):
+- The **router** (Cyore's own; embedding → BiGRU → intent + slot heads, int8, built in) reads every
+  request first. When it is sure which command is meant and found every value, it fills the
+  catalog's template itself, copying names exactly as typed.
+- **Qwen3.5-0.8B** (open, Apache-2.0, 4-bit; `src/qwen/`) gets the rest. It sees the nearest catalog
+  examples and the router's best guesses, and a grammar lets it write only those command forms
+  or `unknown`. It runs in llama.cpp's `llama-server`, a child process on a private socket,
+  started when first needed and stopped after two idle minutes.
 
-- the **router** (embedding → BiGRU → intent + slot heads, 132 KB int8) reads every request
-  first. When it is sure which command is meant and found every value it needs, it fills the
-  catalog's template itself, copying names exactly as typed. It trains in about a minute.
-- the **GPT** (a tiny decoder-only transformer, 2.3 MB int8) gets everything else: requests the
-  router is unsure of or reads as unsupported, questions to answer in words, plans, and
-  questions about the last output. It takes hours to train.
+`cyore model install` downloads both files once (pinned, SHA-256 checked, after `y`). Without them the
+router works alone. The safety layer and the `y` are the same for both brains.
 
-```text
-$ cyore --dry-run what files are in Downloads
-● Shell(ls -la Downloads)
-  Lists the files in a folder · list_files, confidence 0.96        ← the router; the GPT is not asked
-```
+Development set (470 commands, 33 requests to refuse; `make brain-eval`, 2026-12-26):
 
-Development set (483 hand-written requests, int8, threshold 0.7; `make router-routed`):
-
-| | Intent | Command | ms per request |
+| | Right command | Wrong command shown | Command for a request to refuse |
 |---|---|---|---|
-| router alone (`--brain router`) | 94.8% | 93.2% | 2.1 |
-| GPT alone (`--brain gpt`) | 78.5% | 73.7% | 12.4 |
-| routed pair (`--brain auto`, the default) | 92.3% | 91.1% | 3.7 |
+| router alone | 88.3% | 7 | 1 |
+| router, then Qwen | 94.3% | 10 | 2 |
 
-The router answered 88% of the requests itself. On commands the router alone scores higher
-than the pair: for the 12% it passes on, its own unsure guess is right more often than the
-GPT. The pair is the default anyway, because only the GPT answers in words and plans; with
-the router alone an unsure request gets "could you rephrase?". Neither explains output:
-"what does this mean?" is answered by rules (`src/readings.rs`, `src/logs.rs`).
-
-`--router DIR` and `--model DIR` load the router and the GPT from directories. The safety layer
-and the `y` are the same for both brains.
+Qwen was asked for 80 of the 503 requests, 0.6 s each on a Ryzen 5 5600G; starting it takes
+about 1.5 s more. The tiny GPT it replaced could also plan several steps for one goal
+("check my network setup"); that is gone for now. Output is explained by rules
+(`src/readings.rs`, `src/logs.rs`), never by a model.
 
 ## One file (Stage 4)
 
-`make release` builds `./target/dist/cyore` with both int8 brains built in. `build.rs` copies
-`data/models/router/{model-q8.bpk,meta.json}` and `data/models/gpt/{model-q8.bpk,meta.json,tokenizer.json}`
-into the build (`CYORE_ROUTER_DIR`, `CYORE_GPT_DIR` pick other directories), and
-`src/embedded.rs` loads them with `include_bytes!` and Burn's zero-copy
-`BurnpackStore::from_static`. Each brain is optional: a brain that was not trained is left out,
-and `cyore` then looks for it in its directory on disk, or goes without it. `--help` says what is
-built in:
-
-```text
-$ ./target/dist/cyore --help | tail -1
-Built in: router, embedded int8 (132 KB), then GPT, embedded int8 (2335 KB) when the router is unsure
-```
-
-`make release GPT=0` on a checkout without a GPT builds a router-only `cyore` in about a minute.
-
-| | Size | Peak RAM | One request |
-|---|---|---|---|
-| `./target/dist/cyore`, router + GPT | 5.88 MiB | ≤ 13.3 MiB | 17 ms (router), 48 ms (GPT asked) |
-| `./target/dist/cyore`, router only | 3.57 MiB | ≤ 13.3 MiB | 14 ms |
-
-(Measured 2026-12-15 on a laptop, whole process including start-up, one dry-run request.)
+`make release` builds `./target/dist/cyore` with the int8 router built in: `build.rs` copies
+`data/models/router/{model-q8.bpk,meta.json}` into the build (`CYORE_ROUTER_DIR` picks another
+directory). `--router DIR` loads one at run time. `--help` says which brains there are.
 The Stage 4 targets are ≤ 30 MB and < 100 MB.
 
 ## Limits

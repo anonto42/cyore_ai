@@ -1,8 +1,8 @@
 // The model's answer as it is written (streaming), and Esc to stop it.
 //
-// The GPT writes its reply one token at a time. Instead of waiting for the whole reply, the agent
-// installs a *sink* around one model call (`stream`): every time the reply grows, the GPT
-// interpreter (tools.rs) calls `emit` with the words so far, and the sink shows them (in the
+// Qwen writes its reply one token at a time. Instead of waiting for the whole reply, the agent
+// installs a *sink* around one model call (`stream`): every time the reply grows, the
+// model (qwen/mod.rs) calls `emit` with the words so far, and the sink shows them (in the
 // full-screen frame, as a live block under the conversation that is replaced as it grows). The
 // same call watches a cancel flag, set by Esc in the "Thinking…" spinner (activity.rs): `emit`
 // returns `false` and generation stops where it is.

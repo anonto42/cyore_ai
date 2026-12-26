@@ -180,13 +180,13 @@ impl Memory {
 
     /// The finished turns the model can be given before the next request (the turn in progress,
     /// which is that request itself, is left out, and so are replies not of the model's kind).
-    pub fn model_turns(&self) -> Vec<intent::gpt::Turn> {
+    pub fn model_turns(&self) -> Vec<crate::brain::Turn> {
         let finished = self.turns.len() - usize::from(self.in_turn);
         self.turns
             .iter()
             .take(finished)
             .filter(|t| !t.reply.is_empty())
-            .map(|t| intent::gpt::Turn {
+            .map(|t| crate::brain::Turn {
                 request: t.request.clone(),
                 reply: t.reply.clone(),
             })

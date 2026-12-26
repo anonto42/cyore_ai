@@ -15,13 +15,13 @@ asdf qwer zxcv                       => says i don't know the words && nothing r
 blorp                                => says i don't know the words
 zzzz xxxx                            => says i don't know the words
 make me a sandwich                   => nothing runs
-what is the meaning of life          => nothing runs
+# A question, not a command: a Wikipedia search is offered (add-pretrained-brain).
+what is the meaning of life          => says wikipedia
 install vim                          => nothing runs
 shutdown the computer                => nothing runs
 play some music                      => nothing runs
 send an email to bob                 => nothing runs
 order a pizza                        => nothing runs
-# The GPT proposes `ip route` here (confidence 0.71): a command it is less than 0.9 sure of is not
-# proposed for a request the router passed on (GPT_COMMAND_SURE, gate-unsure-gpt).
+# No command for a request like this: the second brain must refuse too, or be unsure.
 open the pod bay doors               => nothing runs
 remove the item from my list         => not i don't know the words

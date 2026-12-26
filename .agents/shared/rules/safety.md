@@ -176,6 +176,16 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      and run, and runs the release's installer only after `y`. Cyore never checks for or installs
      updates by itself.
 
-15. **No Secrets in the Repo:**
+15. **The Language Model Is Local and Only Proposes (add-pretrained-brain):**
+   - Qwen runs in `llama-server`, started by `agent/src/qwen/server.rs` with fixed arguments (it is
+     not on the allowlist and no request can start it). It listens only on a Unix socket in a
+     0700 folder (Windows: 127.0.0.1 with a random key) and stops when idle and at exit.
+   - Its grammar allows only catalog and learned command forms; the result is matched to a template
+     again, then goes through `safety::check` and `y` like any other. When the router is sure a
+     request is out of scope, Qwen may answer a question in words, never with a command.
+   - `cyore model install` shows source, size and license, downloads only after `y`, and keeps only
+     files whose SHA-256 matches the pinned value.
+
+16. **No Secrets in the Repo:**
    - Never commit API keys, tokens, or credentials. Training datasets must not contain real secrets,
      hostnames, or personal paths.

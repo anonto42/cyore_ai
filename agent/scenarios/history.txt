@@ -22,3 +22,4 @@ show disk space and list the files | n | n | history => says df -h && says ls -l
 teach dc = df -h | dc | n | history                 => says df -h
 # Only the last 20 commands are kept: the first (date) is gone.
 date | n | whoami | n | pwd | n | uptime | n | hostname | n | df -h | n | free -h | n | ls | n | ls -la | n | uname -a | n | git status | n | id | n | nproc | n | uname -r | n | ls src | n | ls logs | n | wc -l notes.txt | n | wc -l data.json | n | cat notes.txt | n | head -n 1 notes.txt | n | tail -n 1 notes.txt | n | grep -n TODO notes.txt | n | history => says 20. grep -n TODO notes.txt && says 1. pwd && not 21.
+show the files in src | n | do that again but for logs | n => says Shell(ls -la logs)

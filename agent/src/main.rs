@@ -2,19 +2,14 @@
 // shows it, and runs it only if you answer "y". See agent/README.md.
 
 use std::io::{self, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use agent::agent::{Agent, Settings};
-use agent::embedded::{self, Brain, ModelSource};
+use agent::brain::{self, DEFAULT_THRESHOLD, Routed, Router};
+use agent::qwen::{self, Qwen};
 use agent::runner::ProcessRunner;
-use agent::tools::{
-    GptInterpreter, Interpreter, RoutedInterpreter, RouterInterpreter, load_embedded_gpt,
-    load_embedded_router,
-};
-use intent::gpt::GptPredictor;
-use intent::predict::DEFAULT_THRESHOLD;
 
 const USAGE: &str = "\
 Cyore: plain English in, terminal commands out. Nothing runs until you answer \"y\".
@@ -22,17 +17,15 @@ Cyore: plain English in, terminal commands out. Nothing runs until you answer \"
 Usage:
   cyore [OPTIONS]              interactive: type requests, `help` for tools, `quit` to leave
   cyore [OPTIONS] <request...> one request, then exit (options go before the request)
+  cyore model install          download the language model (once; asks y); also: status, remove
   cyore upgrade                update to the latest release (asks y; checks the checksum)
   cyore --version              print the version
 
 Options:
-  --brain NAME       Which brains answer: auto (the router, then the GPT when the router is
-                     unsure), router (the router alone) or gpt (the GPT alone)  [default: auto]
   --router DIR       Load the router from this directory instead of the one built in
                      (without a built-in router: data/models/router)
-  --model DIR        Load the GPT from this directory instead of the one built in
-                     (without a built-in GPT: data/models/gpt)
-  --threshold P      Minimum model confidence, 0..1        [default: 0.7]
+  --threshold P      Least router confidence, 0..1; under it the language model is asked
+                     [default: 0.7]
   --timeout SECS     Kill a command after this many seconds [default: 10]
   --dry-run          Show commands but never run them (shortcuts and learned tools are not saved)
   --continue, -c     Reopen the last saved conversation (/resume inside Cyore picks another)
@@ -54,11 +47,8 @@ Options:
   --help             Show this message";
 
 struct Options {
-    /// `--model DIR`: the GPT's directory.
-    model: Option<PathBuf>,
-    /// `--router DIR`: the router's directory (add-router-brains).
+    /// `--router DIR`: the router's directory.
     router: Option<PathBuf>,
-    brain: Brain,
     threshold: f32,
     timeout: u64,
     dry_run: bool,
@@ -154,9 +144,7 @@ fn default_scope_file() -> Option<PathBuf> {
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut o = Options {
-        model: None,
         router: None,
-        brain: Brain::Auto,
         threshold: DEFAULT_THRESHOLD,
         timeout: 10,
         dry_run: false,
@@ -191,18 +179,12 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                         .to_string(),
                 )
             }
-            "--model" | "--router" | "--threshold" | "--timeout" | "--shortcuts" | "--skills"
-            | "--notes" | "--findings" | "--rules" | "--scope" | "--brain" => {
+            "--router" | "--threshold" | "--timeout" | "--shortcuts" | "--skills" | "--notes"
+            | "--findings" | "--rules" | "--scope" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 let bad = || format!("{arg}: invalid value '{value}'");
                 match arg.as_str() {
-                    "--model" => o.model = Some(PathBuf::from(value)),
                     "--router" => o.router = Some(PathBuf::from(value)),
-                    "--brain" => {
-                        o.brain = Brain::parse(value).ok_or_else(|| {
-                            format!("--brain: unknown brain '{value}' (use auto, router or gpt)")
-                        })?
-                    }
                     "--shortcuts" => o.shortcuts = Some(PathBuf::from(value)),
                     "--skills" => o.skills = Some(PathBuf::from(value)),
                     "--notes" => o.notes = Some(PathBuf::from(value)),
@@ -224,93 +206,6 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         }
     }
     Ok(Some(o))
-}
-
-/// Load the GPT from the copy built into cyore or from a directory.
-fn load_gpt(source: &ModelSource, threshold: f32) -> Result<Box<dyn Interpreter>, String> {
-    let dir = match source {
-        ModelSource::Embedded => return load_embedded_gpt(threshold),
-        ModelSource::Dir(dir) => dir,
-    };
-    // The f32 model if there is one (just trained), else the int8 copy.
-    GptPredictor::load(dir)
-        .or_else(|_| GptPredictor::load_q8(dir))
-        .map(|predictor| {
-            Box::new(GptInterpreter {
-                predictor,
-                threshold,
-            }) as Box<dyn Interpreter>
-        })
-        .map_err(|e| format!("{e} (train it with `make gpt-train`)"))
-}
-
-/// Load the router from the copy built into cyore or from a directory (add-router-brains).
-fn load_router(source: &ModelSource, threshold: f32) -> Result<Box<dyn Interpreter>, String> {
-    let dir = match source {
-        ModelSource::Embedded => return load_embedded_router(threshold),
-        ModelSource::Dir(dir) => dir,
-    };
-    intent::router::Predictor::load(dir)
-        .or_else(|_| intent::router::Predictor::load_q8(dir))
-        .map(|predictor| {
-            Box::new(RouterInterpreter::new(predictor, threshold)) as Box<dyn Interpreter>
-        })
-        .map_err(|e| format!("{e} (train it with `make router-train`: seconds)"))
-}
-
-/// Where each brain would come from: the flag's directory, else the embedded copy, else the
-/// default directory.
-fn sources(
-    options_router: Option<&Path>,
-    options_gpt: Option<&Path>,
-) -> (ModelSource, ModelSource) {
-    (
-        embedded::choose(
-            options_router,
-            embedded::router().is_some(),
-            Path::new(embedded::ROUTER_DIR),
-        ),
-        embedded::choose(
-            options_gpt,
-            embedded::embedded().is_some(),
-            Path::new(embedded::DEFAULT_DIR),
-        ),
-    )
-}
-
-/// The brains `--brain` asks for, and their description for the banner and `/status`.
-///
-/// `auto` routes when both brains load, and uses the one that loads when only one does, so a
-/// build with only the cheap router still works. A brain named with `--router`/`--model` must
-/// load, so a typo in a path is never hidden.
-fn load(
-    brain: Brain,
-    (router_src, gpt_src): (&ModelSource, &ModelSource),
-    explicit: (bool, bool),
-    threshold: f32,
-) -> Result<(Box<dyn Interpreter>, String), String> {
-    match brain {
-        Brain::Router => load_router(router_src, threshold)
-            .map(|r| (r, embedded::describe(Some(router_src), None))),
-        Brain::Gpt => {
-            load_gpt(gpt_src, threshold).map(|g| (g, embedded::describe(None, Some(gpt_src))))
-        }
-        Brain::Auto => {
-            let router = load_router(router_src, threshold);
-            let gpt = load_gpt(gpt_src, threshold);
-            match (router, gpt) {
-                (Ok(r), Ok(g)) => Ok((
-                    Box::new(RoutedInterpreter::new(r, g, threshold)) as Box<dyn Interpreter>,
-                    embedded::describe(Some(router_src), Some(gpt_src)),
-                )),
-                (Err(e), _) if explicit.0 => Err(e),
-                (_, Err(e)) if explicit.1 => Err(e),
-                (Ok(r), Err(_)) => Ok((r, embedded::describe(Some(router_src), None))),
-                (Err(_), Ok(g)) => Ok((g, embedded::describe(None, Some(gpt_src)))),
-                (Err(r), Err(g)) => Err(format!("no brain to load.\n  router: {r}\n  GPT: {g}")),
-            }
-        }
-    }
 }
 
 /// Switch the terminal to the alternate screen (a clean fixed page that is thrown away on exit, so
@@ -381,6 +276,17 @@ fn main() -> ExitCode {
             println!("cyore {}", agent::upgrade::VERSION);
             return ExitCode::SUCCESS;
         }
+        // As exact as `upgrade`, so `cyore model trains in docs` stays a request.
+        ["model", action @ ("install" | "status" | "remove")] => {
+            let stdin = io::stdin();
+            return match qwen::install::run(action, &mut stdin.lock(), &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ["upgrade"] | ["--upgrade"] => {
             let stdin = io::stdin();
             return match agent::upgrade::run(&mut stdin.lock(), &mut io::stdout()) {
@@ -396,13 +302,7 @@ fn main() -> ExitCode {
     let options = match parse(&args) {
         Ok(Some(o)) => o,
         Ok(None) => {
-            // What is built in (a brain that is not is loaded from its directory at start).
-            let router = embedded::router().map(|_| ModelSource::Embedded);
-            let gpt = embedded::embedded().map(|_| ModelSource::Embedded);
-            println!(
-                "{USAGE}\n\nBuilt in: {}",
-                embedded::describe(router.as_ref(), gpt.as_ref())
-            );
+            println!("{USAGE}\n\nBrains: {}", brain::describe());
             return ExitCode::SUCCESS;
         }
         Err(message) => {
@@ -427,28 +327,29 @@ fn main() -> ExitCode {
             }
         };
     }
-    // Stage 4: each brain from its flag's directory, else built in, else its default directory.
-    let (router_src, gpt_src) = sources(options.router.as_deref(), options.model.as_deref());
-    let explicit = (options.router.is_some(), options.model.is_some());
-    let (interpreter, brain_info) = match load(
-        options.brain,
-        (&router_src, &gpt_src),
-        explicit,
-        options.threshold,
-    ) {
-        Ok(loaded) => loaded,
+    // The router is loaded now (milliseconds); Qwen only starts with the first request the
+    // router is not sure of. Without it the router's answers stand.
+    let router = match Router::load(options.router.as_deref(), options.threshold) {
+        Ok(router) => router,
         Err(message) => {
             eprintln!("error: {message}");
             return ExitCode::FAILURE;
         }
     };
+    let skills_file = options.skills.clone().or_else(default_skills_file);
+    let skills = skills_file
+        .as_ref()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
+    let qwen = Qwen::new(qwen::server::Server::default(), skills);
+    let interpreter = Box::new(Routed::new(router, qwen, options.threshold));
     let runner = ProcessRunner::default();
     let settings = Settings {
         timeout: Duration::from_secs(options.timeout),
         dry_run: options.dry_run,
         home: std::env::var("HOME").ok(),
         shortcuts_file: options.shortcuts.clone().or_else(default_shortcuts_file),
-        skills_file: options.skills.clone().or_else(default_skills_file),
+        skills_file,
         notes_dir: options.notes.clone().or_else(default_notes_dir),
         findings_dir: options.findings.clone().or_else(default_findings_dir),
         rules_file: options.rules.clone().or_else(default_rules_file),
@@ -473,7 +374,7 @@ fn main() -> ExitCode {
         fullscreen: cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal(),
         // ↑ and ↓ reach requests from earlier sessions (~/.config/cyore/history).
         history_file: agent::history::default_file(),
-        brain_info: brain_info.clone(),
+        brain_info: brain::describe(),
         // Conversations are saved for an interactive session (add-conversation-context), never
         // for a one-off request or a dry run (which saves nothing).
         conversations: (options.request.is_empty()
@@ -506,7 +407,7 @@ fn main() -> ExitCode {
     let mut input = stdin.lock();
     let mut out = io::stdout().lock();
     let result = if options.request.is_empty() {
-        let banner = agent.banner(&brain_info);
+        let banner = agent.banner(&brain::describe());
         // The full-screen frame runs on the alternate screen on Unix at a terminal (same test as
         // the line editor); otherwise fall back to the plain streamed-line interactive loop.
         if agent.settings_fullscreen() {
@@ -544,45 +445,23 @@ mod tests {
     }
 
     #[test]
-    fn test_brain_flag() {
-        // auto is the default; router and gpt pick one brain; the old names are a usage error.
-        let o = parse(&args(&["--dry-run", "uptime"])).unwrap().unwrap();
-        assert_eq!(o.brain, Brain::Auto);
-        for (name, brain) in [
-            ("auto", Brain::Auto),
-            ("router", Brain::Router),
-            ("gpt", Brain::Gpt),
-        ] {
-            let o = parse(&args(&["--brain", name, "uptime"])).unwrap().unwrap();
-            assert_eq!(o.brain, brain);
-            assert_eq!(o.request, ["uptime"]);
+    fn test_options_and_request() {
+        let o = parse(&args(&[
+            "--dry-run",
+            "--threshold",
+            "0.5",
+            "git",
+            "log",
+            "--oneline",
+        ]))
+        .unwrap()
+        .unwrap();
+        assert!(o.dry_run);
+        assert_eq!(o.threshold, 0.5);
+        assert_eq!(o.request, ["git", "log", "--oneline"]);
+        // The options of the brains Qwen replaced are errors, not requests.
+        for old in ["--brain", "--model"] {
+            assert!(parse(&args(&[old, "x"])).is_err(), "{old}");
         }
-        for old in ["joint", "transformer", "llama"] {
-            let err = parse(&args(&["--brain", old])).err().unwrap();
-            assert!(err.contains("auto, router or gpt"), "{err}");
-        }
-        let o = parse(&args(&["--router", "/tmp/r", "--model", "/tmp/g"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(o.router.as_deref(), Some(Path::new("/tmp/r")));
-        assert_eq!(o.model.as_deref(), Some(Path::new("/tmp/g")));
-    }
-
-    #[test]
-    fn test_named_brain_must_load() {
-        // A missing directory given with --router is an error, not a silent fallback.
-        let missing = ModelSource::Dir("/nonexistent/router".into());
-        let gpt = ModelSource::Dir("/nonexistent/gpt".into());
-        let err = load(Brain::Auto, (&missing, &gpt), (true, false), 0.7)
-            .err()
-            .unwrap();
-        assert!(err.contains("make router-train"), "{err}");
-        let err = load(Brain::Auto, (&missing, &gpt), (false, false), 0.7)
-            .err()
-            .unwrap();
-        assert!(
-            err.contains("no brain") && err.contains("make gpt-train"),
-            "{err}"
-        );
     }
 }
