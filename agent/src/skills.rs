@@ -153,7 +153,20 @@ impl SkillStore {
     /// learned tool, and its words (verbs read through `SYNONYMS`) must fit one form's phrase
     /// better than any other. Forms with `{values}` are left to their exact phrases.
     pub fn closest(&self, step: &str) -> Closest {
-        let best = self.ranked(step);
+        let mut best = self.ranked(step);
+        // Among equal fits, the one that says the request's first word: "count repeated lines"
+        // is `uniq -c`, not `uniq -d`.
+        let tied = best
+            .iter()
+            .take_while(|b| score(b) == score(&best[0]))
+            .count();
+        if let Some(first) = request_words(step).first().filter(|_| tied > 1) {
+            let says = |b: &Candidate| crate::device::content_words(&b.2).contains(first);
+            let mut fits = (0..tied).filter(|&i| says(&best[i]));
+            if let (Some(i), None) = (fits.next(), fits.next()) {
+                best = vec![best.swap_remove(i)];
+            }
+        }
         let one = |b: &Candidate| {
             Closest::One(b.2.clone(), crate::shortcuts::fill(&b.3, &b.4), b.4.clone())
         };
@@ -180,6 +193,50 @@ impl SkillStore {
             && self.ranked(step).first().is_some_and(|b| b.5 == 0)
     }
 
+    /// The request's words that a chosen command does nothing with ("get the mail servers of
+    /// example.com with dig" → `dig example.com`: mail, server), so that the owner sees them
+    /// before the y.
+    fn unused(&self, step: &str, phrase: &str, values: &BTreeMap<String, String>) -> Vec<String> {
+        let Some(tool) = self
+            .tools
+            .iter()
+            .find(|t| t.forms.iter().any(|(p, _)| p == phrase))
+        else {
+            return Vec::new();
+        };
+        let command = tool.forms.iter().find(|(p, _)| p == phrase).map(|f| &f.1);
+        let mut known: Vec<String> = tool
+            .forms
+            .iter()
+            .filter(|(_, c)| Some(c) == command)
+            .flat_map(|(p, _)| crate::device::content_words(p))
+            .collect();
+        if let Some(card) = self.card(&tool.name) {
+            known.extend(crate::device::content_words(&card.purpose));
+        }
+        known.extend(
+            values
+                .values()
+                .flat_map(|v| crate::device::content_words(v)),
+        );
+        let known: Vec<String> = known.iter().map(|w| synonym(w)).collect();
+        let mut unused: Vec<String> = request_words(step)
+            .into_iter()
+            .filter(|w| {
+                let read = synonym(w);
+                *w != tool.name
+                    && !known.contains(&read)
+                    && !generic(&read)
+                    && !REQUEST_VERBS
+                        .iter()
+                        .chain(NOT_VALUES)
+                        .any(|v| synonym(v) == read)
+            })
+            .collect();
+        unused.dedup();
+        unused
+    }
+
     /// The forms that fit `step`, best first (see `closest`).
     fn ranked(&self, step: &str) -> Vec<Candidate> {
         // A question about a tool is not a request to run it, unless it asks the tool
@@ -195,6 +252,11 @@ impl SkillStore {
         {
             return Vec::new();
         }
+        // "sort names.txt and remove duplicates" is one request: `sort -u`. Not for uniq, whose
+        // `--unique` shows only the lines that are never repeated.
+        let once =
+            without_duplicates(step).filter(|_| !request_words(step).contains(&"uniq".to_string()));
+        let step = once.as_deref().unwrap_or(step);
         let plain = request_words(step);
         let words: Vec<String> = plain.iter().map(|w| synonym(w)).collect();
         let said = surface_words(step);
@@ -281,7 +343,9 @@ impl SkillStore {
                     .any(|d| {
                         !values.values().any(|v| v == d)
                             && !phrase.split_whitespace().any(|p| p == d)
-                    });
+                    })
+                    // "a new session called work" is not a session without that name.
+                    || named_value(step).is_some_and(|n| !values.values().any(|v| *v == n));
                 if dropped {
                     continue;
                 }
@@ -317,6 +381,12 @@ impl SkillStore {
                     continue;
                 }
                 let missed = wanted.len() - hits;
+                // A folder is not a number: "1 level of docs" is not `tree -a 1`.
+                if values.get("dir").is_some_and(|d| {
+                    d.chars().all(|c| c.is_ascii_digit()) && !std::path::Path::new(d).exists()
+                }) {
+                    continue;
+                }
                 // Only the verb in common ("show"), while the request says more: "show kernel
                 // messages with journalctl" is not `journalctl --show-cursor`.
                 let verb = |w: &str| w == "list" || REQUEST_VERBS.iter().any(|v| synonym(v) == w);
@@ -332,6 +402,21 @@ impl SkillStore {
                         && !NOT_VALUES.iter().any(|n| synonym(n) == *w)
                 });
                 if verb_only && said_more {
+                    continue;
+                }
+                // Nor is an option on "show" alone, when its phrase does not say that word:
+                // "show the tree of docs" is not `tree -a docs` ("All files are printed").
+                let shown_only = wanted
+                    .iter()
+                    .filter(|w| words.contains(w))
+                    .all(|w| w == "list");
+                if hits > 0
+                    && shown_only
+                    && command.contains(" -")
+                    && !crate::device::content_words(&fixed.join(" "))
+                        .iter()
+                        .any(|w| synonym(w) == "list" && plain.contains(w))
+                {
                     continue;
                 }
                 // A word said as the phrase says it, singular or plural alike, counts twice; one
@@ -402,6 +487,11 @@ impl SkillStore {
             .enumerate()
             .map(|(i, &word)| {
                 let bare = word.trim_end_matches([',', '.', '?', '!']);
+                // "the sha1 of names.txt" is sha1sum, not Cyore's own SHA-256.
+                let sum = format!("{bare}sum");
+                if bare.starts_with("sha") && self.tools.iter().any(|t| t.name == sum) {
+                    return word.replacen(bare, &sum, 1);
+                }
                 let plain = bare.len() >= 3
                     && bare.chars().all(|c| c.is_ascii_lowercase() || c == '-')
                     && !self.tools.iter().any(|t| t.name == bare);
@@ -491,6 +581,19 @@ impl SkillStore {
             "expression",
             "expressions",
         ];
+        const CONTAINING_SMALL: &[&str] = &[
+            "containing",
+            "contain",
+            "contains",
+            "have",
+            "has",
+            "how",
+            "many",
+            "show",
+            "list",
+            "which",
+            "what",
+        ];
         const SMALL: &[&str] = &[
             "a", "all", "an", "and", "can", "could", "do", "for", "i", "in", "it", "just", "make",
             "me", "my", "of", "please", "run", "the", "to", "use", "using", "via", "want", "with",
@@ -525,12 +628,26 @@ impl SkillStore {
             .rev()
             .filter(|t| named.as_ref().is_none_or(|n| *n == t.name))
             .find_map(|t| Some((t, main(t)?)))?;
-        // "… search … for <pattern> in <place> …", "find <pattern> in <place>".
-        let verb = words.iter().position(|w| is(w, VERBS))?;
-        let start = words[verb..]
+        // "… search … for <pattern> in <place> …", "find <pattern> in <place>", and with the
+        // program named: "list files containing <pattern> in <place>".
+        const CONTAINING: &[&str] = &["containing", "contain", "contains", "have", "has"];
+        let containing = words
             .iter()
-            .position(|w| is(w, &["for"]))
-            .map_or(verb + 1, |i| verb + i + 1);
+            .position(|w| is(w, CONTAINING))
+            .filter(|_| named.is_some());
+        let start = match containing {
+            Some(at) => at + 1,
+            None => {
+                let verb = words.iter().position(|w| is(w, VERBS))?;
+                words[verb..]
+                    .iter()
+                    .position(|w| is(w, &["for"]))
+                    .map_or(verb + 1, |i| verb + i + 1)
+            }
+        };
+        // "files containing X": their names, which is an option of its own (`rg -l`).
+        let names_only =
+            containing.is_some_and(|at| at > 0 && is(words[at - 1], &["file", "files"]));
         let within = words[start..]
             .iter()
             .rposition(|w| is(w, &["in", "inside", "under", "within"]))
@@ -539,7 +656,9 @@ impl SkillStore {
         let ends = |from: usize| {
             words[from..]
                 .iter()
-                .position(|w| is(w, FAST) || is(w, &["with", "using", "via", "ignoring", "please"]))
+                .position(|w| {
+                    is(w, FAST) || is(w, &["with", "using", "via", "use", "ignoring", "please"])
+                })
                 .map_or(words.len(), |i| from + i)
         };
         let pattern_end = within.unwrap_or_else(|| ends(start));
@@ -628,13 +747,19 @@ impl SkillStore {
                 !is(w, FAST)
                     && !is(w, SMALL)
                     && !is(w, VERBS)
+                    && !(containing.is_some() && is(w, CONTAINING_SMALL))
                     && !w.eq_ignore_ascii_case(&tool.name)
             })
             .flat_map(|w| crate::device::content_words(w))
             .map(|w| synonym(&w))
             .filter(|w| !generic(w)) // "search hidden files": the option is about "hidden"
             .collect();
-        let (phrase, command) = if extra.is_empty() {
+        let (phrase, command) = if names_only {
+            tool.forms
+                .iter()
+                .find(|(p, c)| p.contains("files with match") && c.ends_with(" {pattern} {file}"))?
+                .clone()
+        } else if extra.is_empty() {
             main
         } else {
             tool.forms
@@ -1034,6 +1159,18 @@ fn request_values(
             word.contains(['.', '/', '~']) || word.chars().any(|c| c.is_ascii_digit());
         left.push((word.to_string(), looks_like_value));
     }
+    // jq needs a filter: `.` is the whole file. Not when the request has a word that could be the
+    // filter ("get name from data.json").
+    let shape = |w: &str| ["pretty", "nice", "nicely", "format", "formatted"].contains(&w);
+    if tool == "jq"
+        && names.ends_with(&["text", "file"])
+        && left.iter().all(|(w, value)| *value || shape(w))
+    {
+        left.retain(|(w, _)| !shape(w));
+        if left.len() + 1 == names.len() {
+            left.insert(left.len().saturating_sub(1), (".".to_string(), true));
+        }
+    }
     // Files are taken only from words that look like paths, when the request has any: "join
     // the lines of a.txt with paste" is never `paste join a.txt`, "dump a.txt as hex" never
     // `od a.txt hex` (add-value-learning). The other places take the other words, in order
@@ -1079,15 +1216,42 @@ fn request_values(
             } else {
                 others.pop().map(|(w, _)| w)
             };
-            values.insert(n.to_string(), value?);
+            let value = value?;
+            // "shuffle the lines of notes.txt" is not `shuf -n shuffle notes.txt`.
+            if n.starts_with("count") && !value.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            values.insert(n.to_string(), value);
         }
         return Some(values);
     }
     // Numbers and web addresses are taken only from words that look like values: "count from 1
     // to 10 with seq" is `seq 1 10`, never `seq count 1 10` (add-value-learning).
     let shaped = names.iter().any(|n| n.starts_with("count") || *n == "url");
+    // "from 0 to 10 by 5": the step is the middle one of three numbers (seq FIRST INCREMENT
+    // LAST).
+    if names == ["count", "count2", "count3"] {
+        let words: Vec<&str> = step.split_whitespace().collect();
+        let by = words.iter().position(|w| w.eq_ignore_ascii_case("by"));
+        let step_by = by.and_then(|i| words.get(i + 1));
+        let numbers: Vec<usize> = (0..left.len()).filter(|&i| left[i].1).collect();
+        if let ([_, middle, last], Some(by)) = (numbers.as_slice(), step_by)
+            && left[*last].0 == *by
+        {
+            left.swap(*middle, *last);
+        }
+    }
     let given = left.len();
-    if left.len() != names.len() || shaped {
+    // "2 levels of docs": a number for the number, any word for the folder.
+    let fits = left.len() == names.len()
+        && names.iter().zip(&left).all(|(n, (w, value))| {
+            if n.starts_with("count") {
+                w.chars().all(|c| c.is_ascii_digit())
+            } else {
+                *value || *n != "url"
+            }
+        });
+    if left.len() != names.len() || (shaped && !fits) {
         left.retain(|(_, value)| *value);
     }
     // A missing folder is the current one: "show only directories with tree" → `tree -d .`.
@@ -1162,6 +1326,7 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     // (Singular: a phrase's words are made singular before they are compared.)
     ("content", &["inside", "contents"]),
     ("directory", &["folder"]),
+    ("depth", &["level", "deep"]),
 ];
 
 /// A word as the matcher compares it: its stem, read through `SYNONYMS` ("showing" → "list").
@@ -1205,6 +1370,36 @@ fn generic(word: &str) -> bool {
     ["file", "line"].iter().any(|g| synonym(g) == word)
 }
 
+/// `step` with "and remove duplicates" read as "unique", if it says that.
+fn without_duplicates(step: &str) -> Option<String> {
+    let lower = step.to_ascii_lowercase();
+    let at = ["and remove", "and drop", "without", "removing"]
+        .iter()
+        .find_map(|start| {
+            [
+                "duplicates",
+                "the duplicates",
+                "duplicate lines",
+                "repeated lines",
+            ]
+            .iter()
+            .find_map(|what| {
+                let said = format!("{start} {what}");
+                lower.find(&said).map(|i| (i, said.len()))
+            })
+        })?;
+    // Lowercasing ASCII keeps every position.
+    Some(format!("{}unique{}", &step[..at.0], &step[at.0 + at.1..]))
+}
+
+/// The word after "called" or "named" ("a new session called work"), when it is a name.
+fn named_value(step: &str) -> Option<String> {
+    let mut words = step.split_whitespace();
+    words.find(|w| matches!(w.to_ascii_lowercase().as_str(), "called" | "named"))?;
+    let name = words.next()?.trim_end_matches(['?', '!', ',', '.']);
+    (!name.is_empty() && !name.starts_with(['"', '\''])).then(|| name.to_string())
+}
+
 /// Words that ask to change something: a learned form must say them (or a synonym) to fit.
 const CHANGE_VERBS: &[&str] = &[
     "make",
@@ -1224,6 +1419,17 @@ const CHANGE_VERBS: &[&str] = &[
     "move",
     "copy",
     "append",
+    // "stop all docker containers" is not `docker container ls`.
+    "stop",
+    "kill",
+    "restart",
+    "disconnect",
+    "disable",
+    "enable",
+    "close",
+    "reset",
+    "upload",
+    "send",
 ];
 
 /// First words after which a learned tool's name names it ("list docker containers").
@@ -1411,7 +1617,12 @@ pub fn manual_forms(
             && !crate::device::content_words(&f.words)
                 .iter()
                 .any(|w| summary_words.contains(&stem(w)));
-        if let Some(described) = described(tool, &f.summary).filter(|_| !option || cryptic) {
+        // An option with a number too: `shuf -n {count}` is `--head-count`, "output at most COUNT
+        // lines".
+        let numbered = option && f.args.contains("{count}");
+        if let Some(described) =
+            described(tool, &f.summary).filter(|_| !option || cryptic || numbered)
+        {
             let places: Vec<&str> = f
                 .words
                 .split_whitespace()
@@ -1689,11 +1900,19 @@ impl Tool for SkillTool {
             });
         }
         match skills.closest(step) {
-            Closest::One(phrase, command, slots) => Decision::Propose(Proposal {
-                command,
-                slots,
-                why: format!("learned: closest to \"{phrase}\""),
-            }),
+            Closest::One(phrase, command, slots) => {
+                let unused = skills.unused(step, &phrase, &slots);
+                let but = if unused.is_empty() {
+                    String::new()
+                } else {
+                    format!(", but it does nothing for: {}", unused.join(", "))
+                };
+                Decision::Propose(Proposal {
+                    command,
+                    slots,
+                    why: format!("learned: closest to \"{phrase}\"{but}"),
+                })
+            }
             Closest::Several(commands) => Decision::Say(format!(
                 "Which one do you mean? {} (type it, or say it in other words).",
                 commands
@@ -2090,8 +2309,15 @@ mod tests {
                 values(&[("text", "."), ("file", "~/x/data.json")])
             )
         );
-        // Too few values: not this form.
-        assert_eq!(s.closest("jq raw output data.json"), Closest::None);
+        // No filter: `.`, the whole file.
+        assert_eq!(
+            s.closest("jq raw output data.json"),
+            Closest::One(
+                "jq raw output {text} in {file}".into(),
+                "jq -r . data.json".into(),
+                values(&[("text", "."), ("file", "data.json")])
+            )
+        );
         // The learned command typed with its values.
         let (_, _, command, slots) = s.lookup("jq -r .name data.json").expect("typed");
         assert_eq!(command, "jq -r .name data.json");
@@ -2161,6 +2387,132 @@ mod tests {
             store.add_form(tool, phrase, command).unwrap();
         }
         skills
+    }
+
+    #[test]
+    fn test_everyday_tools() {
+        let skills = learned(&[
+            ("tmux", "tmux new session", "tmux new-session -d"),
+            (
+                "tmux",
+                "tmux new session named {text}",
+                "tmux new-session -d -s {text}",
+            ),
+            ("dig", "dig dns lookup utility {text}", "dig {text}"),
+            (
+                "seq",
+                "seq print sequence numbers {count} {count2} {count3}",
+                "seq {count} {count2} {count3}",
+            ),
+            ("sort", "sort sort lines text files {file}", "sort {file}"),
+            ("sort", "sort unique {file}", "sort -u {file}"),
+            ("tree", "tree all files are printed {dir}", "tree -a {dir}"),
+            (
+                "tree",
+                "tree max display depth of the directory tree {count} {dir}",
+                "tree -L {count} {dir}",
+            ),
+            (
+                "jq",
+                "jq command line json processor {text} in {file}",
+                "jq {text} {file}",
+            ),
+            ("jq", "jq sort keys {text} in {file}", "jq -S {text} {file}"),
+            (
+                "rg",
+                "rg recursively search {pattern} in {file}",
+                "rg {pattern} {file}",
+            ),
+            (
+                "rg",
+                "rg files with matches {pattern} in {file}",
+                "rg -l {pattern} {file}",
+            ),
+            (
+                "rg",
+                "rg count {pattern} in {file}",
+                "rg -c {pattern} {file}",
+            ),
+            (
+                "sha1sum",
+                "sha1sum print checksums {file}",
+                "sha1sum {file}",
+            ),
+        ]);
+        let tool = SkillTool {
+            skills: skills.clone(),
+        };
+        let ask = |step: &str| match tool.decide(step, &Memory::default()) {
+            Decision::Propose(p) => (p.command, p.why),
+            other => (String::new(), format!("{other:?}")),
+        };
+        for (request, command) in [
+            (
+                "start a new tmux session called work",
+                "tmux new-session -d -s work",
+            ),
+            ("count from 0 to 10 by 5 with seq", "seq 0 5 10"),
+            ("sort names.txt and remove duplicates", "sort -u names.txt"),
+            ("show the tree of docs", ""),
+            ("pretty print data.json with jq", "jq . data.json"),
+            ("get .name from data.json with jq", "jq .name data.json"),
+            ("sort the keys of data.json with jq", "jq -S . data.json"),
+            (
+                "list files containing budget in docs with rg",
+                "rg -l budget docs",
+            ),
+            (
+                "count how many lines have ana in names.txt with rg",
+                "rg -c ana names.txt",
+            ),
+        ] {
+            assert_eq!(ask(request).0, command, "{request}");
+        }
+        for (request, command) in [
+            (
+                "which files have budget in docs, use rg",
+                "rg -l budget docs",
+            ),
+            ("show 2 levels of docs with tree", "tree -L 2 docs"),
+            ("show 1 level of docs with tree", "tree -L 1 docs"),
+            ("stop the tmux session", ""),
+            ("get name from data.json with jq", "jq name data.json"),
+        ] {
+            assert_eq!(ask(request).0, command, "{request}");
+        }
+        let shuf = learned(&[
+            (
+                "shuf",
+                "shuf output at most count lines {count} {file}",
+                "shuf -n {count} {file}",
+            ),
+            (
+                "shuf",
+                "shuf generate random permutations {file}",
+                "shuf {file}",
+            ),
+        ]);
+        for (request, form) in [
+            ("shuffle the lines of notes.txt with shuf", "shuf notes.txt"),
+            (
+                "pick 2 random lines from notes.txt with shuf",
+                "shuf -n 2 notes.txt",
+            ),
+        ] {
+            let Closest::One(_, command, _) = shuf.borrow().closest(request) else {
+                panic!("{request}");
+            };
+            assert_eq!(command, form);
+        }
+        // Words the command does nothing with are said before the y.
+        let why = ask("get the mail servers of example.com with dig").1;
+        assert!(why.ends_with("does nothing for: mail, server"), "{why}");
+        assert_eq!(
+            skills
+                .borrow()
+                .with_program_names("get the sha1 of names.txt"),
+            "get the sha1sum of names.txt"
+        );
     }
 
     #[test]
@@ -2325,15 +2677,15 @@ mod tests {
             one("compare a.txt and b.txt with diff side by side"),
             "diff -y a.txt b.txt"
         );
-        // Words of two forms: no longer nothing, but a question.
+        // Words of two forms: the one that says the request's first word.
         assert_eq!(
-            skills.closest("count repeated lines in notes.txt with uniq"),
-            Closest::Several(vec!["uniq -c {file}".into(), "uniq -d {file}".into()])
+            one("count repeated lines in notes.txt with uniq"),
+            "uniq -c notes.txt"
         );
         // A verb is not a value: never `jq -c show data.json`.
         assert_eq!(
-            skills.closest("show data.json with jq in compact output"),
-            Closest::None
+            one("show data.json with jq in compact output"),
+            "jq -c . data.json"
         );
     }
 

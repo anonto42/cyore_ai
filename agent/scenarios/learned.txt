@@ -9,13 +9,13 @@ learn tree | n | y | y | show only directories with tree | n              => run
 learn tree | n | y | y | show tree of src with file sizes | n             => runs tree -s src
 learn diff | n | y | y | compare notes.txt and data.json with diff side by side | n => runs diff -y notes.txt data.json
 learn uniq | n | y | y | show only duplicate lines in notes.txt with uniq | n => runs uniq -d notes.txt
-learn uniq | n | y | y | count repeated lines in notes.txt with uniq     => says which one do you mean && says uniq -c {file}
+learn uniq | n | y | y | count repeated lines in notes.txt with uniq     => runs uniq -c notes.txt
 learn base64 | n | y | y | decode notes.txt with base64 | n              => runs base64 -d notes.txt
 learn column | n | y | y | show data.json as a table with column | n     => runs column -t data.json
 # Named, but none of its learned forms fits: said, with what was learned.
 learn gzip | n | y | y | compress notes.txt with gzip                    => not Shell(ping && says won't guess another program
 learn tr | n | y | y | make notes.txt uppercase with tr                   => not Shell(touch && says won't guess another program
-learn jq | n | y | y | show data.json with jq in compact output          => not Shell(jq -c show && says the nearest: `jq -c {text} {file}`
+learn jq | n | y | y | show data.json with jq in compact output          => runs jq -c . data.json
 # Learning: no forms that replace files, no sentences read as commands, two files for diff.
 learn xz | n | y | y                                                     => says learned && not xz -z && not xz -d
 learn patch | n | y | y                                                  => not patch setting
@@ -64,5 +64,5 @@ learn tar | n | y | y | make a tar archive of src                         => say
 learn od | n | y | y | dump notes.txt as hex with od | n                  => runs od -x notes.txt
 learn fold | n | y | y | wrap notes.txt at 20 columns with fold | n       => runs fold -w 20 notes.txt
 learn rev | n | y | y | reverse each line of notes.txt with rev | n      => runs rev notes.txt
-learn objdump | n | y | y | disassemble src/main.rs with objdump | n      => runs objdump --disassemble-all src/main.rs
+learn objdump | n | y | y | disassemble src/main.rs with objdump | n      => runs objdump -D src/main.rs
 learn nl | n | y | y | show notes.txt with line numbers using nl | n     => runs nl notes.txt

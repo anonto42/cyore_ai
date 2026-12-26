@@ -723,6 +723,9 @@ cyore> do a fast search with regex for T.DO in src
 - A package name is read as its program (`ripgrep` installs `rg`; Debian and Ubuntu packages).
 - What the manual says about the tool and each option is kept in `tools.json` next to
   `skills.txt`, also for options Cyore never runs. It is text to show: only learned forms run.
+- When a learned command does nothing with some of your words, Cyore says so before the `y`:
+  "get the mail servers of example.com with dig" → `dig example.com`, "it does nothing for: mail,
+  server" (add-everyday-tools).
 - A request for a fast or regular-expression search uses a learned program that searches files,
   named or not. "search for TODO in src" stays with `grep`.
 

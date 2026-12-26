@@ -1,0 +1,12 @@
+# Everyday tools, learned from their manuals and used in plain words (add-everyday-tools).
+learn the jq commands | y | y | pretty print notes.json with jq | n      => runs jq . notes.json
+learn the jq commands | y | y | get .name from notes.json with jq | n    => runs jq .name notes.json
+learn the seq commands | y | y | count from 0 to 10 by 5 with seq | n    => runs seq 0 5 10
+learn the sort commands | y | y | sort notes.txt and remove duplicates | n => runs sort -u notes.txt
+learn the uniq commands | y | y | count repeated lines in notes.txt with uniq | n => runs uniq -c notes.txt
+learn the sha1sum commands | y | y | get the sha1 of notes.txt | n       => runs sha1sum notes.txt
+learn the shuf commands | y | y | pick 2 random lines from notes.txt with shuf | n => runs shuf -n 2 notes.txt
+learn the tmux commands | y | y | start a new tmux session called work | n => runs tmux new-session -d -s work
+learn the tmux commands | y | y | kill the tmux session work             => not Shell(tmux
+learn the dig commands | y | y | get the mail servers of example.com with dig | n => says does nothing for: mail, server
+learn the diff commands | y | y | compare notes.txt and src/main.rs with diff | y => runs diff notes.txt src/main.rs && says they differ

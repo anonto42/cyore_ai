@@ -3825,6 +3825,13 @@ fn observe(
                 ),
                 Some(0) if silent => writeln!(out, "{}", style.status(true, "done: no output")),
                 Some(0) => writeln!(out, "{}", style.status(true, "done")),
+                // These say with 1 that nothing was found or the files differ; 2 is their error.
+                Some(1) if stderr.text.is_empty() && matches!(program, "diff" | "cmp") => {
+                    writeln!(out, "{}", style.status(true, "done: they differ"))
+                }
+                Some(1) if silent && matches!(program, "grep" | "rg") => {
+                    writeln!(out, "{}", style.status(true, "done: nothing found"))
+                }
                 Some(code) => writeln!(
                     out,
                     "{}",

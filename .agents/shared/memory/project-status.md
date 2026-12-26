@@ -2,6 +2,21 @@
 
 Last updated: 2026-12-23
 
+## add-everyday-tools (2026-12-26)
+
+- 29 everyday tools learned from their manuals and used as a person would: 77/106 right, 91 after
+  fixing the shared causes. 25 tools' worth of new requests written before their run: 53/69 (the
+  fair number), 59 after. All commands were proposed only; the ones that read sample files ran.
+- No tool that writes, deletes or sends was ever proposed with a command that does so.
+- Known gaps: words the manual does not use ("raw", "once", "details"), values inside an option
+  (`cut -f1 -d,`, `dig X MX`, `lsof -i`), tools whose manual has another shape (ffmpeg, openssl,
+  systemctl, fdfind learn nothing useful), "unified diff of a and b" (split in two requests).
+- "it does nothing for: mail, server" is shown before the y when a learned command drops words.
+- Lesson: a phrase's number option matched "shuffle the lines" as `shuf -n shuffle`; the safety
+  check refused it, the scenarios caught it.
+- The dev set is 443/470 with 2/33 unsupported ("open firefox" → `pgrep -a firefox`), on the
+  commit before this change too.
+
 ## add-tool-cards (2026-12-26)
 
 - "what is ripgrep" → learn `rg` → "do a fast search with regex for T.DO in src" → `rg T.DO src`.

@@ -882,6 +882,11 @@ const RISKY_ACTIONS: &[&str] = &[
 /// it compresses, deletes, writes (other than to standard output) or changes anything.
 fn prints_only(lines: &[&str]) -> bool {
     let words = name_words(lines);
+    // jq's manual never says that it only prints ("Command-line JSON processor"), but it has no
+    // option or filter that writes a file or runs a program.
+    if words == ["command", "line", "json", "processor"] {
+        return true;
+    }
     let risky = |words: &[String]| words.iter().any(|w| RISKY_ACTIONS.contains(&w.as_str()));
     if risky(&words) {
         return false;
@@ -1155,10 +1160,25 @@ fn option_entry(line: &str) -> Option<(Option<String>, Option<String>, bool, Str
 /// Find the options that take no value and offer each as a form (see the top of the file).
 fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
     let mut entries = Vec::new();
+    let mut above: Option<String> = None;
     for (i, line) in lines.iter().enumerate() {
         let Some((short, long, value, same_line)) = option_entry(line) else {
             continue;
         };
+        // zip writes the names on two lines: `-r`, then `--recurse-paths`, then what it does.
+        let short = short.or_else(|| above.take());
+        above = None;
+        if long.is_none()
+            && !value
+            && same_line.is_empty()
+            && lines.get(i + 1).is_some_and(|next| {
+                indent(next) == indent(line)
+                    && option_entry(next).is_some_and(|(s, l, _, _)| s.is_none() && l.is_some())
+            })
+        {
+            above = short;
+            continue;
+        }
         // A description in lowercase on the same line (od's `-x     same as -t x2, …`) belongs
         // to an option only in a list of options: cut's `-M     from first to M'th …` is a row
         // of the table of ranges (`N`, `N-`, `N-M`, `-M`), not an option.
@@ -1187,7 +1207,12 @@ fn learn_options(tool: &str, lines: &[&str], learned: &mut Learned) {
         let value_kind = value
             .then(|| option_value(line))
             .flatten()
-            .or_else(|| (value && unnamed && says_number(&rest.join(" "))).then_some("count"));
+            .or_else(|| (value && unnamed && says_number(&rest.join(" "))).then_some("count"))
+            // tree's `-L level`, "Max display depth …". (curl's `--krb <level>` is a word.)
+            .or_else(|| {
+                let level = line.split_whitespace().any(|w| w == "level");
+                (value && level && rest.join(" ").contains("depth")).then_some("count")
+            });
         // od's `-x     same as -t x2, select hexadecimal 2-byte units`: what it does is after
         // the comma.
         let summary = summary_of(&rest, 0);
