@@ -2485,6 +2485,14 @@ impl<'r> Agent<'r> {
         if card.claims(&named) {
             return card.decide(&named, &self.memory);
         }
+        // A learned tool named with one of the reviewed forms, before the web reader takes the
+        // address: "show the mx records of example.com with dig" (reviewed.rs).
+        if self.skills.borrow().reviewed(&named).is_some() {
+            let learned = SkillTool {
+                skills: self.skills.clone(),
+            };
+            return learned.decide(&named, &self.memory);
+        }
         // "serch …", "learn about X", "compare X and Y": read as meant (research.rs).
         let rewritten = crate::research::rewrite(step, &self.cwd);
         // "… with ripgrep": the learned program its package installs (`rg`).

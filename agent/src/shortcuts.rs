@@ -134,6 +134,17 @@ pub(crate) fn placeholder_problem(phrase: &str, command: &str) -> Option<String>
         .map(|n| format!("the command uses {{{n}}}, which the phrase does not have"))
 }
 
+/// A harmless value for a place, to check a form before it is saved. Some kinds have a shape
+/// (safety.rs): a number, a web address, a DNS record type.
+pub(crate) fn sample_value(name: &str) -> &'static str {
+    match name {
+        n if n.starts_with("count") => "1",
+        "url" => "https://example.com",
+        "record" => "MX",
+        _ => "sample",
+    }
+}
+
 /// Fill a command's placeholders. Spaces inside a value become `ARG_SPACE`, so the safety check
 /// keeps the value one argument.
 pub(crate) fn fill(command: &str, values: &BTreeMap<String, String>) -> String {
@@ -331,10 +342,14 @@ pub fn routine_of(command: &str) -> Option<&str> {
 /// Is the right side of `teach <phrase> = …` several requests in words ("start a new tmux
 /// session named dev, then create a new tmux window in dev") rather than one command? A
 /// routine has steps: `then`, `;`, or ", " between requests; an explicit `do:` also counts.
+///
+/// A comma that is a word of its own is an argument (`cut -d , -f {count} {file}`).
 fn looks_like_routine(command: &str) -> bool {
     command.starts_with(ROUTINE)
         || crate::steps::split_steps(command).len() > 1
-        || command.contains(", ")
+        || command
+            .match_indices(", ")
+            .any(|(i, _)| i > 0 && !command[..i].ends_with(' '))
 }
 
 pub struct TeachTool {
@@ -383,7 +398,10 @@ impl TeachTool {
         let samples: BTreeMap<String, String> = placeholders(command)
             .unwrap_or_default()
             .into_iter()
-            .map(|name| (name, "sample".to_string()))
+            .map(|name| {
+                let value = sample_value(&name).to_string();
+                (name, value)
+            })
             .collect();
         let program = command.split_whitespace().next().unwrap_or_default();
         // A command for a tool being learned (`learn ssh`) is a learned form, not a shortcut.
@@ -613,6 +631,13 @@ pub(crate) mod tests {
             Decision::Say(text) => text,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A lone comma is an argument; a comma after a word still separates a routine's requests.
+    #[test]
+    fn test_a_lone_comma_is_not_a_routine() {
+        assert!(!looks_like_routine("cut -d , -f {count} {file}"));
+        assert!(looks_like_routine("who am i, show the date"));
     }
 
     #[test]

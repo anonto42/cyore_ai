@@ -341,15 +341,20 @@ impl SkillStore {
                 continue;
             }
             // Every word of the tool's phrases: one of them in a request asks for that form.
+            // (The reviewed forms are matched by `reviewed::read`, never by likeness.)
             let vocabulary: Vec<String> = tool
                 .forms
                 .iter()
+                .filter(|(_, c)| !crate::reviewed::is_reviewed(c))
                 .flat_map(|(phrase, _)| phrase.split_whitespace())
                 .filter(|w| crate::shortcuts::placeholder_word(w).is_none())
                 .flat_map(crate::device::content_words)
                 .map(|w| synonym(&w))
                 .collect();
             for (phrase, command) in &tool.forms {
+                if crate::reviewed::is_reviewed(command) {
+                    continue;
+                }
                 // A form with values takes them from the request's other words
                 // (add-option-learning): "jq raw output .name in data.json".
                 let values = if command.contains('{') {
@@ -631,6 +636,21 @@ impl SkillStore {
         first.or(after).cloned().or_else(|| self.source_tool(step))
     }
 
+    /// A request for one of the reviewed forms ("the first column of people.csv with cut"),
+    /// when its tool was learned with it (reviewed.rs).
+    pub fn reviewed(
+        &self,
+        step: &str,
+    ) -> Option<(String, String, String, BTreeMap<String, String>)> {
+        let name = self.named_tool(step)?;
+        let (form, values) = crate::reviewed::read(&name, step)?;
+        let whole = format!("{name} {}", form.args);
+        let tool = self.tools.iter().find(|t| t.name == name)?;
+        let (phrase, command) = tool.forms.iter().find(|(_, c)| *c == whole)?.clone();
+        let filled = crate::shortcuts::fill(&command, &values);
+        Some((name, phrase, filled, values))
+    }
+
     /// A search in the usual words ("do a fast search with regex for T.DO in src", "find TODO in
     /// src with rg") for a learned program that searches files for a pattern: which form, its
     /// command and values. The program must be named, or the request must ask for speed or a
@@ -674,6 +694,9 @@ impl SkillStore {
         ];
         if crate::device::asks_about(step) {
             return None;
+        }
+        if let Some(found) = self.reviewed(step) {
+            return Some(found);
         }
         let quoted = crate::quoting::extract(step).ok()?;
         let words: Vec<&str> = quoted
@@ -1658,13 +1681,7 @@ pub fn manual_forms(
         for word in command.split_whitespace() {
             if let Some(name) = word.strip_prefix('{').and_then(|w| w.strip_suffix('}')) {
                 // A value of the kind the place takes (numbers and web addresses have a shape).
-                let value = if name.starts_with("count") {
-                    "1"
-                } else if name == "url" {
-                    "https://example.com"
-                } else {
-                    "example"
-                };
+                let value = crate::shortcuts::sample_value(name);
                 sample.insert(name.to_string(), value.to_string());
                 filled = filled.replace(word, value);
             }

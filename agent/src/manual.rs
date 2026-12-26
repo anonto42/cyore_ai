@@ -230,6 +230,18 @@ pub fn learn_from(tool: &str, manual: &str) -> Learned {
     learn_options(tool, &lines, &mut learned);
     plain_forms(tool, &lines, &mut learned);
     mode_forms(tool, &lines, &mut learned);
+    // Options with a value, from the list checked by hand (reviewed.rs).
+    let reviewed: Vec<Found> = crate::reviewed::forms_of(tool, &learned.card.flags)
+        .filter(|r| !learned.forms.iter().any(|f| f.args == r.args))
+        .map(|r| Found {
+            sub: String::new(),
+            words: r.words.to_string(),
+            args: r.args.to_string(),
+            alias: None,
+            summary: r.summary.to_string(),
+        })
+        .collect();
+    learned.forms.extend(reviewed);
     learned.card.name = tool.to_string();
     let name = section(&lines, "NAME");
     learned.card.purpose = match name.split_once(" - ") {

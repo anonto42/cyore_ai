@@ -30,6 +30,7 @@ pub mod quoting;
 pub mod qwen;
 pub mod readings;
 pub mod research;
+pub mod reviewed;
 pub mod rules;
 pub mod runner;
 pub mod safety;

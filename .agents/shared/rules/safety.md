@@ -154,6 +154,13 @@ These rules matter most from Stage 3 onward, when the model's output is executed
      tmux) gets no option forms. Values fill a form like any slot: one word each, never read as
      an option. Every form passes the same checks as a taught one, and each still runs only
      after its own `y`.
+   - One exception to "an option that takes a value of its own is never offered"
+     (add-option-values): the forms in `agent/src/reviewed.rs`, each checked by a person
+     (`cut -d , -f {count} {file}`, `dig -t {record} {host}`), offered when the manual describes
+     those options. Their options may only choose, sort or format what is printed, each value is
+     a word of its own, and `{record}` (a known DNS record type) and `{unit}` (a service name)
+     have a shape the check enforces. A request with a word such a form does not understand gets
+     no command from it. Never add one by reading manuals automatically.
    - A program with no manual (or nothing learnable in it) is read from its own `--help`
      (add-help-learning). That runs the program, so it is shown and needs `y`, and it passes the
      check only as exactly `<program> --help`, only for a program that may be learned, only

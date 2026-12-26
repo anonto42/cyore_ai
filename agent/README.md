@@ -723,6 +723,10 @@ cyore> do a fast search with regex for T.DO in src
 - A package name is read as its program (`ripgrep` installs `rg`; Debian and Ubuntu packages).
 - What the manual says about the tool and each option is kept in `tools.json` next to
   `skills.txt`, also for options Cyore never runs. It is text to show: only learned forms run.
+- Options with a value come only from a short list checked by hand (`src/reviewed.rs`,
+  add-option-values): "the first column of people.csv with cut" → `cut -d , -f 1 people.csv`, "the
+  mail servers of example.com with dig" → `dig -t MX example.com`, "only errors with journalctl"
+  → `journalctl -p err`. A tool learned before this needs `learn <tool>` once more.
 - When a learned command does nothing with some of your words, Cyore says so before the `y`:
   "get the mail servers of example.com with dig" → `dig example.com`, "it does nothing for: mail,
   server" (add-everyday-tools).

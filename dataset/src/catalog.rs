@@ -248,6 +248,23 @@ pub const POOLS: &[SlotPool] = &[
         ],
         test: &["v2.txt", "latest.yml"],
     },
+    // The reviewed forms' values (add-option-values): `dig -t {record} {host}`, `journalctl -u
+    // {unit}`.
+    SlotPool {
+        name: "record",
+        train: &["MX", "TXT", "NS", "AAAA", "CNAME"],
+        test: &["SOA", "A"],
+    },
+    SlotPool {
+        name: "unit",
+        train: &[
+            "ssh.service",
+            "nginx.service",
+            "bluetooth.service",
+            "avahi-daemon",
+        ],
+        test: &["cups.service", "wpa_supplicant"],
+    },
     SlotPool {
         name: "url",
         train: &[

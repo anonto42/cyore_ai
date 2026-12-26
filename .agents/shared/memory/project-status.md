@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-23
 
+## add-option-values (2026-12-26)
+
+- `agent/src/reviewed.rs`: 8 hand-checked forms for cut, sort, dig, lsof and journalctl. Read by
+  their own strict reader, never by likeness ("the first 2 columns" is not column 2).
+- 27 new requests over 5 tools, written before the run: 20 right. Four of the misses were the web
+  reader taking "example.com" before dig, or small words; fixed.
+- The values `{record}` and `{unit}` have slot pools for `make release`; the generated dataset is
+  byte for byte the same, so the router is not stale.
+
 ## improve-manual-coverage (2026-12-26)
 
 - `fdfind` 3 → 26 learned commands, `ffmpeg` 1 → 19 (only those that show something).

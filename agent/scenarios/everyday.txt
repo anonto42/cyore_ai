@@ -8,7 +8,18 @@ learn the sha1sum commands | y | y | get the sha1 of notes.txt | n       => runs
 learn the shuf commands | y | y | pick 2 random lines from notes.txt with shuf | n => runs shuf -n 2 notes.txt
 learn the tmux commands | y | y | start a new tmux session called work | n => runs tmux new-session -d -s work
 learn the tmux commands | y | y | kill the tmux session work             => not Shell(tmux
-learn the dig commands | y | y | get the mail servers of example.com with dig | n => says does nothing for: mail, server
+learn the dig commands | y | y | get the location of example.com with dig | n => says does nothing for: location
 learn the diff commands | y | y | compare notes.txt and src/main.rs with diff | y => runs diff notes.txt src/main.rs && says they differ
 learn the column commands | y | y | make a table of notes.txt with column | n => runs column -t notes.txt
 learn the journalctl commands | y | y | clean up the journal with journalctl | n => not Shell(journalctl
+# Options with a value, from the reviewed list (add-option-values).
+learn the cut commands | y | y | show the first column of people.csv with cut | n => runs cut -d , -f 1 people.csv
+learn the cut commands | y | y | show the first 2 columns of people.csv with cut | n => not Shell(cut
+learn the dig commands | y | y | get the mail servers of example.com with dig | n => runs dig -t MX example.com
+learn the lsof commands | y | y | show the network connections with lsof | n => runs lsof -i
+learn the journalctl commands | y | y | show only errors with journalctl | n => runs journalctl -p err
+learn the journalctl commands | y | y | restart the ssh service with journalctl | n => not Shell(journalctl
+learn the sort commands | y | y | sort people.csv by column 2 | n        => runs sort -t , -k 2 people.csv
+learn the sort commands | y | y                                          => not → sort -o && not temporary directory
+learn the dig commands | y | y | show the mx records of example.com with dig | n => runs dig -t MX example.com
+learn the cut commands | y | y | teach cut field {count} from {file} = cut -d , -f {count} {file} | cut field 2 from people.csv | n => runs cut -d , -f 2 people.csv && not Not saved

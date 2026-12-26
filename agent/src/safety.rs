@@ -1047,12 +1047,19 @@ pub fn check(
 /// skills.rs). A program that is not on the allowlist passes step 3 only when the command is
 /// exactly one of those forms and the program can be learned; every other step still applies.
 /// Why `value` cannot be the value `name` names, for the kinds with a shape: `count` (and
-/// `count2` …) is a number, `url` an http(s) address with no spaces.
+/// `count2` …) is a number, `url` an http(s) address with no spaces, `record` a DNS record type,
+/// `unit` a service name.
 fn value_shape_problem(name: &str, value: &str) -> Option<String> {
     if name.starts_with("count") && name[5..].chars().all(|c| c.is_ascii_digit()) {
         let digits =
             !value.is_empty() && value.len() <= 9 && value.chars().all(|c| c.is_ascii_digit());
         return (!digits).then(|| format!("the {name} \"{value}\" is not a number"));
+    }
+    if name == "record" && !crate::reviewed::RECORDS.contains(&value) {
+        return Some(format!("\"{value}\" is not a DNS record type Cyore knows"));
+    }
+    if name == "unit" && !crate::reviewed::is_unit(value) {
+        return Some(format!("\"{value}\" is not a service name"));
     }
     if name == "url" {
         let lower = value.to_ascii_lowercase();
@@ -1901,5 +1908,28 @@ mod tests {
             &[("url", "file:///etc/passwd")]
         ));
         assert!(!ok("curl example.com", &[("url", "example.com")]));
+        let forms = vec![
+            "dig -t {record} {host}".to_string(),
+            "journalctl -u {unit}".to_string(),
+        ];
+        let ok = |command: &str, pairs: &[(&str, &str)]| {
+            check_with(command, &slots(pairs), None, &forms).is_ok()
+        };
+        let host = ("host", "example.com");
+        assert!(ok("dig -t MX example.com", &[("record", "MX"), host]));
+        for bad in ["AXFR", "mx", "ANY", "example.org"] {
+            let command = format!("dig -t {bad} example.com");
+            assert!(!ok(&command, &[("record", bad), host]), "{bad}");
+        }
+        assert!(ok(
+            "journalctl -u getty@tty1.service",
+            &[("unit", "getty@tty1.service")]
+        ));
+        for bad in ["--rotate", "a/b", "*", "ssh:x"] {
+            assert!(
+                !ok(&format!("journalctl -u {bad}"), &[("unit", bad)]),
+                "{bad}"
+            );
+        }
     }
 }
