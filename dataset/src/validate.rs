@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::catalog::{Catalog, SYNONYMS, SlotPool, UNKNOWN};
 use crate::generate::Example;
+use crate::grammar;
 use crate::template::{SlotKind, Template};
 use crate::tokenize::tokenize;
-use dataset::grammar;
 
 pub const MIN_PHRASINGS: usize = 20;
 pub const MIN_TESTS: usize = 3;
@@ -355,7 +355,7 @@ pub fn prepare(catalog: &Catalog) -> Result<Vec<Prepared>, Vec<String>> {
 /// allowlist is not checked here: a learned program is by definition not on it, and the agent's
 /// safety check decides on every use whether a learned form may run.
 pub fn prepare_learned(
-    tools: &[dataset::learned::LearnedTool],
+    tools: &[crate::learned::LearnedTool],
     pools: &[SlotPool],
     catalog: &[Prepared],
 ) -> (Vec<Prepared>, Vec<String>) {
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn test_learned_forms() {
-        use dataset::learned::parse;
+        use crate::learned::parse;
         let catalog = prepare(&crate::catalog::catalog()).unwrap();
         // A phrasing the catalog already owns (no placeholders, so it is a valid phrase).
         let owned = catalog

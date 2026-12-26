@@ -5,8 +5,11 @@
 // phrasing (`grammar`). `human` reads a test set written by a person.
 
 pub mod catalog;
+/// The training examples, made in memory from the compiled-in catalog (replace-brains-with-qwen).
+pub mod examples;
 /// Requests Cyore must refuse, from an outside dataset (add-external-refusals).
 pub mod external;
+pub mod generate;
 pub mod gpt;
 pub mod grammar;
 pub mod human;
@@ -19,3 +22,4 @@ pub mod llm;
 pub mod random;
 pub mod template;
 pub mod tokenize;
+pub mod validate;

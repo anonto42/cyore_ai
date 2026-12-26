@@ -1,23 +1,22 @@
 // Generate the Stage 2 command dataset: validate the catalog, expand it into training and
 // development and test examples, and write them to JSON Lines files. See dataset/README.md.
 
-mod generate;
-mod random;
-mod validate;
-
 // Shared with other crates through the library (src/lib.rs).
-use dataset::{catalog, template, tokenize};
+use dataset::{catalog, random};
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use generate::{Example, Outside, generate_dev, generate_test, generate_train, intent_infos};
-use random::Rng;
-use validate::{
+use dataset::examples::imported_examples;
+use dataset::generate::{
+    Example, Outside, generate_dev, generate_test, generate_train, intent_infos,
+};
+use dataset::validate::{
     check_dev_test_disjoint, check_disjoint, counts_per_intent, prepare, prepare_learned,
 };
+use random::Rng;
 
 const USAGE: &str = "\
 Generate the command dataset (intents, slots, phrasings) for the Stage 2 models.
@@ -153,27 +152,6 @@ fn write_human(dir: &Path, human: &[Example]) -> Result<(), String> {
         return Ok(());
     }
     write_atomic(dir, "human.jsonl", &text)
-}
-
-/// The [train] rows of dataset/external/phrasings.txt as training examples.
-fn imported_examples() -> Result<Vec<Example>, String> {
-    let (train, _check) = dataset::external::phrasings()?;
-    let intents = dataset::imported::command_intents();
-    let mut examples = Vec::new();
-    for (request, command) in &train {
-        match dataset::imported::label_with(request, command, &intents) {
-            Ok(l) => examples.push(Example {
-                text: l.text,
-                tokens: l.tokens,
-                tags: l.tags,
-                intent: l.intent.to_string(),
-                slots: l.slots,
-                command: Some(l.command),
-            }),
-            Err(why) => eprintln!("warning: imported phrasing left out ({why}): {request}"),
-        }
-    }
-    Ok(examples)
 }
 
 fn run(config: &Config) -> Result<(), Vec<String>> {
