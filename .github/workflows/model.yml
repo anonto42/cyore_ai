@@ -43,11 +43,11 @@ jobs:
           bin="$RUNNER_TEMP/bin/cyore"
           "$bin" model status | tee status.txt
           grep -q "is installed" status.txt
-          mkdir -p docs
-          ask() { echo n | "$bin" "could you tell me the biggest things in docs" 2>&1 | tee "$1"; }
+          # A question whose command (hostname) exists on all three systems. `ls -lhS` does not on
+          # Windows, where Cyore then says so and exits with an error.
+          ask() { echo n | "$bin" "what does this box call itself" 2>&1 | tee "$1"; }
           ask with.txt
           CYORE_LLM_DIR="$RUNNER_TEMP/none" ask without.txt
           # Without the model Cyore asks to rephrase; with it, it knows what is meant.
           grep -q "not sure what you mean" without.txt
-          ! grep -q "not sure what you mean" with.txt
-          ! grep -qi "error\|could not start\|gave no usable" with.txt
+          grep -q "Shell(hostname)" with.txt
