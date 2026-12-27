@@ -5,6 +5,20 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-27
+
+### Removed (Breaking)
+- Removed the allowlist, blocklist, per-program argument rules, shell-syntax tripwire,
+  option-injection check, value-shape check, `cp`/`mv -n -v` auto-flags, and the private-field
+  `CheckedCommand` type-state wrapper from `agent/src/safety.rs` and `agent/src/runner.rs`.
+  `Runner` now accepts `program: &str, args: &[String]` directly and `safety::check_with` emits a
+  one-time stderr warning. Explicit `y` confirmation and shell-free `Command::new` execution remain
+  in place.
+
+### Changed
+- Updated `.agents/shared/rules/safety.md`, `AGENTS.md`, and `agent` tests to reflect the new
+  execution model.
+
 ## [0.22.0] - 2026-12-27
 
 ### Fixed
@@ -826,7 +840,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/anonto42/cyore_ai/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/anonto42/cyore_ai/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/anonto42/cyore_ai/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/anonto42/cyore_ai/compare/v0.19.0...v0.20.0
