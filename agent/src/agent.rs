@@ -25,8 +25,8 @@ use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, CdTool, CommandTool, Decision, DeviceInfoTool, FilterTool, FixTool,
     FolderSearchTool, FollowUpTool, GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool,
-    ModelTool, Proposal, QuitTool, RefineTool, ReportTool, SaveTool, ScanTool,
-    SecurityToolInfoTool, ShodanTool, Tool, WebTool, WhoisTool,
+    ModelTool, Proposal, QuitTool, RefineTool, ReportTool, SaveTool, ScanTool, ShodanTool, Tool,
+    WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -708,10 +708,8 @@ impl<'r> Agent<'r> {
                 kinds: request_kinds().1,
             }),
         );
-        // Before HelpTool (which can resolve "what is nmap" to the scan help topic): a
-        // definitional question about an offensive tool is answered with its description, not help.
-        tools.insert(0, Box::new(SecurityToolInfoTool));
-        // Likewise for a connected device ("what is beewave"): described from built-in knowledge.
+        // A definitional question about a connected device ("what is beewave") is described from
+        // built-in knowledge, before HelpTool (which could resolve it to a help topic).
         // A bare `beewave` is not claimed here, so it still runs as the `beewave` built-in command.
         tools.insert(0, Box::new(DeviceInfoTool));
         // First of all: "which tool can convert images" is about this computer's programs, not

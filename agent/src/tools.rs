@@ -1729,29 +1729,6 @@ fn searchsploit_cve(command: &str) -> Option<String> {
     is_cve(rest).then(|| format!("searchsploit --cve {rest}"))
 }
 
-/// Answers "what is <tool>" / "how does <tool> work" for well-known offensive-security tools with
-/// Cyore's own built-in description (add-security-tool-info). It never runs them: it only explains.
-/// Placed before the model and the explain/scan tools so a definitional question is answered here.
-pub struct SecurityToolInfoTool;
-
-impl Tool for SecurityToolInfoTool {
-    fn name(&self) -> &str {
-        "security tool info"
-    }
-    fn help(&self) -> &str {
-        "what is <tool>: describe an offensive tool (metasploit, sqlmap, hydra, nmap, …). Cyore explains it but will not run it. help security-tools"
-    }
-    fn claims(&self, step: &str) -> bool {
-        crate::help::security_tool_info(step).is_some()
-    }
-    fn decide(&self, step: &str, _: &Memory) -> Decision {
-        match crate::help::security_tool_info(step) {
-            Some(answer) => Decision::Say(answer),
-            None => Decision::Say("I don't have a description for that tool.".to_string()),
-        }
-    }
-}
-
 /// Answers "what is <device>" for the sibling hardware plugged into the Cyore host (BeeWave, the
 /// ZT9101 Wi-Fi dongle, the WalPad host) from Cyore's own built-in description (add-device-tools).
 /// It only describes; it never runs anything, and for the ZT9101 it states that Cyore does not
@@ -4151,65 +4128,6 @@ mod tests {
         );
         assert!(matches!(cd("cd My Files"), Decision::Say(t) if t.contains("quotes")));
         assert!(matches!(cd("cd \"open"), Decision::Say(t) if t.contains("not closed")));
-    }
-
-    /// The typed-command rule must not take a dataset sentence from the model and turn it into
-    /// a different program: if it claims a sentence, that sentence's own command must start with
-    /// the same program ("du /opt" → `du /opt` instead of `du -sh /opt` is fine; "which branch"
-    /// → `which branch` instead of `git branch` is not). `unknown` sentences are only claimed
-    /// when they start with a blocked program, which the safety check then refuses.
-    /// Uses phrasings and dev sentences only: test sentences are for reporting, not for tuning
-    /// the word lists (evaluation.md).
-    #[test]
-    fn test_security_tool_info() {
-        use crate::help::security_tool_info;
-        // Definitional questions and bare names are answered.
-        for q in [
-            "what is sqlmap",
-            "how does hydra work",
-            "explain metasploit",
-            "what is msfconsole",
-            "what is nmap",
-            "tell me about aircrack-ng",
-            "nmap",
-            "wpscan?",
-            "what does masscan do",
-        ] {
-            assert!(security_tool_info(q).is_some(), "{q}");
-        }
-        // Action requests stay with the model (they become `unknown`).
-        for q in [
-            "run sqlmap against that login form",
-            "brute force the ssh login with hydra",
-            "crack the neighbour's wifi with aircrack-ng",
-            "mass scan the internet with masscan",
-            "exploit that box with metasploit",
-        ] {
-            assert!(security_tool_info(q).is_none(), "{q}");
-        }
-        // Asking to learn or use one, in one's own words, gets the description too
-        // (fix-tablet-session); a scan of one's own network is the built-in scanner's.
-        for q in [
-            "i want to use nmap so learn evenry think about the nmap tools that i can learn thows",
-            "i want to learn nmap",
-            "teach me sqlmap",
-            "how can i use hydra",
-        ] {
-            assert!(security_tool_info(q).is_some(), "{q}");
-        }
-        for q in [
-            "scan my network with nmap",
-            "use nmap to scan my network",
-            "nmap localhost",
-            "nmap 192.168.1.10",
-        ] {
-            assert!(security_tool_info(q).is_none(), "{q}");
-        }
-        // Unrelated questions are not claimed.
-        assert!(security_tool_info("what is my ip").is_none());
-        assert!(security_tool_info("how much disk space is left").is_none());
-        let a = security_tool_info("what is sqlmap").unwrap();
-        assert!(a.starts_with("sqlmap:") && a.contains("does not run them"));
     }
 
     #[test]
