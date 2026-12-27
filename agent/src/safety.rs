@@ -1070,6 +1070,13 @@ fn value_shape_problem(name: &str, value: &str) -> Option<String> {
     None
 }
 
+// UNGUARDED LOCAL TEST BUILD (not for release): at the owner's request the allowlist, blocklist
+// and attack-tool refusal are turned off so the full capability can be tested on the owner's own
+// devices. Every command still goes through the `y` confirmation in the agent loop, which is the
+// only safeguard left. This change lives on a local branch and must NOT be pushed or released:
+// `cyore upgrade`/`install.sh` would silently hand an unguarded, attack-capable agent to everyone
+// who installed the safe Cyore. To restore safety, drop this branch (git checkout qwen-out-of-...).
+#[allow(unreachable_code, unused_variables)]
 pub fn check_with(
     command: &str,
     slots: &BTreeMap<String, String>,
@@ -1081,6 +1088,25 @@ pub fn check_with(
     let Some((&program, args)) = words.split_first() else {
         return Err(Refusal("empty command".to_string()));
     };
+    // UNGUARDED: skip the blocklist, allowlist and per-program argument rules; run the command as
+    // given (only ~ expansion and the in-argument space marker are still applied). Warn once.
+    {
+        static WARN: std::sync::Once = std::sync::Once::new();
+        WARN.call_once(|| {
+            eprintln!(
+                "[cyore] UNGUARDED BUILD: allowlist/blocklist/attack-tool refusal are OFF. \
+                 Every command still needs your `y`."
+            );
+        });
+        let args = args
+            .iter()
+            .map(|a| expand_home(a, home).map(|a| a.replace(ARG_SPACE, " ")))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(CheckedCommand {
+            program: program.to_string(),
+            args,
+        });
+    }
     // 2. Blocklist first, so a blocked program is reported as dangerous, not just unknown.
     let base = program.rsplit('/').next().unwrap_or(program);
     if BLOCKED_PROGRAMS.contains(&base) || base.starts_with("mkfs.") {
