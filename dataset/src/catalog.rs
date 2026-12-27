@@ -2521,10 +2521,13 @@ pub const INTENTS: &[Intent] = &[
         name: "file_md5",
         command: Some("md5sum {file}"),
         phrasings: &[
-            "do: (compute|calculate|get [me]|show [me]|give me) the md5 [(hash|checksum|sum)] (of|for) {file}",
-            "do: md5 {file}",
-            "ask: what is the md5 [(hash|checksum|sum)] (of|for) {file}",
-            "md5 [(hash|checksum|sum)] (of|for) {file}",
+            // "md5sum" as one word and the verbs "check"/"verify" too: people say "check the
+            // md5sum of X" (md5sum is the command's own name), which otherwise fell below the
+            // router's confidence and misrouted.
+            "do: (compute|calculate|get [me]|show [me]|give me|check|verify) the (md5|md5sum) [(hash|checksum|sum)] (of|for) {file}",
+            "do: (md5|md5sum) {file}",
+            "ask: what is the (md5|md5sum) [(hash|checksum|sum)] (of|for) {file}",
+            "(md5|md5sum) [(hash|checksum|sum)] (of|for) {file}",
             "do: (hash|checksum) {file} with md5",
             "ask: (which|what) md5 (does {file} have|belongs to {file})",
         ],

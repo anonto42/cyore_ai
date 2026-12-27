@@ -7,6 +7,10 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [0.22.0] - 2026-12-27
 
+### Fixed
+- "check the md5sum of X" and the one-word "md5sum" are understood: the MD5 intent now also covers
+  the verbs check/verify and "md5sum" written as one word, so these no longer misroute.
+
 ### Removed
 - The offline "security-tools" descriptions: Cyore no longer answers "what is sqlmap" / "how does
   hydra work" from a built-in table, and `help security-tools` is gone. The allowlist is unchanged,
