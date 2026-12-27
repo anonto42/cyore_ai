@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-27
+
+### Removed
+- The offline "security-tools" descriptions: Cyore no longer answers "what is sqlmap" / "how does
+  hydra work" from a built-in table, and `help security-tools` is gone. The allowlist is unchanged,
+  so attack tools are still refused — only the describe/decline layer was taken out. Such questions
+  now fall through to web research like any other "what is X".
+
 ## [0.21.0] - 2026-12-26
 
 ### Changed
@@ -814,7 +822,8 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/anonto42/cyore_ai/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/anonto42/cyore_ai/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/anonto42/cyore_ai/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/anonto42/cyore_ai/compare/v0.18.0...v0.19.0
