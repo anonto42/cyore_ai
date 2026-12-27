@@ -199,7 +199,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(), String> {
         };
         writeln!(
             out,
-            "Cyore {to} is available (you have {from}).\nI will run the {to} installer ({script_name}) for {}: it downloads the release, checks it against SHA256SUMS.txt, and replaces {} only if the checksum matches. Your shortcuts and learned tools are kept.",
+            "Cyore {to} is available (you have {from}).\nI will run the {to} installer ({script_name}) for {}: it downloads the release, checks it against SHA256SUMS.txt, and replaces {} only if the checksum matches. It also downloads Cyore's language model if it is not here yet (about 560 MB, once), unless you said no to it before. Your shortcuts and learned tools are kept.",
             dir.display(),
             exe.display()
         )

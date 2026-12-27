@@ -136,7 +136,34 @@ echo "$out" | grep -q "run: fish_add_path $HOME/.cyore/bin" || die "fish hint: $
 sh "$repo/install.sh" --uninstall >/dev/null
 ok "started from fish with SHELL=sh: fish config and a fish hint"
 
-# 10. `cyore upgrade` with a real cyore (CYORE_BIN, set by `make test-install`): up to date, "n"
+# 10. The language model: asked for after an install, left out with --no-model, taken away with
+# uninstall, and a failed download leaves Cyore installed. (The fakes above are like versions
+# before 0.21, which do not know `model install --yes`: it was never run for them.)
+log="$root/model.log"
+fake="$root/fake-cyore"
+cat >"$fake" <<EOF
+#!/bin/sh
+case "\$*" in
+    --version) echo "cyore 2.0.0" ;;
+    --help) echo "  cyore model install --yes" ;;
+    model*) echo "\$*" >>"$log"; [ ! -e "$root/offline" ] ;;
+esac
+EOF
+chmod 755 "$fake"
+sh "$repo/install.sh" --binary "$fake" --no-model >/dev/null
+CYORE_NO_MODEL=1 sh "$repo/install.sh" --binary "$fake" >/dev/null
+[ ! -e "$log" ] || die "--no-model still asked for the model"
+sh "$repo/install.sh" --binary "$fake" >/dev/null
+[ "$(cat "$log")" = "model install --yes" ] || die "the model was not installed"
+touch "$root/offline"
+out=$(sh "$repo/install.sh" --binary "$fake") || die "a failed model download failed the install"
+echo "$out" | grep -q "works without its language model" || die "failed model: $out"
+sh "$repo/install.sh" --uninstall >/dev/null
+tail -n 1 "$log" | grep -q "model remove --yes" || die "uninstall kept the model"
+[ ! -e "$bin" ] || die "uninstall with a model left the binary"
+ok "language model: installed, --no-model, failed download, uninstall"
+
+# 11. `cyore upgrade` with a real cyore (CYORE_BIN, set by `make test-install`): up to date, "n"
 # changes nothing, "y" runs the latest release's installer for the binary's own folder.
 if [ -n "${CYORE_BIN:-}" ]; then
     real=$("$CYORE_BIN" --version | awk '{print $2}')

@@ -1,0 +1,68 @@
+# Weakness-probe cases for the agent. Each line is a request that SHOULD map to a real command,
+# so any "I don't know" / low confidence flagged by scripts/probe.sh is a genuine weakness.
+# Optional "=> cmd: <substr>" or "=> intent: <name>" adds a hard check. See scripts/probe.sh.
+
+# --- listing / navigating ---
+list the files here => intent: list_files
+show me everything in this folder => intent: list_files
+what files are in src => cmd: src
+list the contents of the logs directory => cmd: logs
+
+# --- counting (slot copying: file names) ---
+count the lines in notes.txt => cmd: notes.txt
+how many lines are in main.rs => cmd: main.rs
+count the words in report.pdf => cmd: report.pdf
+count the words in notes.txt with wc => cmd: wc
+how many lines does app.log have => cmd: app.log
+
+# --- head / tail with counts and files ---
+show the first 10 lines of app.log => cmd: head
+show the last 20 lines of app.log => cmd: tail
+show the end of logs/app.log => cmd: tail
+print the top of data.csv => cmd: head
+tail the server log at /var/log/syslog => cmd: tail
+
+# --- searching inside files (grep) ---
+search for error in app.log => cmd: app.log
+find the word timeout in main.rs => cmd: main.rs
+grep for TODO in src => cmd: src
+how many times does error appear in app.log => cmd: app.log
+
+# --- finding files ---
+find all json files => intent: find_by_type
+find files named config => cmd: config
+find all the pdf files in Documents => cmd: Documents
+locate every rust file here
+
+# --- disk / memory / cpu / processes ---
+how much disk space is left => cmd: df
+show free memory => cmd: free
+show free memory with free in megabytes => cmd: free
+how many processors do I have => cmd: nproc
+how many processors do I have according to nproc => cmd: nproc
+what processes are running => cmd: ps
+which process uses the most memory
+
+# --- file facts / checksums ---
+what type of file is notes.txt => cmd: notes.txt
+check the md5sum of notes.txt => cmd: md5sum
+show the size of report.pdf
+when was main.rs last modified
+
+# --- git ---
+what branch am I on => cmd: git
+show the git status => cmd: status
+show the last 5 commits => cmd: log
+
+# --- permissions / system facts ---
+which groups am I in => intent: user_groups
+who is logged in
+what is my username => cmd: whoami
+show the date and time => cmd: date
+
+# --- paraphrase stress (same intents, different words) ---
+could you list the files please => intent: list_files
+I'd like to see how full the disk is => cmd: df
+gimme the running processes => cmd: ps
+show whats using up the memory
+peek at the first few lines of app.log => cmd: head

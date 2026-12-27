@@ -1045,7 +1045,9 @@ real Windows machine here.
   or `unknown`. It runs in llama.cpp's `llama-server`, a child process on a private socket,
   started when first needed and stopped after two idle minutes.
 
-`cyore model install` downloads both files once (pinned, SHA-256 checked, after `y`). Without them the
+The installers and `cyore upgrade` set both up (`--no-model` leaves them out; add-model-with-install),
+and the first interactive start offers them once if they are missing. `cyore model install` downloads
+both files once (pinned, SHA-256 checked, after `y`). Without them the
 router works alone. The safety layer and the `y` are the same for both brains.
 
 Development set (470 commands, 33 requests to refuse; `make brain-eval`, 2026-12-26):

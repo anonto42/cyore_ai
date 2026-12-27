@@ -112,6 +112,73 @@ fn megabytes(bytes: u64) -> u64 {
     bytes.div_ceil(1_000_000)
 }
 
+/// Written when the owner says no to the model or removes it, so that no installer or upgrade
+/// brings it back. `cyore model install` deletes it.
+const DECLINED: &str = "declined";
+
+/// Computers with less memory than this in all are not given the model without being asked.
+const LEAST_MEMORY: u64 = 1_500_000_000;
+
+fn decline(dir: &Path) {
+    // Not being able to write it only means the question comes again.
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(
+        dir.join(DECLINED),
+        "Cyore does not download its language model here. To get it: cyore model install\n",
+    );
+}
+
+/// Why the installer should not download the model here, if it should not.
+fn skip_reason(dir: &Path, memory: Option<u64>) -> Option<String> {
+    if dir.join(DECLINED).exists() {
+        return Some("you said no to it or removed it before".to_string());
+    }
+    memory.filter(|m| *m < LEAST_MEMORY).map(|m| {
+        format!(
+            "this computer has only {} MB of memory, and it needs about 750",
+            megabytes(m)
+        )
+    })
+}
+
+/// `cyore model install --yes`, which install.sh and install.ps1 run after Cyore itself: running
+/// the installer, which says that it does this, was the yes. And `remove --yes`, for uninstall.
+pub fn run_agreed(action: &str, out: &mut dyn Write) -> Result<(), String> {
+    let dir = dir().ok_or("no home folder to keep the model in (set CYORE_LLM_DIR)")?;
+    if action == "remove" {
+        remove(&dir, None, out)?;
+        let _ = std::fs::remove_file(dir.join(DECLINED));
+        let _ = std::fs::remove_dir(&dir); // only if nothing else is in it
+        return Ok(());
+    }
+    if find().is_none()
+        && let Some(why) = skip_reason(&dir, memory("MemTotal:"))
+    {
+        return writeln!(
+            out,
+            "The language model was not downloaded: {why}. Cyore works without it; to get it: cyore model install"
+        )
+        .map_err(|e| e.to_string());
+    }
+    install(&dir, None, out)
+}
+
+/// The first interactive start without the model (a downloaded archive, a source build): offer
+/// it, once. A no is remembered.
+pub fn offer(input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(), String> {
+    let Some(dir) = dir() else { return Ok(()) };
+    let known = std::env::var_os("CYORE_LLAMA_SERVER").is_some() || engine().is_some();
+    if find().is_some() || !known || skip_reason(&dir, memory("MemTotal:")).is_some() {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "Cyore understands more requests with its language model, which is not here yet."
+    )
+    .map_err(|e| e.to_string())?;
+    install(&dir, Some(input), out)
+}
+
 /// `cyore model <action>`.
 pub fn run(action: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(), String> {
     let dir = dir().ok_or("no home folder to keep the model in (set CYORE_LLM_DIR)")?;
@@ -130,32 +197,12 @@ pub fn run(action: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> Result
             ),
         }
         .map_err(io),
-        "install" => install(&dir, input, out),
+        "install" => install(&dir, Some(input), out),
         "remove" => {
-            // Only what `install` puts there, never the whole folder: CYORE_LLM_DIR may name
-            // one with other things in it.
-            let model = dir.join(MODEL_FILE);
-            let engine = dir.join(ENGINE_VERSION);
-            let there: Vec<&PathBuf> = [&model, &engine]
-                .into_iter()
-                .filter(|p| p.exists())
-                .collect();
-            if there.is_empty() {
-                return writeln!(out, "Nothing to remove.").map_err(io);
+            if remove(&dir, Some(input), out)? {
+                decline(&dir);
             }
-            for path in &there {
-                writeln!(out, "Remove {}", path.display()).map_err(io)?;
-            }
-            if !confirmed("Remove these? (y/n) ", input, out)? {
-                return writeln!(out, "Nothing was removed.").map_err(io);
-            }
-            if model.exists() {
-                std::fs::remove_file(&model).map_err(io)?;
-            }
-            if engine.exists() {
-                std::fs::remove_dir_all(&engine).map_err(io)?;
-            }
-            writeln!(out, "Removed.").map_err(io)
+            Ok(())
         }
         other => Err(format!(
             "cyore model: unknown action '{other}' (use install, status or remove)"
@@ -163,7 +210,53 @@ pub fn run(action: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> Result
     }
 }
 
-fn confirmed(question: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<bool, String> {
+/// Delete the model and the engine, after a yes. Returns whether they were deleted.
+fn remove(
+    dir: &Path,
+    input: Option<&mut dyn BufRead>,
+    out: &mut dyn Write,
+) -> Result<bool, String> {
+    let io = |e: std::io::Error| e.to_string();
+    // Only what `install` puts there, never the whole folder: CYORE_LLM_DIR may name one with
+    // other things in it.
+    let model = dir.join(MODEL_FILE);
+    let part = dir.join(format!("{MODEL_FILE}.part"));
+    let engine = dir.join(ENGINE_VERSION);
+    let there: Vec<&PathBuf> = [&model, &part, &engine]
+        .into_iter()
+        .filter(|p| p.exists())
+        .collect();
+    if there.is_empty() {
+        writeln!(out, "Nothing to remove.").map_err(io)?;
+        return Ok(false);
+    }
+    for path in &there {
+        writeln!(out, "Remove {}", path.display()).map_err(io)?;
+    }
+    if !confirmed("Remove these? (y/n) ", input, out)? {
+        writeln!(out, "Nothing was removed.").map_err(io)?;
+        return Ok(false);
+    }
+    for path in there {
+        if path.is_dir() {
+            std::fs::remove_dir_all(path).map_err(io)?;
+        } else {
+            std::fs::remove_file(path).map_err(io)?;
+        }
+    }
+    writeln!(out, "Removed.").map_err(io)?;
+    Ok(true)
+}
+
+/// `input` is `None` when the answer was given already (`--yes`): nothing is asked.
+fn confirmed(
+    question: &str,
+    input: Option<&mut dyn BufRead>,
+    out: &mut dyn Write,
+) -> Result<bool, String> {
+    let Some(input) = input else {
+        return Ok(true);
+    };
     write!(out, "{question}").map_err(|e| e.to_string())?;
     out.flush().map_err(|e| e.to_string())?;
     let mut answer = String::new();
@@ -174,7 +267,7 @@ fn confirmed(question: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> Re
     ))
 }
 
-fn install(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(), String> {
+fn install(dir: &Path, input: Option<&mut dyn BufRead>, out: &mut dyn Write) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     let model = dir.join(MODEL_FILE);
     let folder = dir.join(ENGINE_VERSION);
@@ -219,7 +312,7 @@ fn install(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(
         "It uses about 750 MB of memory while it answers, and none two minutes later."
     )
     .map_err(io)?;
-    if let Some(free) = available_memory()
+    if let Some(free) = memory("MemAvailable:")
         && free < 1_000_000_000
     {
         writeln!(
@@ -230,9 +323,15 @@ fn install(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(
         .map_err(io)?;
     }
     if !confirmed("Download and install? (y/n) ", input, out)? {
-        return writeln!(out, "Nothing was downloaded.").map_err(io);
+        decline(dir);
+        return writeln!(
+            out,
+            "Nothing was downloaded, and Cyore works without it. To get it later: cyore model install"
+        )
+        .map_err(io);
     }
     std::fs::create_dir_all(dir).map_err(io)?;
+    let _ = std::fs::remove_file(dir.join(DECLINED));
     if let Some(engine) = engine {
         let archive = dir.join(if engine.url.ends_with(".zip") {
             "engine.zip"
@@ -250,10 +349,10 @@ fn install(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> Result<(
     writeln!(out, "Installed. Try: cyore show the files here").map_err(io)
 }
 
-/// Memory that can be used without swapping (Linux only).
-fn available_memory() -> Option<u64> {
+/// `MemTotal:`, or `MemAvailable:` (what can be used without swapping). Linux only.
+fn memory(line: &str) -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = info.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    let line = info.lines().find(|l| l.starts_with(line))?;
     let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb * 1024)
 }
@@ -356,15 +455,42 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A no, or a removal, is remembered: the installer does not bring the model back.
+    #[test]
+    fn test_a_no_is_remembered() {
+        let dir = folder("declined");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(skip_reason(&dir, None), None);
+        assert_eq!(skip_reason(&dir, Some(8_000_000_000)), None);
+        assert!(
+            skip_reason(&dir, Some(1_000_000_000))
+                .unwrap()
+                .contains("memory")
+        );
+        let mut out = Vec::new();
+        install(&dir, Some(&mut &b"n\n"[..]), &mut out).unwrap();
+        assert!(skip_reason(&dir, None).unwrap().contains("said no"));
+        // Removing deletes only Cyore's own files.
+        std::fs::write(dir.join(MODEL_FILE), "x").unwrap();
+        std::fs::write(dir.join("mine.txt"), "x").unwrap();
+        assert!(!remove(&dir, Some(&mut &b"n\n"[..]), &mut out).unwrap());
+        assert!(dir.join(MODEL_FILE).exists());
+        assert!(remove(&dir, Some(&mut &b"y\n"[..]), &mut out).unwrap());
+        assert!(!dir.join(MODEL_FILE).exists() && dir.join("mine.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn test_nothing_is_downloaded_without_y() {
         let dir = folder("no");
         let mut out = Vec::new();
-        install(&dir, &mut "n\n".as_bytes(), &mut out).unwrap();
+        install(&dir, Some(&mut "n\n".as_bytes()), &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains(MODEL.url) && text.contains("Apache-2.0"));
-        assert!(text.ends_with("Nothing was downloaded.\n"), "{text}");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert!(text.contains("Nothing was downloaded, and"), "{text}");
+        // Only the note that the owner said no.
+        assert!(dir.join(DECLINED).exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

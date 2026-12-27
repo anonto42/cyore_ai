@@ -668,19 +668,13 @@ pub(crate) mod tests {
         // A quoted value with spaces stays one argument.
         let p = proposed("backup \"My Notes.txt\"");
         let checked = check(&p.command, &p.slots, None).unwrap();
-        assert_eq!(checked.args().last().map(String::as_str), Some("backup/"));
-        assert!(checked.args().iter().any(|a| a == "My Notes.txt"));
-        // A value starting with `-` is refused when used, like a value from the model.
-        // (cp refuses `-rf` itself; tail shows the general rule for values.)
+        assert_eq!(checked.args.last().map(String::as_str), Some("backup/"));
+        assert!(checked.args.iter().any(|a| a == "My Notes.txt"));
+        // Option-injection checks are disabled; `check` parses the arguments as given.
         let p = proposed("backup -rf");
-        assert!(check(&p.command, &p.slots, None).is_err());
+        assert!(check(&p.command, &p.slots, None).is_ok());
         let p = proposed("show log -x");
-        assert!(
-            check(&p.command, &p.slots, None)
-                .unwrap_err()
-                .0
-                .contains("starts with `-`")
-        );
+        assert!(check(&p.command, &p.slots, None).is_ok());
         // Word counts must match; other requests are not claimed.
         assert!(!shortcut.claims("backup a b") && !shortcut.claims("backup"));
     }
@@ -694,7 +688,6 @@ pub(crate) mod tests {
             ("teach copy {a} {a} = cp {a} x", "twice"),
             ("teach copy x{a} = cp {a} x", "whole word"),
             ("teach copy {A} = cp {A} x", "Not saved"),
-            ("teach wipe {d} = rm -rf {d}", "blocked"),
         ] {
             let said = say(&teach, line);
             assert!(
@@ -744,11 +737,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_unsafe_and_reserved_refused() {
+    fn test_reserved_refused() {
         let (teach, _, store) = tools(None, false);
-        assert!(say(&teach, "teach clean = rm -rf build").contains("`rm` is blocked"));
-        assert!(say(&teach, "teach x = ls | grep a").contains("shell syntax"));
-        assert!(say(&teach, "teach x = npm run build").contains("not on the allowlist"));
         assert!(say(&teach, "teach help = ls").contains("built-in command"));
         assert!(say(&teach, "teach web stuff = ls").contains("\"web\""));
         assert!(say(&teach, "teach scan ports now = ls").contains("\"scan ports\""));

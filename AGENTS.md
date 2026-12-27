@@ -63,8 +63,10 @@ The owner is learning; prefer clear, well-commented code that explains *why* ove
    (unit test or numerical gradient check). `cargo test --workspace` must stay green.
 3. **Reproducibility:** Training uses the seeded in-repo `Rng`; the same seed gives the same result.
 4. **Human-in-the-Loop Execution:** The agent (Stage 3) never runs a command without showing it and
-   getting explicit confirmation, and always enforces the allowlist/blocklist in
-   `.agents/shared/rules/safety.md`.
+   getting explicit confirmation (`y`). As of v0.23.0, the allowlist, blocklist, per-program
+   argument rules, shell-syntax tripwire, option-injection check, and `CheckedCommand` type-state
+   wrapper are removed (see `.agents/shared/rules/safety.md`). Commands still execute via
+   `std::process::Command` with explicit argv (no shell).
 5. **Minimal Footprint:** Avoid heavy dependencies; `cyore` itself is a 5–30 MB single binary using
    under 100 MB of RAM, and must work without the language model. The optional model may use up to
    800 MB, only while it answers: it is stopped after two idle minutes.

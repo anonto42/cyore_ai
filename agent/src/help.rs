@@ -297,18 +297,6 @@ Not included on purpose: attack tools (exploits, password cracking, wifi attacks
   Cyore refuses them even when typed.",
     },
     Topic {
-        name: "security-tools",
-        keywords: &["pentest", "offensive"],
-        summary: "what the common attack tools are (Cyore won't run them)",
-        text: "Security tools Cyore knows but will not run
-Ask \"what is <tool>\" or \"how does <tool> work\" and Cyore describes it from its own built-in
-knowledge, offline. It will not run any of them: they act on other people's systems, which is
-outside what Cyore does (its scans stay on your own private network). For your own machine and
-network use the built-in scan ports / scan network, shodan and whois instead (help tools).
-Known: metasploit/msfconsole, sqlmap, hydra, hashcat, john, ophcrack, responder, netexec,
-  aircrack-ng, wifite, fern-wifi-cracker, nikto, gobuster, ffuf, dirbuster, wpscan, nmap, masscan.",
-    },
-    Topic {
         name: "searchsploit",
         keywords: &["searchsploit", "exploitdb", "edb"],
         summary: "search a local Exploit-DB copy offline",
@@ -442,6 +430,7 @@ Cyore uses two models. Both run on this computer's CPU; nothing you type is sent
           chooses among the commands Cyore knows, and answers some questions in words (shown,
           never run; a small model can be wrong). It starts when first needed, uses about
           750 MB of memory, and stops after two idle minutes.
+The installer sets Qwen up; without it, the first start asks once.
 cyore model install   download Qwen once (about 560 MB, checked; asks y)
 cyore model status    is it installed, and where
 cyore model remove    delete it again
@@ -708,122 +697,7 @@ pub fn topic_list() -> String {
         .join("\n")
 }
 
-// ---------------------------------------------------------------------------------------------
-// Knowing offensive-security tools without running them (add-security-tool-info).
-//
-// Cyore does not drive attacks on other systems, so none of these are on the allowlist. But a
-// person learning on Kali may still ask "what is sqlmap" or "how does hydra work". These short,
-// factual descriptions let Cyore answer that from its own built-in knowledge (offline), while
-// still refusing to run the tools. The text describes what each tool is and how it works at a
-// high level; it is reference knowledge, not step-by-step instructions for attacking a target.
-
-/// (name shown, words that name it, one-paragraph description).
-pub const SECURITY_TOOLS: &[(&str, &[&str], &str)] = &[
-    (
-        "Metasploit",
-        &["metasploit", "msfconsole", "msf"],
-        "an exploitation framework used in authorised penetration tests. It bundles a large library of exploit modules (code that triggers a known vulnerability) and payloads (what runs afterwards), with a console, msfconsole, to pick a module, set its options and launch it at a chosen target. It is how testers confirm whether a known flaw is really exploitable.",
-    ),
-    (
-        "sqlmap",
-        &["sqlmap", "sqli"],
-        "an automated SQL-injection testing tool. It sends crafted inputs to a web application's parameters to find places where user input reaches a database unsafely, and where it finds one it can read database names, tables and rows to prove the impact. Used to test web apps you are authorised to assess.",
-    ),
-    (
-        "Hydra",
-        &["hydra"],
-        "an online password-guessing tool. It tries many username and password combinations against a live login service (SSH, FTP, RDP, web forms) to reveal accounts with weak or default credentials. \"Online\" means it talks to the real service, so it is slow and easy to notice.",
-    ),
-    (
-        "Hashcat",
-        &["hashcat"],
-        "a fast password-cracking tool that runs on the GPU. Given password hashes (the scrambled form a system stores), it tries huge numbers of candidate passwords from wordlists or generated patterns and reports any whose hash matches, recovering the password offline.",
-    ),
-    (
-        "John the Ripper",
-        &["john", "john the ripper", "jtr"],
-        "a CPU-based password cracker. Like hashcat it takes stored password hashes and tries wordlist and rule-based guesses to recover the passwords offline; it auto-detects many hash formats and is a staple for checking password strength.",
-    ),
-    (
-        "Ophcrack",
-        &["ophcrack"],
-        "a Windows password cracker that uses rainbow tables, large precomputed lookup tables, to recover LM/NTLM passwords from their hashes quickly instead of guessing each one.",
-    ),
-    (
-        "Responder",
-        &["responder"],
-        "a network tool that answers Windows name-resolution broadcasts (LLMNR, NBT-NS, mDNS). On a network under test, machines that cannot find a name may ask the whole LAN, and Responder replies so it can capture the authentication that follows, exposing weak network configuration.",
-    ),
-    (
-        "NetExec",
-        &["netexec", "crackmapexec", "nxc", "cme"],
-        "a network assessment tool (the successor to CrackMapExec) for working with many hosts at once over SMB, WinRM, SSH and more, checking which credentials work where and enumerating shares, users and policies across a network during an authorised test.",
-    ),
-    (
-        "Aircrack-ng",
-        &["aircrack-ng", "aircrack"],
-        "a suite of Wi-Fi security tools. It captures wireless frames, including the handshake made when a device joins a network, then tests candidate passphrases against that handshake to measure how strong a WEP/WPA/WPA2 password is.",
-    ),
-    (
-        "Wifite",
-        &["wifite"],
-        "a tool that automates the aircrack-ng workflow: it lists nearby Wi-Fi networks, captures the needed handshakes and runs the cracking steps for you, so the manual aircrack-ng commands are handled automatically.",
-    ),
-    (
-        "Fern Wi-Fi Cracker",
-        &["fern", "fern wifi cracker", "fern-wifi-cracker"],
-        "a graphical front end for Wi-Fi security testing. It wraps the aircrack-ng tools in a point-and-click interface to scan for networks and test their password strength.",
-    ),
-    (
-        "Nikto",
-        &["nikto"],
-        "a web-server scanner. It checks a site against a large database of known-dangerous files, default pages, outdated server software and common misconfigurations, and reports what it finds, a quick first look at a web server's hygiene.",
-    ),
-    (
-        "Gobuster",
-        &["gobuster"],
-        "a content-discovery tool. It sends many requests with guessed names from a wordlist to find hidden directories, files, DNS subdomains or virtual hosts that a web server serves but does not link to.",
-    ),
-    (
-        "ffuf",
-        &["ffuf"],
-        "a fast web fuzzer. You mark a spot in a request with FUZZ and it substitutes each word from a list there, so you can discover hidden paths, parameters or values by seeing which responses differ.",
-    ),
-    (
-        "DirBuster",
-        &["dirbuster", "dirb"],
-        "a directory and file brute-forcer for web servers (an older Java tool). It guesses paths from a wordlist to find content that is present but not linked, like gobuster and ffuf.",
-    ),
-    (
-        "WPScan",
-        &["wpscan"],
-        "a WordPress security scanner. It fingerprints a WordPress site and enumerates its version, plugins, themes and users, then checks those against a database of known vulnerabilities to flag outdated or risky components.",
-    ),
-    (
-        "Nmap",
-        &["nmap"],
-        "the standard network and port scanner. It discovers which hosts are up, which TCP/UDP ports are open and which services and versions sit behind them. Cyore's own \"scan ports\" and \"scan network\" do a limited version restricted to your private network.",
-    ),
-    (
-        "Masscan",
-        &["masscan", "zmap"],
-        "a very fast, large-scale port scanner built to sweep enormous address ranges, up to the whole internet, by sending packets asynchronously, trading nmap's detail for raw speed.",
-    ),
-];
-
-/// Words that ask to learn about or use a security tool ("i want to use nmap", "teach me hydra").
-const LEARNING_WORDS: &[&str] = &[
-    "learn",
-    "learning",
-    "teach",
-    "use",
-    "using",
-    "study",
-    "understand",
-    "know",
-];
-
-/// Question openings that mean "tell me about X" rather than "do X".
+/// Question openings that mean "tell me about X" rather than "do X" (used by `device_info`).
 const DEFINITION_STARTS: &[&str] = &[
     "what is",
     "what's",
@@ -845,43 +719,6 @@ const DEFINITION_STARTS: &[&str] = &[
     "information on",
     "what can",
 ];
-
-/// If `step` asks what one of the `SECURITY_TOOLS` is (or is just its name), the description;
-/// otherwise None. An action request ("run sqlmap against the site") is not definitional, so it
-/// returns None and stays with the model, which labels it `unknown`.
-pub fn security_tool_info(step: &str) -> Option<String> {
-    let low = step.trim().to_ascii_lowercase();
-    let low = low.trim_end_matches([' ', '?', '!', '.', ',']).trim_start();
-    let spaced = format!(" {} ", low.replace([',', '?', '!', '.'], " "));
-    let (name, _aliases, desc) = SECURITY_TOOLS
-        .iter()
-        .find(|(_, aliases, _)| aliases.iter().any(|a| spaced.contains(&format!(" {a} "))))?;
-    // A scan of the user's own machine or network ("scan my network with nmap", "nmap
-    // 192.168.1.10") is for the built-in scanner, which runs instead (fix-tablet-session).
-    let scan = low.split_whitespace().any(|w| {
-        let w = w.trim_end_matches(['.', ',']);
-        matches!(w, "scan" | "scans" | "scanning" | "localhost")
-            || w.split(['/', ':'])
-                .next()
-                .is_some_and(|a| a.parse::<std::net::Ipv4Addr>().is_ok())
-    });
-    if scan {
-        return None;
-    }
-    let definitional = DEFINITION_STARTS
-        .iter()
-        .any(|s| low.starts_with(&format!("{s} ")));
-    // "sqlmap", "nmap?", "aircrack-ng": a bare tool name is a request to describe it.
-    let bare = low.split_whitespace().count() <= 2;
-    // "i want to use nmap so learn everything about it", "teach me sqlmap": asking to learn or
-    // use the tool in one's own words gets the same description as `learn nmap`.
-    let learning = LEARNING_WORDS
-        .iter()
-        .any(|w| spaced.contains(&format!(" {w} ")));
-    (definitional || bare || learning).then(|| {
-        format!("{name}: {desc}\n\n(Cyore can describe these tools but does not run them — they act on other systems. See `help security-tools`.)")
-    })
-}
 
 // ---------------------------------------------------------------------------------------------
 // Knowing the sibling hardware you plug into the Cyore host (add-device-tools).

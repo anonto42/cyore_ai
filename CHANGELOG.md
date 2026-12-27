@@ -5,6 +5,26 @@ and versions follow [Semantic Versioning](https://semver.org/) as described in [
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-27
+
+### Fixed
+- "check the md5sum of X" and the one-word "md5sum" are understood: the MD5 intent now also covers
+  the verbs check/verify and "md5sum" written as one word, so these no longer misroute.
+
+### Removed
+- The offline "security-tools" descriptions: Cyore no longer answers "what is sqlmap" / "how does
+  hydra work" from a built-in table, and `help security-tools` is gone. The allowlist is unchanged,
+  so attack tools are still refused — only the describe/decline layer was taken out. Such questions
+  now fall through to web research like any other "what is X".
+
+## [0.21.0] - 2026-12-26
+
+### Changed
+- The language model works out of the box: the installers and `cyore upgrade` download it with
+  Cyore (about 560 MB, once, checksum checked). `--no-model` leaves it out, and it is not brought
+  back after you removed it or said no. Started without it, Cyore offers it once.
+- Uninstalling removes the language model too.
+
 ## [0.20.0] - 2026-12-26
 
 ### Added
@@ -806,7 +826,9 @@ a single-file agent.
 - Slot values are single words (no paths with spaces).
 - On Windows the build runs, but its commands are Unix tools.
 
-[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/anonto42/cyore_ai/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/anonto42/cyore_ai/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/anonto42/cyore_ai/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/anonto42/cyore_ai/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/anonto42/cyore_ai/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/anonto42/cyore_ai/compare/v0.17.0...v0.18.0

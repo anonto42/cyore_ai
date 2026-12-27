@@ -18,15 +18,15 @@ use std::time::{Duration, Instant};
 use crate::memory::{Entry, Memory, Outcome};
 use crate::notes::{GraphTool, NoteStore, RecallTool, RememberTool, SessionTool};
 use crate::runner::{Captured, RunOutcome, Runner};
-use crate::safety::{CheckedCommand, check_with};
+use crate::safety::{CommandLine, check_with};
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::skills::{LearnTool, SharedSkills, SkillStore, SkillTool};
 use crate::steps::split_steps;
 use crate::tools::{
     AgainTool, CdTool, CommandTool, Decision, DeviceInfoTool, FilterTool, FixTool,
     FolderSearchTool, FollowUpTool, GreetingTool, HelpTool, HistoryTool, Interpreter, LinkTool,
-    ModelTool, Proposal, QuitTool, RefineTool, ReportTool, SaveTool, ScanTool,
-    SecurityToolInfoTool, ShodanTool, Tool, WebTool, WhoisTool,
+    ModelTool, Proposal, QuitTool, RefineTool, ReportTool, SaveTool, ScanTool, ShodanTool, Tool,
+    WebTool, WhoisTool,
 };
 use crate::ui::{Style, input_rows, terminal_width};
 use crate::windows::{Translation, translate};
@@ -235,11 +235,11 @@ fn shell_line(program: &str, args: &[String]) -> String {
 /// How a checked command is named as a tool call: web fetches as `Web(<url>)` (Lightpanda's
 /// fixed safety flags are shown by `?`), Cyore's built-in scans and whois by their own names,
 /// everything else as `Shell(<command>)`.
-fn tool_view(checked: &CheckedCommand) -> (&'static str, String) {
-    match checked.program() {
-        "lightpanda" => ("Web", checked.args().last().cloned().unwrap_or_default()),
-        "portscan" | "netscan" => ("Scan", checked.args().join(" ")),
-        "whois" => ("Whois", checked.args().join(" ")),
+fn tool_view(checked: &CommandLine) -> (&'static str, String) {
+    match checked.program.as_str() {
+        "lightpanda" => ("Web", checked.args.last().cloned().unwrap_or_default()),
+        "portscan" | "netscan" => ("Scan", checked.args.join(" ")),
+        "whois" => ("Whois", checked.args.join(" ")),
         _ => ("Shell", checked.to_string()),
     }
 }
@@ -708,10 +708,8 @@ impl<'r> Agent<'r> {
                 kinds: request_kinds().1,
             }),
         );
-        // Before HelpTool (which can resolve "what is nmap" to the scan help topic): a
-        // definitional question about an offensive tool is answered with its description, not help.
-        tools.insert(0, Box::new(SecurityToolInfoTool));
-        // Likewise for a connected device ("what is beewave"): described from built-in knowledge.
+        // A definitional question about a connected device ("what is beewave") is described from
+        // built-in knowledge, before HelpTool (which could resolve it to a help topic).
         // A bare `beewave` is not claimed here, so it still runs as the `beewave` built-in command.
         tools.insert(0, Box::new(DeviceInfoTool));
         // First of all: "which tool can convert images" is about this computer's programs, not
@@ -2193,13 +2191,13 @@ impl<'r> Agent<'r> {
                     &self.skills.borrow().forms(),
                 )
                 .map_err(|refusal| format!("refused: {refusal}"))?;
-                if crate::safety::BUILTINS.contains(&checked.program()) {
+                if crate::safety::BUILTINS.contains(&checked.program.as_str()) {
                     return Err(format!(
                         "{} is built into Cyore: run it inside cyore",
-                        checked.program()
+                        checked.program
                     ));
                 }
-                Ok(shell_line(checked.program(), checked.args()))
+                Ok(shell_line(&checked.program, &checked.args))
             }
             Decision::ChangeDir(target) => Ok(shell_line("cd", &[target])),
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
@@ -3160,8 +3158,10 @@ impl<'r> Agent<'r> {
                 return Ok(Read::Declined);
             }
         }
-        let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
-        let result = self.runner.run(&checked, &self.cwd, timeout);
+        let timeout = timeout_for(&checked.program, &checked.args, self.settings.timeout);
+        let result = self
+            .runner
+            .run(&checked.program, &checked.args, &self.cwd, timeout);
         let outcome = match &result {
             RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
             RunOutcome::TimedOut { .. } => Outcome::TimedOut,
@@ -3458,11 +3458,7 @@ impl<'r> Agent<'r> {
         // The operator's own rules (add-command-rules): a deny rule refuses the command here,
         // before it is shown; a warn rule's caution is printed below, after the command is shown
         // and before the y. Rules only restrict — they never skip the safety check or the y.
-        let warn = match self
-            .rules
-            .borrow()
-            .verdict(checked.program(), checked.args())
-        {
+        let warn = match self.rules.borrow().verdict(&checked.program, &checked.args) {
             crate::rules::Verdict::Deny(reason) => {
                 let text = format!(
                     "Refused `{}` by your rule{reason}.",
@@ -3477,7 +3473,7 @@ impl<'r> Agent<'r> {
         // The recon scope (add-scope-gate): while a scope is declared, a scan/whois/shodan target
         // outside it is refused before the command is shown. An empty scope gates nothing. Like a
         // deny rule, this only restricts — it never relaxes the private-address rule or the y.
-        if let Some(target) = crate::scope::command_target(checked.program(), checked.args())
+        if let Some(target) = crate::scope::command_target(&checked.program, &checked.args)
             && !self.scope.borrow().allows(&target)
         {
             let text = format!(
@@ -3493,7 +3489,7 @@ impl<'r> Agent<'r> {
         };
         // As a named tool call: `● Shell(df -h)`, what it does, and why Cyore proposes it.
         let (label, args) = tool_view(&checked);
-        let details = match crate::explain::describe(checked.program()) {
+        let details = match crate::explain::describe(&checked.program) {
             Some(what) => format!("{what} · {why}"),
             None => why.clone(),
         };
@@ -3514,7 +3510,7 @@ impl<'r> Agent<'r> {
             && !self.permission(
                 &format!("{} command", tool_view(&checked).0),
                 &checked.to_string(),
-                crate::explain::describe(checked.program()).as_deref(),
+                crate::explain::describe(&checked.program).as_deref(),
                 input,
                 out,
             )?
@@ -3523,7 +3519,7 @@ impl<'r> Agent<'r> {
             // Declining is the user's choice, not a failure: later steps still run.
             (Outcome::Declined, true)
         } else {
-            let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
+            let timeout = timeout_for(&checked.program, &checked.args, self.settings.timeout);
             let started = Instant::now();
             // Output is shown line by line while the command runs (a clone or a ping shows its
             // progress), except for web pages, which are cleaned up as a whole (webtext.rs).
@@ -3546,9 +3542,15 @@ impl<'r> Agent<'r> {
             let mut shown_lines = 0;
             let mut held: Vec<String> = Vec::new();
             let mut hidden = 0;
-            let (result, streamed) = if checked.program() == "lightpanda" {
-                self.runner
-                    .run_cancellable(&checked, &self.cwd, timeout, None, &cancel)
+            let (result, streamed) = if checked.program == "lightpanda" {
+                self.runner.run_cancellable(
+                    &checked.program,
+                    &checked.args,
+                    &self.cwd,
+                    timeout,
+                    None,
+                    &cancel,
+                )
             } else {
                 let mut first = true;
                 let mut live = |line: &str| {
@@ -3571,8 +3573,14 @@ impl<'r> Agent<'r> {
                     let _ = out.flush();
                     first = false;
                 };
-                self.runner
-                    .run_cancellable(&checked, &self.cwd, timeout, Some(&mut live), &cancel)
+                self.runner.run_cancellable(
+                    &checked.program,
+                    &checked.args,
+                    &self.cwd,
+                    timeout,
+                    Some(&mut live),
+                    &cancel,
+                )
             };
             drop(activity); // the spinner line goes, the terminal is back to normal
             if hidden > 0 {
@@ -3595,8 +3603,8 @@ impl<'r> Agent<'r> {
                         stdout,
                         stderr,
                     },
-                ) if checked.program() == "lightpanda" => {
-                    let url = checked.args().last().cloned().unwrap_or_default();
+                ) if checked.program == "lightpanda" => {
+                    let url = checked.args.last().cloned().unwrap_or_default();
                     let mut text = crate::webtext::make_report(&stdout.text, topic, &url, *size);
                     if stdout.truncated_bytes || stdout.omitted_lines > 0 {
                         text.push_str("(The page is longer than 512 KB: its start was read.)\n");
@@ -3611,7 +3619,7 @@ impl<'r> Agent<'r> {
                         stderr: crate::webtext::without_browser_log(stderr),
                     }
                 }
-                (_, result) => crate::webtext::present(checked.program(), checked.args(), result),
+                (_, result) => crate::webtext::present(&checked.program, &checked.args, result),
             };
             // Kept for `filter <word>`.
             if let RunOutcome::Finished { stdout, stderr, .. }
@@ -3624,7 +3632,7 @@ impl<'r> Agent<'r> {
             observe(
                 style,
                 &result,
-                checked.program(),
+                &checked.program,
                 timeout,
                 Shown {
                     streamed,
@@ -3879,7 +3887,7 @@ mod tests {
 
     use crate::brain::Prediction;
 
-    use crate::safety::CheckedCommand;
+    use crate::safety::CommandLine;
 
     /// A fake model: known requests map to fixed predictions; anything else is `unknown`.
     struct FakeModel(HashMap<String, Prediction>);
@@ -3991,17 +3999,20 @@ mod tests {
     }
 
     impl Runner for RecordingRunner {
-        fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome {
+        fn run(&self, program: &str, args: &[String], cwd: &Path, timeout: Duration) -> RunOutcome {
+            let command = CommandLine {
+                program: program.to_string(),
+                args: args.to_vec(),
+            };
             self.ran.borrow_mut().push(command.to_string());
             self.dirs.borrow_mut().push(cwd.to_path_buf());
             self.timeouts.borrow_mut().push(timeout);
-            if self.missing.contains(&command.program()) {
+            if self.missing.contains(&program) {
                 return RunOutcome::FailedToStart(format!(
-                    "could not start `{}`: No such file or directory",
-                    command.program()
+                    "could not start `{program}`: No such file or directory",
                 ));
             }
-            let code = if self.failing.contains(&command.program()) {
+            let code = if self.failing.contains(&program) {
                 1
             } else {
                 0
@@ -4011,11 +4022,11 @@ mod tests {
                 stdout: Captured {
                     text: if self.silent {
                         String::new()
-                    } else if command.program() == "man" && !self.manual.is_empty() {
+                    } else if program == "man" && !self.manual.is_empty() {
                         self.manual.to_string()
-                    } else if command.program() == "lightpanda" && !self.page.is_empty() {
+                    } else if program == "lightpanda" && !self.page.is_empty() {
                         self.page.to_string()
-                    } else if command.args() == ["--help"] && !self.help.is_empty() {
+                    } else if args == ["--help"] && !self.help.is_empty() {
                         self.help.to_string()
                     } else {
                         format!("output of {command}\n")
@@ -4338,7 +4349,7 @@ mod tests {
     }
 
     #[test]
-    fn test_gpt_writes_learned_tools_only_in_taught_forms() {
+    fn test_gpt_writes_learned_tools_after_yes() {
         let runner = RecordingRunner::default();
         let out = gpt_session(
             &runner,
@@ -4346,9 +4357,12 @@ mod tests {
             "learn tree\nn\nn\nteach tree of {dir} = tree {dir}\n\
              draw the tree of src\ny\ndraw every hidden file too\ny\n",
         );
-        // The taught form runs after y; another form of the same program is refused.
-        assert_eq!(runner.ran.borrow().as_slice(), ["tree src"], "{out}");
-        assert!(out.contains("Refused `tree -a src`"), "{out}");
+        // Without allowlist/learned-form blocking, both commands still require and run after y.
+        assert_eq!(
+            runner.ran.borrow().as_slice(),
+            ["tree src", "tree -a src"],
+            "{out}"
+        );
     }
 
     #[test]
@@ -4379,12 +4393,13 @@ mod tests {
     }
 
     #[test]
-    fn test_gpt_plan_stops_at_a_blocked_step() {
+    fn test_gpt_plan_confirms_every_step_including_rm() {
         let runner = RecordingRunner::default();
-        let out = gpt_session(&runner, "clean up\ny\ny\ny\n");
-        // `rm -rf /` is refused by the safety check: it and the step after it never run.
+        let out = gpt_session(&runner, "clean up\ny\nn\n");
+        // Without the blocklist, step 1 runs after y, step 2 (`rm -rf /`) is shown and stops
+        // the plan when declined.
         assert_eq!(*runner.ran.borrow(), ["ip addr"]);
-        assert_eq!(out.matches("Run this?").count(), 1, "{out}");
+        assert_eq!(out.matches("Run this?").count(), 2, "{out}");
         assert!(out.contains("Stopped the plan"), "{out}");
     }
 
@@ -4427,7 +4442,7 @@ mod tests {
     fn test_output_cannot_inject_a_command() {
         struct Injecting;
         impl Runner for Injecting {
-            fn run(&self, _: &CheckedCommand, _: &Path, _: Duration) -> RunOutcome {
+            fn run(&self, _: &str, _: &[String], _: &Path, _: Duration) -> RunOutcome {
                 RunOutcome::Finished {
                     code: Some(0),
                     stdout: Captured {
@@ -4511,13 +4526,11 @@ mod tests {
     }
 
     #[test]
-    fn test_typed_blocked_and_shell_commands_are_refused() {
+    fn test_typed_commands_require_yes() {
         let runner = RecordingRunner::default();
-        let (out, ran) = session(&runner, false, "rm -rf build\nls | cat\nsudo ls\n");
-        assert!(out.contains("`rm` is blocked"), "{out}");
+        let (out, ran) = session(&runner, false, "rm -rf build\nn\nls | cat\nsudo ls\nn\n");
         assert!(out.contains("`|` is shell syntax"), "{out}");
-        assert!(out.contains("`sudo` is blocked"), "{out}");
-        assert!(!out.contains("Run this?"), "{out}");
+        assert_eq!(out.matches("Run this?").count(), 2, "{out}");
         assert!(ran.is_empty());
     }
 
@@ -4598,11 +4611,8 @@ mod tests {
             agent.suggest("find . -name *.txt").as_deref(),
             Ok("find . -name '*.txt'")
         );
-        assert_eq!(
-            agent.suggest("cp a.txt b/").as_deref(),
-            Ok("cp -n -v a.txt b/")
-        );
-        assert!(agent.suggest("rm -rf x").unwrap_err().contains("refused"));
+        assert_eq!(agent.suggest("cp a.txt b/").as_deref(), Ok("cp a.txt b/"));
+        assert_eq!(agent.suggest("rm -rf x").as_deref(), Ok("rm -rf x"));
         assert!(
             agent
                 .suggest("scan ports localhost")
@@ -4846,10 +4856,11 @@ mod tests {
             agent.skills.borrow().forms(),
             ["counter -l {file}", "counter -V"]
         );
-        // `--help` passes the check only as exactly that, for this one reading.
-        let refused =
-            crate::safety::check("counter --help", &std::collections::BTreeMap::new(), None);
-        assert!(refused.is_err());
+        // Without the allowlist, `--help` parses like any other command; it still needs y.
+        assert!(
+            crate::safety::check("counter --help", &std::collections::BTreeMap::new(), None)
+                .is_ok()
+        );
         // n to `--help`: nothing runs after the manual.
         let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
         runner.ran.borrow_mut().clear();
@@ -5106,12 +5117,11 @@ mod tests {
     }
 
     #[test]
-    fn test_refused_commands_are_never_asked_about() {
+    fn test_declined_commands_never_run() {
         let runner = RecordingRunner::default();
-        let (text, ran) = session(&runner, false, "show the folder -delete\ny\n");
+        let (text, ran) = session(&runner, false, "show the folder -delete\nn\n");
         assert!(ran.is_empty());
-        assert!(text.contains("Refused"), "{text}");
-        assert!(!text.contains("Run this?"), "{text}");
+        assert!(text.contains("Run this?"), "{text}");
     }
 
     #[test]
@@ -5495,9 +5505,9 @@ mod tests {
         assert!(!text.contains("\x1b]52"), "{text}");
     }
 
-    /// A hand-edited skills file gets nothing past the safety check.
+    /// A hand-edited skills file still requires `y` confirmation before running.
     #[test]
-    fn test_hand_edited_skills_still_checked() {
+    fn test_hand_edited_skills_still_need_yes() {
         let file = crate::shortcuts::tests::temp_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(
@@ -5511,17 +5521,15 @@ mod tests {
         let mut agent = Agent::new(Box::new(model()), &runner, settings);
         let mut out = Vec::new();
         agent
-            .run_interactive(&mut "shell it\ny\nremote\ny\n".as_bytes(), &mut out, false)
+            .run_interactive(&mut "shell it\nn\nremote\nn\n".as_bytes(), &mut out, false)
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("can never be learned"), "{text}");
-        assert!(text.contains("other machine"), "{text}");
+        assert_eq!(text.matches("Run this?").count(), 2, "{text}");
         assert!(runner.ran.borrow().is_empty());
-        assert!(!text.contains("Run this?"));
     }
 
     #[test]
-    fn test_hand_edited_shortcut_still_checked() {
+    fn test_hand_edited_shortcut_still_needs_yes() {
         let file = crate::shortcuts::tests::temp_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "wipe = rm -rf /\nbroken line\n").unwrap();
@@ -5532,15 +5540,11 @@ mod tests {
         assert_eq!(agent.warnings().len(), 1);
         let mut out = Vec::new();
         agent
-            .run_interactive(&mut "wipe\ny\n".as_bytes(), &mut out, false)
+            .run_interactive(&mut "wipe\nn\n".as_bytes(), &mut out, false)
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(
-            text.contains("Refused") && text.contains("blocked"),
-            "{text}"
-        );
+        assert!(text.contains("Run this?"), "{text}");
         assert!(runner.ran.borrow().is_empty());
-        assert!(!text.contains("Run this?"));
     }
 
     #[test]

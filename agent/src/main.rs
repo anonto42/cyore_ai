@@ -18,6 +18,7 @@ Usage:
   cyore [OPTIONS]              interactive: type requests, `help` for tools, `quit` to leave
   cyore [OPTIONS] <request...> one request, then exit (options go before the request)
   cyore model install          download the language model (once; asks y); also: status, remove
+  cyore model install --yes    the same without asking (what the installers run)
   cyore upgrade                update to the latest release (asks y; checks the checksum)
   cyore --version              print the version
 
@@ -287,6 +288,15 @@ fn main() -> ExitCode {
                 }
             };
         }
+        ["model", action @ ("install" | "remove"), "--yes"] => {
+            return match qwen::install::run_agreed(action, &mut io::stdout()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ["upgrade"] | ["--upgrade"] => {
             let stdin = io::stdin();
             return match agent::upgrade::run(&mut stdin.lock(), &mut io::stdout()) {
@@ -326,6 +336,16 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    // A person starting Cyore without the language model is offered it, once.
+    if options.request.is_empty()
+        && !options.suggest
+        && !options.dry_run
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && let Err(message) = qwen::install::offer(&mut io::stdin().lock(), &mut io::stdout())
+    {
+        eprintln!("The language model was not installed: {message}\nCyore works without it.");
     }
     // The router is loaded now (milliseconds); Qwen only starts with the first request the
     // router is not sure of. Without it the router's answers stand.

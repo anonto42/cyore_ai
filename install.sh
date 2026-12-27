@@ -10,7 +10,9 @@
 #   4. downloads the release archive and SHA256SUMS.txt from GitHub Releases and refuses to
 #      install if the archive's checksum does not match;
 #   5. puts `cyore` in ~/.cyore/bin (no sudo), replacing an old one in one step;
-#   6. adds ~/.cyore/bin to your PATH once (a `# cyore` line in your shell's rc file).
+#   6. adds ~/.cyore/bin to your PATH once (a `# cyore` line in your shell's rc file);
+#   7. downloads Cyore's language model (about 560 MB, once, checksum checked) into
+#      ~/.local/share/cyore. --no-model leaves it out; Cyore works without it.
 # Your shortcuts and learned tools (~/.config/cyore) are never touched.
 # Running it again updates Cyore; `cyore upgrade` does the same from inside Cyore.
 
@@ -27,6 +29,8 @@ INSTALL_DIR="${CYORE_INSTALL_DIR:-$HOME/.cyore/bin}"
 VERSION="${CYORE_VERSION:-}"
 BINARY=""
 MODIFY_PATH=1
+MODEL=1
+[ -z "${CYORE_NO_MODEL:-}" ] || MODEL=0
 FORCE=0
 ACTION=install
 
@@ -42,7 +46,8 @@ Options:
   -b, --binary FILE     Install this local cyore file instead of downloading (make install)
       --force           Reinstall even if this version is already installed
       --no-modify-path  Do not add the folder to PATH in your shell's rc file
-      --uninstall       Remove cyore and the PATH line (keeps ~/.config/cyore)
+      --no-model        Do not download the language model (about 560 MB; or CYORE_NO_MODEL=1)
+      --uninstall       Remove cyore, its language model and the PATH line (keeps ~/.config/cyore)
   -h, --help            Show this message
 
 With curl: curl -fsSL .../install.sh | sh -s -- --version 0.9.0
@@ -74,6 +79,7 @@ while [ $# -gt 0 ]; do
             ;;
         --force) FORCE=1; shift ;;
         --no-modify-path) MODIFY_PATH=0; shift ;;
+        --no-model) MODEL=0; shift ;;
         --uninstall) ACTION=uninstall; shift ;;
         -h | --help) usage; exit 0 ;;
         *) fail "unknown option '$1' (see --help)" ;;
@@ -234,10 +240,24 @@ add_to_path() {
     say "Open a new terminal (or run: $now) to use cyore."
 }
 
+# The language model, once Cyore itself is in place. Its size, address and checksum are pinned in
+# cyore, which checks them. A failure leaves a working Cyore, and the next run continues it.
+add_model() {
+    [ "$MODEL" = 1 ] || return 0
+    # Versions before 0.21 would read this as a request.
+    if "$INSTALL_DIR/cyore" --help </dev/null 2>/dev/null | grep -q 'model install --yes'; then
+        "$INSTALL_DIR/cyore" model install --yes </dev/null ||
+            say "Cyore works without its language model. To try again: cyore model install"
+    fi
+}
+
 # ---- uninstall -------------------------------------------------------------------------------
 
 if [ "$ACTION" = uninstall ]; then
     if [ -e "$INSTALL_DIR/cyore" ]; then
+        if "$INSTALL_DIR/cyore" --help </dev/null 2>/dev/null | grep -q 'model install --yes'; then
+            "$INSTALL_DIR/cyore" model remove --yes </dev/null || true
+        fi
         rm -f "$INSTALL_DIR/cyore"
         say "Removed $INSTALL_DIR/cyore."
     else
@@ -275,6 +295,7 @@ else
     if [ "$FORCE" = 0 ] && [ "$current" = "$VERSION" ]; then
         say "Cyore $VERSION is already installed in $INSTALL_DIR: up to date."
         add_to_path
+        add_model
         exit 0
     fi
     target=$(detect_target)
@@ -304,4 +325,5 @@ mv -f "$INSTALL_DIR/.cyore.new" "$INSTALL_DIR/cyore"
 
 say "Installed Cyore ${VERSION:-(local build)} to $INSTALL_DIR/cyore."
 add_to_path
+add_model
 say "Run: cyore    (update later with: cyore upgrade)"

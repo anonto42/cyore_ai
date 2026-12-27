@@ -50,7 +50,8 @@ A final job collects every archive, adds `install.sh` and `install.ps1` stamped 
 
 ### The language model is not in a release (add-pretrained-brain)
 
-`cyore model install` downloads Qwen3.5-0.8B and llama.cpp's engine when the user asks for it. Both
+The installers run `cyore model install --yes`, which downloads Qwen3.5-0.8B and llama.cpp's engine
+once (`--no-model` leaves them out), so an update of Cyore stays a 2.5 MB download. Both
 are pinned by address and SHA-256 in `agent/src/qwen/install.rs`, so a release needs nothing from
 them; before a release, check that the addresses still answer. A release takes about 10 minutes.
 
