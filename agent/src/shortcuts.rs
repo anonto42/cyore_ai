@@ -668,8 +668,8 @@ pub(crate) mod tests {
         // A quoted value with spaces stays one argument.
         let p = proposed("backup \"My Notes.txt\"");
         let checked = check(&p.command, &p.slots, None).unwrap();
-        assert_eq!(checked.args().last().map(String::as_str), Some("backup/"));
-        assert!(checked.args().iter().any(|a| a == "My Notes.txt"));
+        assert_eq!(checked.args.last().map(String::as_str), Some("backup/"));
+        assert!(checked.args.iter().any(|a| a == "My Notes.txt"));
         // A value starting with `-` is refused when used, like a value from the model.
         // (cp refuses `-rf` itself; tail shows the general rule for values.)
         let p = proposed("backup -rf");

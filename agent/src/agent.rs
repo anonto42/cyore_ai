@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use crate::memory::{Entry, Memory, Outcome};
 use crate::notes::{GraphTool, NoteStore, RecallTool, RememberTool, SessionTool};
 use crate::runner::{Captured, RunOutcome, Runner};
-use crate::safety::{CheckedCommand, check_with};
+use crate::safety::{CommandLine, check_with};
 use crate::shortcuts::{ListShortcutsTool, ShortcutStore, ShortcutTool, TeachTool};
 use crate::skills::{LearnTool, SharedSkills, SkillStore, SkillTool};
 use crate::steps::split_steps;
@@ -235,11 +235,11 @@ fn shell_line(program: &str, args: &[String]) -> String {
 /// How a checked command is named as a tool call: web fetches as `Web(<url>)` (Lightpanda's
 /// fixed safety flags are shown by `?`), Cyore's built-in scans and whois by their own names,
 /// everything else as `Shell(<command>)`.
-fn tool_view(checked: &CheckedCommand) -> (&'static str, String) {
-    match checked.program() {
-        "lightpanda" => ("Web", checked.args().last().cloned().unwrap_or_default()),
-        "portscan" | "netscan" => ("Scan", checked.args().join(" ")),
-        "whois" => ("Whois", checked.args().join(" ")),
+fn tool_view(checked: &CommandLine) -> (&'static str, String) {
+    match checked.program.as_str() {
+        "lightpanda" => ("Web", checked.args.last().cloned().unwrap_or_default()),
+        "portscan" | "netscan" => ("Scan", checked.args.join(" ")),
+        "whois" => ("Whois", checked.args.join(" ")),
         _ => ("Shell", checked.to_string()),
     }
 }
@@ -2191,13 +2191,13 @@ impl<'r> Agent<'r> {
                     &self.skills.borrow().forms(),
                 )
                 .map_err(|refusal| format!("refused: {refusal}"))?;
-                if crate::safety::BUILTINS.contains(&checked.program()) {
+                if crate::safety::BUILTINS.contains(&checked.program.as_str()) {
                     return Err(format!(
                         "{} is built into Cyore: run it inside cyore",
-                        checked.program()
+                        checked.program
                     ));
                 }
-                Ok(shell_line(checked.program(), checked.args()))
+                Ok(shell_line(&checked.program, &checked.args))
             }
             Decision::ChangeDir(target) => Ok(shell_line("cd", &[target])),
             Decision::Say(text) => Err(text.lines().next().unwrap_or("").to_string()),
@@ -3158,8 +3158,10 @@ impl<'r> Agent<'r> {
                 return Ok(Read::Declined);
             }
         }
-        let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
-        let result = self.runner.run(&checked, &self.cwd, timeout);
+        let timeout = timeout_for(&checked.program, &checked.args, self.settings.timeout);
+        let result = self
+            .runner
+            .run(&checked.program, &checked.args, &self.cwd, timeout);
         let outcome = match &result {
             RunOutcome::Finished { code, .. } => Outcome::Ran(*code),
             RunOutcome::TimedOut { .. } => Outcome::TimedOut,
@@ -3456,11 +3458,7 @@ impl<'r> Agent<'r> {
         // The operator's own rules (add-command-rules): a deny rule refuses the command here,
         // before it is shown; a warn rule's caution is printed below, after the command is shown
         // and before the y. Rules only restrict — they never skip the safety check or the y.
-        let warn = match self
-            .rules
-            .borrow()
-            .verdict(checked.program(), checked.args())
-        {
+        let warn = match self.rules.borrow().verdict(&checked.program, &checked.args) {
             crate::rules::Verdict::Deny(reason) => {
                 let text = format!(
                     "Refused `{}` by your rule{reason}.",
@@ -3475,7 +3473,7 @@ impl<'r> Agent<'r> {
         // The recon scope (add-scope-gate): while a scope is declared, a scan/whois/shodan target
         // outside it is refused before the command is shown. An empty scope gates nothing. Like a
         // deny rule, this only restricts — it never relaxes the private-address rule or the y.
-        if let Some(target) = crate::scope::command_target(checked.program(), checked.args())
+        if let Some(target) = crate::scope::command_target(&checked.program, &checked.args)
             && !self.scope.borrow().allows(&target)
         {
             let text = format!(
@@ -3491,7 +3489,7 @@ impl<'r> Agent<'r> {
         };
         // As a named tool call: `● Shell(df -h)`, what it does, and why Cyore proposes it.
         let (label, args) = tool_view(&checked);
-        let details = match crate::explain::describe(checked.program()) {
+        let details = match crate::explain::describe(&checked.program) {
             Some(what) => format!("{what} · {why}"),
             None => why.clone(),
         };
@@ -3512,7 +3510,7 @@ impl<'r> Agent<'r> {
             && !self.permission(
                 &format!("{} command", tool_view(&checked).0),
                 &checked.to_string(),
-                crate::explain::describe(checked.program()).as_deref(),
+                crate::explain::describe(&checked.program).as_deref(),
                 input,
                 out,
             )?
@@ -3521,7 +3519,7 @@ impl<'r> Agent<'r> {
             // Declining is the user's choice, not a failure: later steps still run.
             (Outcome::Declined, true)
         } else {
-            let timeout = timeout_for(checked.program(), checked.args(), self.settings.timeout);
+            let timeout = timeout_for(&checked.program, &checked.args, self.settings.timeout);
             let started = Instant::now();
             // Output is shown line by line while the command runs (a clone or a ping shows its
             // progress), except for web pages, which are cleaned up as a whole (webtext.rs).
@@ -3544,9 +3542,15 @@ impl<'r> Agent<'r> {
             let mut shown_lines = 0;
             let mut held: Vec<String> = Vec::new();
             let mut hidden = 0;
-            let (result, streamed) = if checked.program() == "lightpanda" {
-                self.runner
-                    .run_cancellable(&checked, &self.cwd, timeout, None, &cancel)
+            let (result, streamed) = if checked.program == "lightpanda" {
+                self.runner.run_cancellable(
+                    &checked.program,
+                    &checked.args,
+                    &self.cwd,
+                    timeout,
+                    None,
+                    &cancel,
+                )
             } else {
                 let mut first = true;
                 let mut live = |line: &str| {
@@ -3569,8 +3573,14 @@ impl<'r> Agent<'r> {
                     let _ = out.flush();
                     first = false;
                 };
-                self.runner
-                    .run_cancellable(&checked, &self.cwd, timeout, Some(&mut live), &cancel)
+                self.runner.run_cancellable(
+                    &checked.program,
+                    &checked.args,
+                    &self.cwd,
+                    timeout,
+                    Some(&mut live),
+                    &cancel,
+                )
             };
             drop(activity); // the spinner line goes, the terminal is back to normal
             if hidden > 0 {
@@ -3593,8 +3603,8 @@ impl<'r> Agent<'r> {
                         stdout,
                         stderr,
                     },
-                ) if checked.program() == "lightpanda" => {
-                    let url = checked.args().last().cloned().unwrap_or_default();
+                ) if checked.program == "lightpanda" => {
+                    let url = checked.args.last().cloned().unwrap_or_default();
                     let mut text = crate::webtext::make_report(&stdout.text, topic, &url, *size);
                     if stdout.truncated_bytes || stdout.omitted_lines > 0 {
                         text.push_str("(The page is longer than 512 KB: its start was read.)\n");
@@ -3609,7 +3619,7 @@ impl<'r> Agent<'r> {
                         stderr: crate::webtext::without_browser_log(stderr),
                     }
                 }
-                (_, result) => crate::webtext::present(checked.program(), checked.args(), result),
+                (_, result) => crate::webtext::present(&checked.program, &checked.args, result),
             };
             // Kept for `filter <word>`.
             if let RunOutcome::Finished { stdout, stderr, .. }
@@ -3622,7 +3632,7 @@ impl<'r> Agent<'r> {
             observe(
                 style,
                 &result,
-                checked.program(),
+                &checked.program,
                 timeout,
                 Shown {
                     streamed,
@@ -3877,7 +3887,7 @@ mod tests {
 
     use crate::brain::Prediction;
 
-    use crate::safety::CheckedCommand;
+    use crate::safety::CommandLine;
 
     /// A fake model: known requests map to fixed predictions; anything else is `unknown`.
     struct FakeModel(HashMap<String, Prediction>);
@@ -3989,17 +3999,20 @@ mod tests {
     }
 
     impl Runner for RecordingRunner {
-        fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome {
+        fn run(&self, program: &str, args: &[String], cwd: &Path, timeout: Duration) -> RunOutcome {
+            let command = CommandLine {
+                program: program.to_string(),
+                args: args.to_vec(),
+            };
             self.ran.borrow_mut().push(command.to_string());
             self.dirs.borrow_mut().push(cwd.to_path_buf());
             self.timeouts.borrow_mut().push(timeout);
-            if self.missing.contains(&command.program()) {
+            if self.missing.contains(&program) {
                 return RunOutcome::FailedToStart(format!(
-                    "could not start `{}`: No such file or directory",
-                    command.program()
+                    "could not start `{program}`: No such file or directory",
                 ));
             }
-            let code = if self.failing.contains(&command.program()) {
+            let code = if self.failing.contains(&program) {
                 1
             } else {
                 0
@@ -4009,11 +4022,11 @@ mod tests {
                 stdout: Captured {
                     text: if self.silent {
                         String::new()
-                    } else if command.program() == "man" && !self.manual.is_empty() {
+                    } else if program == "man" && !self.manual.is_empty() {
                         self.manual.to_string()
-                    } else if command.program() == "lightpanda" && !self.page.is_empty() {
+                    } else if program == "lightpanda" && !self.page.is_empty() {
                         self.page.to_string()
-                    } else if command.args() == ["--help"] && !self.help.is_empty() {
+                    } else if args == ["--help"] && !self.help.is_empty() {
                         self.help.to_string()
                     } else {
                         format!("output of {command}\n")
@@ -4425,7 +4438,7 @@ mod tests {
     fn test_output_cannot_inject_a_command() {
         struct Injecting;
         impl Runner for Injecting {
-            fn run(&self, _: &CheckedCommand, _: &Path, _: Duration) -> RunOutcome {
+            fn run(&self, _: &str, _: &[String], _: &Path, _: Duration) -> RunOutcome {
                 RunOutcome::Finished {
                     code: Some(0),
                     stdout: Captured {

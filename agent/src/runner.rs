@@ -1,4 +1,4 @@
-// Running a checked command: no shell, a timeout, and capped output (design.md, decision 5).
+// Running a command: no shell, a timeout, and capped output (design.md, decision 5).
 // Standard library only: threads drain stdout and stderr while the main thread waits.
 
 use std::io::Read;
@@ -10,7 +10,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::builtin;
-use crate::safety::CheckedCommand;
 
 /// Output of one stream, possibly shortened.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -43,10 +42,10 @@ impl RunOutcome {
     }
 }
 
-/// Something that can run a checked command in a folder (`cwd`, which `cd` changes). The real
+/// Something that can run a command in a folder (`cwd`, which `cd` changes). The real
 /// one starts processes; tests use a fake.
 pub trait Runner {
-    fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome;
+    fn run(&self, program: &str, args: &[String], cwd: &Path, timeout: Duration) -> RunOutcome;
 
     /// Like `run`, but hands each output line (stdout and stderr, as they arrive) to `live`
     /// while the command runs, so a long command shows progress instead of nothing. Returns
@@ -54,12 +53,13 @@ pub trait Runner {
     /// The default streams nothing (fakes, and anything that only has a finished result).
     fn run_live(
         &self,
-        command: &CheckedCommand,
+        program: &str,
+        args: &[String],
         cwd: &Path,
         timeout: Duration,
         _live: &mut dyn FnMut(&str),
     ) -> (RunOutcome, bool) {
-        (self.run(command, cwd, timeout), false)
+        (self.run(program, args, cwd, timeout), false)
     }
 
     /// Like `run_live` (or `run` without `live`), but the process is killed as soon as `cancel`
@@ -67,15 +67,16 @@ pub trait Runner {
     /// stopped (fakes, built-ins).
     fn run_cancellable(
         &self,
-        command: &CheckedCommand,
+        program: &str,
+        args: &[String],
         cwd: &Path,
         timeout: Duration,
         live: Option<&mut dyn FnMut(&str)>,
         _cancel: &AtomicBool,
     ) -> (RunOutcome, bool) {
         match live {
-            Some(live) => self.run_live(command, cwd, timeout, live),
-            None => (self.run(command, cwd, timeout), false),
+            Some(live) => self.run_live(program, args, cwd, timeout, live),
+            None => (self.run(program, args, cwd, timeout), false),
         }
     }
 }
@@ -213,55 +214,52 @@ impl ProcessRunner {
 }
 
 impl Runner for ProcessRunner {
-    fn run(&self, command: &CheckedCommand, cwd: &Path, timeout: Duration) -> RunOutcome {
+    fn run(&self, program: &str, args: &[String], cwd: &Path, timeout: Duration) -> RunOutcome {
         // Built-in programs run here, in-process; they stop by themselves at the deadline.
         // `folders` lists a folder relative to `cwd`; the others ignore it.
-        if let Some(out) = builtin::run(
-            command.program(),
-            command.args(),
-            cwd,
-            Instant::now() + timeout,
-        ) {
+        if let Some(out) = builtin::run(program, args, cwd, Instant::now() + timeout) {
             return RunOutcome::Finished {
                 code: Some(out.code),
-                stdout: self.cap_text(command.program(), out.stdout),
-                stderr: self.cap_text(command.program(), out.stderr),
+                stdout: self.cap_text(program, out.stdout),
+                stderr: self.cap_text(program, out.stderr),
             };
         }
-        self.run_process(command, cwd, timeout, None, None)
+        self.run_process(program, args, cwd, timeout, None, None)
     }
 
     fn run_live(
         &self,
-        command: &CheckedCommand,
+        program: &str,
+        args: &[String],
         cwd: &Path,
         timeout: Duration,
         live: &mut dyn FnMut(&str),
     ) -> (RunOutcome, bool) {
         // Built-ins finish in-process and return their whole answer at once.
-        if crate::safety::BUILTINS.contains(&command.program()) {
-            return (self.run(command, cwd, timeout), false);
+        if crate::safety::BUILTINS.contains(&program) {
+            return (self.run(program, args, cwd, timeout), false);
         }
         (
-            self.run_process(command, cwd, timeout, Some(live), None),
+            self.run_process(program, args, cwd, timeout, Some(live), None),
             true,
         )
     }
 
     fn run_cancellable(
         &self,
-        command: &CheckedCommand,
+        program: &str,
+        args: &[String],
         cwd: &Path,
         timeout: Duration,
         live: Option<&mut dyn FnMut(&str)>,
         cancel: &AtomicBool,
     ) -> (RunOutcome, bool) {
-        if crate::safety::BUILTINS.contains(&command.program()) {
-            return (self.run(command, cwd, timeout), false);
+        if crate::safety::BUILTINS.contains(&program) {
+            return (self.run(program, args, cwd, timeout), false);
         }
         let streamed = live.is_some();
         (
-            self.run_process(command, cwd, timeout, live, Some(cancel)),
+            self.run_process(program, args, cwd, timeout, live, Some(cancel)),
             streamed,
         )
     }
@@ -272,14 +270,15 @@ impl ProcessRunner {
     /// arrive, if given), and wait until it ends or the timeout kills it.
     fn run_process(
         &self,
-        command: &CheckedCommand,
+        program: &str,
+        args: &[String],
         cwd: &Path,
         timeout: Duration,
         mut live: Option<&mut dyn FnMut(&str)>,
         cancel: Option<&AtomicBool>,
     ) -> RunOutcome {
-        let spawned = Command::new(command.program())
-            .args(command.args())
+        let spawned = Command::new(program)
+            .args(args)
             .current_dir(cwd) // the folder `cd` chose
             .stdin(Stdio::null()) // commands may not wait for input
             .stdout(Stdio::piped())
@@ -288,15 +287,12 @@ impl ProcessRunner {
         let mut child = match spawned {
             Ok(child) => child,
             Err(e) => {
-                return RunOutcome::FailedToStart(format!(
-                    "could not start `{}`: {e}",
-                    command.program()
-                ));
+                return RunOutcome::FailedToStart(format!("could not start `{program}`: {e}"));
             }
         };
         // A manual is read whole, to find a tool's commands in it (manual.rs, add-self-learning):
         // the tmux manual is 4,000 lines and 200 KB. Everything else keeps the usual caps.
-        let (max_bytes, max_lines) = limits(command.program(), self.max_bytes, self.max_lines);
+        let (max_bytes, max_lines) = limits(program, self.max_bytes, self.max_lines);
         // Both pipes exist because we asked for them above. With `live`, both threads send their
         // lines down one channel, so stdout and stderr appear in the order they were written.
         let (sender, receiver) = mpsc::channel::<String>();
@@ -377,9 +373,9 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    use crate::safety::check;
+    use crate::safety::{CommandLine, check};
 
-    fn checked(command: &str) -> CheckedCommand {
+    fn cmd(command: &str) -> CommandLine {
         check(command, &BTreeMap::new(), None).unwrap()
     }
 
@@ -395,17 +391,20 @@ mod tests {
     fn test_run_live_streams_lines() {
         let path = std::env::temp_dir().join(format!("cyore-live-{}.txt", std::process::id()));
         std::fs::write(&path, "one\nprogress 10%\rprogress 100%\nlast").unwrap();
-        let command = checked(&format!("cat {}", path.display()));
+        let command = cmd(&format!("cat {}", path.display()));
         let mut lines = Vec::new();
-        let (outcome, streamed) =
-            ProcessRunner::default().run_live(&command, &here(), 5 * SECOND, &mut |l| {
-                lines.push(l.to_string())
-            });
+        let (outcome, streamed) = ProcessRunner::default().run_live(
+            &command.program,
+            &command.args,
+            &here(),
+            5 * SECOND,
+            &mut |l| lines.push(l.to_string()),
+        );
         assert!(streamed);
         assert_eq!(lines, ["one", "progress 100%", "last"]);
         assert_eq!(
             outcome,
-            ProcessRunner::default().run(&command, &here(), 5 * SECOND)
+            ProcessRunner::default().run(&command.program, &command.args, &here(), 5 * SECOND)
         );
         // At most max_lines lines are streamed, like the capture.
         let runner = ProcessRunner {
@@ -413,13 +412,19 @@ mod tests {
             max_bytes: 1024,
         };
         let mut few = Vec::new();
-        runner.run_live(&command, &here(), 5 * SECOND, &mut |l| {
-            few.push(l.to_string())
-        });
+        runner.run_live(
+            &command.program,
+            &command.args,
+            &here(),
+            5 * SECOND,
+            &mut |l| few.push(l.to_string()),
+        );
         assert_eq!(few, ["one"]);
         // Built-ins are not streamed: their answer comes whole.
+        let scan = cmd("portscan 127.0.0.1 1");
         let (_, streamed) = ProcessRunner::default().run_live(
-            &checked("portscan 127.0.0.1 1"),
+            &scan.program,
+            &scan.args,
             &here(),
             SECOND,
             &mut |_| {},
@@ -438,8 +443,10 @@ mod tests {
             flag.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
+        let tail = cmd("tail -f /dev/null");
         let (outcome, streamed) = ProcessRunner::default().run_cancellable(
-            &checked("tail -f /dev/null"),
+            &tail.program,
+            &tail.args,
             &here(),
             10 * SECOND,
             None,
@@ -457,7 +464,8 @@ mod tests {
     #[test]
     fn test_runs_in_the_given_folder() {
         let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        match ProcessRunner::default().run(&checked("pwd"), &dir, 5 * SECOND) {
+        let pwd = cmd("pwd");
+        match ProcessRunner::default().run(&pwd.program, &pwd.args, &dir, 5 * SECOND) {
             RunOutcome::Finished { code, stdout, .. } => {
                 assert_eq!(code, Some(0));
                 assert_eq!(stdout.text.trim(), dir.display().to_string());
@@ -468,7 +476,8 @@ mod tests {
 
     #[test]
     fn test_success() {
-        let outcome = ProcessRunner::default().run(&checked("date"), &here(), 5 * SECOND);
+        let date = cmd("date");
+        let outcome = ProcessRunner::default().run(&date.program, &date.args, &here(), 5 * SECOND);
         assert!(outcome.succeeded(), "{outcome:?}");
         if let RunOutcome::Finished { stdout, .. } = outcome {
             assert!(!stdout.text.is_empty());
@@ -477,11 +486,8 @@ mod tests {
 
     #[test]
     fn test_failure_has_status_and_stderr() {
-        let outcome = ProcessRunner::default().run(
-            &checked("ls /nonexistent-cyore-test"),
-            &here(),
-            5 * SECOND,
-        );
+        let ls = cmd("ls /nonexistent-cyore-test");
+        let outcome = ProcessRunner::default().run(&ls.program, &ls.args, &here(), 5 * SECOND);
         match outcome {
             RunOutcome::Finished { code, stderr, .. } => {
                 assert_ne!(code, Some(0));
@@ -494,7 +500,8 @@ mod tests {
     #[test]
     fn test_timeout_kills() {
         let start = Instant::now();
-        let outcome = ProcessRunner::default().run(&checked("tail -f /dev/null"), &here(), SECOND);
+        let tail = cmd("tail -f /dev/null");
+        let outcome = ProcessRunner::default().run(&tail.program, &tail.args, &here(), SECOND);
         assert!(
             matches!(outcome, RunOutcome::TimedOut { .. }),
             "{outcome:?}"
@@ -507,8 +514,7 @@ mod tests {
 
     #[test]
     fn test_missing_program() {
-        let cmd = CheckedCommand::unchecked_for_tests("cyore-no-such-program", &[]);
-        let outcome = ProcessRunner::default().run(&cmd, &here(), SECOND);
+        let outcome = ProcessRunner::default().run("cyore-no-such-program", &[], &here(), SECOND);
         assert!(
             matches!(outcome, RunOutcome::FailedToStart(ref m) if m.contains("could not start"))
         );
@@ -523,11 +529,8 @@ mod tests {
             max_lines: 10,
             max_bytes: 64 * 1024,
         };
-        let outcome = runner.run(
-            &checked(&format!("cat {}", path.display())),
-            &here(),
-            5 * SECOND,
-        );
+        let cat = cmd(&format!("cat {}", path.display()));
+        let outcome = runner.run(&cat.program, &cat.args, &here(), 5 * SECOND);
         std::fs::remove_file(&path).ok();
         match outcome {
             RunOutcome::Finished { stdout, .. } => {
@@ -548,8 +551,8 @@ mod tests {
     #[test]
     fn test_builtin_runs_in_process() {
         // `portscan` is not a program on PATH; it only works because it is built in.
-        let outcome =
-            ProcessRunner::default().run(&checked("portscan localhost"), &here(), 30 * SECOND);
+        let scan = cmd("portscan localhost");
+        let outcome = ProcessRunner::default().run(&scan.program, &scan.args, &here(), 30 * SECOND);
         match outcome {
             RunOutcome::Finished {
                 code: Some(0),
