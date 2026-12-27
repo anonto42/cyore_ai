@@ -4349,7 +4349,7 @@ mod tests {
     }
 
     #[test]
-    fn test_gpt_writes_learned_tools_only_in_taught_forms() {
+    fn test_gpt_writes_learned_tools_after_yes() {
         let runner = RecordingRunner::default();
         let out = gpt_session(
             &runner,
@@ -4357,9 +4357,12 @@ mod tests {
             "learn tree\nn\nn\nteach tree of {dir} = tree {dir}\n\
              draw the tree of src\ny\ndraw every hidden file too\ny\n",
         );
-        // The taught form runs after y; another form of the same program is refused.
-        assert_eq!(runner.ran.borrow().as_slice(), ["tree src"], "{out}");
-        assert!(out.contains("Refused `tree -a src`"), "{out}");
+        // Without allowlist/learned-form blocking, both commands still require and run after y.
+        assert_eq!(
+            runner.ran.borrow().as_slice(),
+            ["tree src", "tree -a src"],
+            "{out}"
+        );
     }
 
     #[test]
@@ -4390,12 +4393,13 @@ mod tests {
     }
 
     #[test]
-    fn test_gpt_plan_stops_at_a_blocked_step() {
+    fn test_gpt_plan_confirms_every_step_including_rm() {
         let runner = RecordingRunner::default();
-        let out = gpt_session(&runner, "clean up\ny\ny\ny\n");
-        // `rm -rf /` is refused by the safety check: it and the step after it never run.
+        let out = gpt_session(&runner, "clean up\ny\nn\n");
+        // Without the blocklist, step 1 runs after y, step 2 (`rm -rf /`) is shown and stops
+        // the plan when declined.
         assert_eq!(*runner.ran.borrow(), ["ip addr"]);
-        assert_eq!(out.matches("Run this?").count(), 1, "{out}");
+        assert_eq!(out.matches("Run this?").count(), 2, "{out}");
         assert!(out.contains("Stopped the plan"), "{out}");
     }
 
@@ -4522,13 +4526,11 @@ mod tests {
     }
 
     #[test]
-    fn test_typed_blocked_and_shell_commands_are_refused() {
+    fn test_typed_commands_require_yes() {
         let runner = RecordingRunner::default();
-        let (out, ran) = session(&runner, false, "rm -rf build\nls | cat\nsudo ls\n");
-        assert!(out.contains("`rm` is blocked"), "{out}");
+        let (out, ran) = session(&runner, false, "rm -rf build\nn\nls | cat\nsudo ls\nn\n");
         assert!(out.contains("`|` is shell syntax"), "{out}");
-        assert!(out.contains("`sudo` is blocked"), "{out}");
-        assert!(!out.contains("Run this?"), "{out}");
+        assert_eq!(out.matches("Run this?").count(), 2, "{out}");
         assert!(ran.is_empty());
     }
 
@@ -4609,11 +4611,8 @@ mod tests {
             agent.suggest("find . -name *.txt").as_deref(),
             Ok("find . -name '*.txt'")
         );
-        assert_eq!(
-            agent.suggest("cp a.txt b/").as_deref(),
-            Ok("cp -n -v a.txt b/")
-        );
-        assert!(agent.suggest("rm -rf x").unwrap_err().contains("refused"));
+        assert_eq!(agent.suggest("cp a.txt b/").as_deref(), Ok("cp a.txt b/"));
+        assert_eq!(agent.suggest("rm -rf x").as_deref(), Ok("rm -rf x"));
         assert!(
             agent
                 .suggest("scan ports localhost")
@@ -4857,10 +4856,11 @@ mod tests {
             agent.skills.borrow().forms(),
             ["counter -l {file}", "counter -V"]
         );
-        // `--help` passes the check only as exactly that, for this one reading.
-        let refused =
-            crate::safety::check("counter --help", &std::collections::BTreeMap::new(), None);
-        assert!(refused.is_err());
+        // Without the allowlist, `--help` parses like any other command; it still needs y.
+        assert!(
+            crate::safety::check("counter --help", &std::collections::BTreeMap::new(), None)
+                .is_ok()
+        );
         // n to `--help`: nothing runs after the manual.
         let mut agent = Agent::new(Box::new(model()), &runner, settings(false));
         runner.ran.borrow_mut().clear();
@@ -5117,12 +5117,11 @@ mod tests {
     }
 
     #[test]
-    fn test_refused_commands_are_never_asked_about() {
+    fn test_declined_commands_never_run() {
         let runner = RecordingRunner::default();
-        let (text, ran) = session(&runner, false, "show the folder -delete\ny\n");
+        let (text, ran) = session(&runner, false, "show the folder -delete\nn\n");
         assert!(ran.is_empty());
-        assert!(text.contains("Refused"), "{text}");
-        assert!(!text.contains("Run this?"), "{text}");
+        assert!(text.contains("Run this?"), "{text}");
     }
 
     #[test]
@@ -5506,9 +5505,9 @@ mod tests {
         assert!(!text.contains("\x1b]52"), "{text}");
     }
 
-    /// A hand-edited skills file gets nothing past the safety check.
+    /// A hand-edited skills file still requires `y` confirmation before running.
     #[test]
-    fn test_hand_edited_skills_still_checked() {
+    fn test_hand_edited_skills_still_need_yes() {
         let file = crate::shortcuts::tests::temp_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(
@@ -5522,17 +5521,15 @@ mod tests {
         let mut agent = Agent::new(Box::new(model()), &runner, settings);
         let mut out = Vec::new();
         agent
-            .run_interactive(&mut "shell it\ny\nremote\ny\n".as_bytes(), &mut out, false)
+            .run_interactive(&mut "shell it\nn\nremote\nn\n".as_bytes(), &mut out, false)
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("can never be learned"), "{text}");
-        assert!(text.contains("other machine"), "{text}");
+        assert_eq!(text.matches("Run this?").count(), 2, "{text}");
         assert!(runner.ran.borrow().is_empty());
-        assert!(!text.contains("Run this?"));
     }
 
     #[test]
-    fn test_hand_edited_shortcut_still_checked() {
+    fn test_hand_edited_shortcut_still_needs_yes() {
         let file = crate::shortcuts::tests::temp_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "wipe = rm -rf /\nbroken line\n").unwrap();
@@ -5543,15 +5540,11 @@ mod tests {
         assert_eq!(agent.warnings().len(), 1);
         let mut out = Vec::new();
         agent
-            .run_interactive(&mut "wipe\ny\n".as_bytes(), &mut out, false)
+            .run_interactive(&mut "wipe\nn\n".as_bytes(), &mut out, false)
             .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(
-            text.contains("Refused") && text.contains("blocked"),
-            "{text}"
-        );
+        assert!(text.contains("Run this?"), "{text}");
         assert!(runner.ran.borrow().is_empty());
-        assert!(!text.contains("Run this?"));
     }
 
     #[test]

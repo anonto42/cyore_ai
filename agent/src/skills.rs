@@ -2416,15 +2416,15 @@ mod tests {
         assert_eq!(command, "jq -r .name data.json");
         assert_eq!(slots, values(&[("text", ".name"), ("file", "data.json")]));
         assert!(s.lookup("jq -x .name data.json").is_none());
-        // And it is still checked: a value read as an option is refused.
+        // Option-injection checks are disabled; `check_with` parses the arguments as given.
         let forms = s.forms();
-        let refused = crate::safety::check_with(
+        let parsed = crate::safety::check_with(
             "jq -r --arg data.json",
             &values(&[("text", "--arg"), ("file", "data.json")]),
             None,
             &forms,
         );
-        assert!(refused.is_err());
+        assert!(parsed.is_ok());
     }
 
     #[test]

@@ -4450,9 +4450,9 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        // A value starting with `-` is refused by the safety check.
+        // Option-injection checks are disabled; `check` parses the arguments as given.
         match FolderSearchTool.decide("grep -delete for x", &Memory::default()) {
-            Decision::Propose(p) => assert!(check(&p.command, &p.slots, None).is_err()),
+            Decision::Propose(p) => assert!(check(&p.command, &p.slots, None).is_ok()),
             other => panic!("{other:?}"),
         }
     }

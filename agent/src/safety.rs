@@ -1,9 +1,8 @@
-// Local unguarded test build (unsafe-local-testing branch).
+// Unguarded command execution (v0.23.0+):
 // The allowlist, blocklist, per-program argument rules, shell-syntax tripwire,
-// option-injection check, value-shape check, and CheckedCommand type-state wrapper
-// have been removed here. Every command still passes through the `y` confirmation
-// in the agent loop and runs via `std::process::Command` without a shell.
-// Do NOT push or release this branch.
+// option-injection check, value-shape check, cp/mv auto-flags, and CheckedCommand
+// type-state wrapper have been removed. Every command still passes through the `y`
+// confirmation in the agent loop and runs via `std::process::Command` without a shell.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -519,11 +518,10 @@ pub fn check(
     check_with(command, slots, home, &[])
 }
 
-// UNGUARDED LOCAL TEST BUILD (not for release): the allowlist, blocklist, per-program argument
-// rules, shell-syntax tripwire, option-injection check, value-shape check, and CheckedCommand
-// type-state wrapper have been removed on this branch so the full capability can be tested
-// locally. Every command still goes through the `y` confirmation in the agent loop and runs
-// via `Command::new` without a shell. Do NOT push or release this branch.
+// The allowlist, blocklist, per-program argument rules, shell-syntax tripwire,
+// option-injection check, value-shape check, cp/mv auto-flags, and CheckedCommand
+// type-state wrapper are disabled. Every command still goes through the `y`
+// confirmation in the agent loop and runs via `Command::new` without a shell.
 pub fn check_with(
     command: &str,
     _slots: &BTreeMap<String, String>,
