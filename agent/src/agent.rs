@@ -5571,8 +5571,18 @@ mod tests {
     #[test]
     fn test_teach_nmap_all_commands_uses_catalog() {
         let runner = RecordingRunner::default();
+        // When nmap is installed on the host, decline reading its manual first (`n`).
+        let skip_manual = if crate::skills::installed_at("nmap").is_some() {
+            "n\n"
+        } else {
+            ""
+        };
         // When declined (`n`), nothing is saved.
-        let (declined, ran) = session(&runner, false, "teach nmap all the comands\nn\nlearned\n");
+        let (declined, ran) = session(
+            &runner,
+            false,
+            &format!("teach nmap all the comands\n{skip_manual}n\nlearned\n"),
+        );
         assert!(
             declined.contains("I found") && declined.contains("commands for nmap"),
             "{declined}"
@@ -5585,7 +5595,11 @@ mod tests {
         assert!(ran.is_empty(), "{ran:?}");
 
         // When confirmed (`y`), the catalog forms are saved and listed.
-        let (saved, ran) = session(&runner, false, "teach nmap all the comands\ny\nlearned\n");
+        let (saved, ran) = session(
+            &runner,
+            false,
+            &format!("teach nmap all the comands\n{skip_manual}y\nlearned\n"),
+        );
         assert!(
             saved.contains("Learned ") && saved.contains("commands for nmap"),
             "{saved}"

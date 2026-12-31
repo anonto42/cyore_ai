@@ -131,8 +131,8 @@ fn escape(bytes: &[u8]) -> Option<(Option<Key>, usize)> {
             .collect();
         let press = bytes[end] == b'M';
         let key = match numbers.as_slice() {
-            [64, ..] => Some(Key::ScrollUp),
-            [65, ..] => Some(Key::ScrollDown),
+            [64 | 68 | 72 | 80, ..] => Some(Key::ScrollUp),
+            [65 | 69 | 73 | 81, ..] => Some(Key::ScrollDown),
             [0, col, row] if press => Some(Key::Click {
                 row: *row,
                 col: *col,
@@ -155,10 +155,11 @@ fn escape(bytes: &[u8]) -> Option<(Option<Key>, usize)> {
         .iter()
         .position(|b| !(b.is_ascii_digit() || *b == b';'))?
         + 2;
-    let key = match (&bytes[2..end], bytes[end]) {
-        // Ctrl-Up / Ctrl-Down (`ESC [ 1 ; 5 A|B`) scroll the conversation a line at a time.
-        (b"1;5", b'A') => Some(Key::ScrollUp),
-        (b"1;5", b'B') => Some(Key::ScrollDown),
+    let params = &bytes[2..end];
+    let key = match (params, bytes[end]) {
+        // Shift/Alt/Ctrl-Up and -Down (`ESC [ 1 ; 2|3|5 A|B`) scroll the conversation a line at a time.
+        (b"1;2" | b"1;3" | b"1;5", b'A') => Some(Key::ScrollUp),
+        (b"1;2" | b"1;3" | b"1;5", b'B') => Some(Key::ScrollDown),
         (_, b'A') => Some(Key::Up),
         (_, b'B') => Some(Key::Down),
         (_, b'C') => Some(Key::Right),
@@ -166,8 +167,8 @@ fn escape(bytes: &[u8]) -> Option<(Option<Key>, usize)> {
         (_, b'H') | (b"1" | b"7", b'~') => Some(Key::Home),
         (_, b'F') | (b"4" | b"8", b'~') => Some(Key::End),
         (b"3", b'~') => Some(Key::Delete),
-        (b"5", b'~') => Some(Key::PageUp),
-        (b"6", b'~') => Some(Key::PageDown),
+        (p, b'~') if p == b"5" || p.starts_with(b"5;") => Some(Key::PageUp),
+        (p, b'~') if p == b"6" || p.starts_with(b"6;") => Some(Key::PageDown),
         _ => None,
     };
     Some((key, end + 1))
@@ -836,10 +837,14 @@ mod tests {
 
     #[test]
     fn test_decode_scroll_keys() {
-        // PageUp / PageDown.
+        // PageUp / PageDown (including Shift/Ctrl-PageUp/PageDown).
         assert_eq!(decode(b"\x1b[5~").0, [Key::PageUp]);
         assert_eq!(decode(b"\x1b[6~").0, [Key::PageDown]);
-        // Ctrl-Up / Ctrl-Down scroll a line at a time (plain Up/Down still recall history).
+        assert_eq!(decode(b"\x1b[5;2~").0, [Key::PageUp]);
+        assert_eq!(decode(b"\x1b[6;5~").0, [Key::PageDown]);
+        // Shift/Ctrl-Up / -Down scroll a line at a time (plain Up/Down still recall history).
+        assert_eq!(decode(b"\x1b[1;2A").0, [Key::ScrollUp]);
+        assert_eq!(decode(b"\x1b[1;2B").0, [Key::ScrollDown]);
         assert_eq!(decode(b"\x1b[1;5A").0, [Key::ScrollUp]);
         assert_eq!(decode(b"\x1b[1;5B").0, [Key::ScrollDown]);
         assert_eq!(decode(b"\x1b[A").0, [Key::Up]);
