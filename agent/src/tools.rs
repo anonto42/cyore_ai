@@ -2434,6 +2434,12 @@ impl ScanTool {
         if ports && this_machine {
             return Some(ScanRequest::Ports("localhost", None));
         }
+        // "scan my ip" / "do a local scan using name my ip": scanning this machine's own IP.
+        if words.windows(2).any(|pair| {
+            matches!(pair[0].as_str(), "my" | "this" | "current" | "own") && pair[1] == "ip"
+        }) {
+            return Some(ScanRequest::Ports("localhost", None));
+        }
         // "nmap --help": say what Cyore does instead. Only a line that starts with nmap: "run
         // nmap on the host" is the model's (the catalog refuses it).
         (words.first().map(String::as_str) == Some("nmap")).then_some(ScanRequest::Nmap)
@@ -4319,6 +4325,11 @@ mod tests {
             Some(Ports("localhost", None))
         );
         assert_eq!(scan("nmap 192.168.1.10"), Some(Ports("192.168.1.10", None)));
+        assert_eq!(
+            scan("do a local scan using name my ip"),
+            Some(Ports("localhost", None))
+        );
+        assert_eq!(scan("scan my ip"), Some(Ports("localhost", None)));
         // Not the built-in's: other scans, and anything away from the user's own network.
         for step in [
             "scan my system for vulnerabilities",

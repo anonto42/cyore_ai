@@ -331,6 +331,9 @@ fn install_hint(program: &str) -> Option<&'static str> {
         "lightpanda" => Some(
             "Web requests need Lightpanda: install it from https://lightpanda.io/ and make sure `lightpanda` is on your PATH.",
         ),
+        "nmap" => Some(
+            "nmap is not installed on this computer: install nmap (e.g. `sudo apt install nmap` on Debian/Ubuntu) and make sure `nmap` is on your PATH, or use Cyore's built-in `scan ports localhost` / `scan network`.",
+        ),
         _ => None,
     }
 }
@@ -5514,10 +5517,11 @@ mod tests {
 
     #[test]
     fn test_builtins_need_no_install_hint() {
-        for program in ["portscan", "netscan", "whois", "nmap"] {
+        for program in ["portscan", "netscan", "whois"] {
             assert_eq!(install_hint(program), None, "{program}");
         }
         assert!(install_hint("lightpanda").is_some());
+        assert!(install_hint("nmap").is_some());
     }
 
     #[test]
