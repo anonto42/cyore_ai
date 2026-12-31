@@ -2653,9 +2653,20 @@ impl<'r> Agent<'r> {
         } else {
             0
         };
+        let saved = if saved == 0 {
+            match self.learn_from_catalog(tool, input, out)? {
+                Some(0) => return Ok(ok),
+                Some(n) => n,
+                None => {
+                    let hint = crate::skills::teaching_hint(tool);
+                    writeln!(out, "{}", self.style().say(&hint))?;
+                    return Ok(ok);
+                }
+            }
+        } else {
+            saved
+        };
         if saved == 0 {
-            let hint = crate::skills::teaching_hint(tool);
-            writeln!(out, "{}", self.style().say(&hint))?;
             return Ok(ok);
         }
         // Learned because a request needed it ("show my tmux sessions"): answer it now. Only
@@ -2697,6 +2708,66 @@ impl<'r> Agent<'r> {
         };
         writeln!(out, "{}", style.dim(&text))?;
         self.offer_manual(&title.to_ascii_lowercase(), input, out)
+    }
+
+    /// Fallback when a tool has no local manual or `--help` (add-tool-catalog-learning):
+    /// checks the built-in tool catalog imported from KaliBench, KALI_LINUX_TOOLKIT_DATASET, and
+    /// kali-command. Returns `None` if the catalog has no forms for `tool`, `Some(0)` if the user
+    /// declined or dry-run skipped saving, and `Some(n)` if `n` forms were saved.
+    fn learn_from_catalog(
+        &mut self,
+        tool: &str,
+        input: &mut dyn BufRead,
+        out: &mut dyn Write,
+    ) -> io::Result<Option<usize>> {
+        let forms = crate::tool_catalog::forms(tool);
+        if forms.is_empty() {
+            return Ok(None);
+        }
+        let style = self.style();
+        let list: Vec<String> = forms
+            .iter()
+            .map(|(phrase, command)| format!("  {phrase}  →  {command}"))
+            .collect();
+        let label = if forms.len() == 1 {
+            "1 command".to_string()
+        } else {
+            format!("{} commands", forms.len())
+        };
+        writeln!(
+            out,
+            "{}",
+            style.say(&format!(
+                "I found {label} for {tool} in my built-in tool catalog (KaliBench, KALI_LINUX_TOOLKIT_DATASET, kali-command):"
+            ))
+        )?;
+        writeln!(out, "{}", style.output(&list.join("\n")))?;
+        if self.settings.dry_run {
+            writeln!(out, "{}", style.dim("Dry run: not saving them."))?;
+            return Ok(Some(0));
+        }
+        let question = if forms.len() == 1 {
+            "Learn this command? (y/n)".to_string()
+        } else {
+            format!("Learn these {label}? (y/n)")
+        };
+        if !ask_yes(&style, &question, input, out)? {
+            writeln!(out, "{}", style.dim("Not learned."))?;
+            return Ok(Some(0));
+        }
+        let mut skills = self.skills.borrow_mut();
+        let result = skills
+            .start(tool)
+            .and_then(|_| skills.add_forms(tool, &forms));
+        drop(skills);
+        let text = match result {
+            Ok(()) => format!(
+                "Learned {label} for {tool}. Ask in your own words, naming {tool}; each command is shown and needs your y. `learned` lists them. Run `make release` to retrain the router on them."
+            ),
+            Err(e) => format!("Learned {label} for {tool} for this session, but {e}."),
+        };
+        writeln!(out, "{}", style.say(&text))?;
+        Ok(Some(forms.len()))
     }
 
     /// After reading about `program`: if it is installed and can be learned, offer to learn its
@@ -5489,6 +5560,34 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("ssh version  →  ssh -V"), "{text}");
+    }
+
+    /// add-tool-catalog-learning: "teach nmap all the comands" routes to LearnTool, offers the
+    /// built-in catalog forms when no local manual is present, and saves them only after `y`.
+    #[test]
+    fn test_teach_nmap_all_commands_uses_catalog() {
+        let runner = RecordingRunner::default();
+        // When declined (`n`), nothing is saved.
+        let (declined, ran) = session(&runner, false, "teach nmap all the comands\nn\nlearned\n");
+        assert!(
+            declined.contains("I found") && declined.contains("commands for nmap"),
+            "{declined}"
+        );
+        assert!(
+            !declined.contains("Usage: \"teach <phrase> = <command>\""),
+            "{declined}"
+        );
+        assert!(declined.contains("nmap (0 forms)"), "{declined}");
+        assert!(ran.is_empty(), "{ran:?}");
+
+        // When confirmed (`y`), the catalog forms are saved and listed.
+        let (saved, ran) = session(&runner, false, "teach nmap all the comands\ny\nlearned\n");
+        assert!(
+            saved.contains("Learned ") && saved.contains("commands for nmap"),
+            "{saved}"
+        );
+        assert!(saved.contains("nmap -sV"), "{saved}");
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     /// `/copy` explains itself when there is nothing to copy or no terminal to copy through

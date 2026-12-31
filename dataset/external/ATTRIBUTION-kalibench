@@ -1,0 +1,14 @@
+Entries in dataset/external/tool-catalog.txt sourced from RISys-Lab/KaliBench
+(https://huggingface.co/datasets/RISys-Lab/KaliBench, train split) are used under the
+Creative Commons Attribution 4.0 International License (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+Citation / Attribution:
+Pengfei Li, Naufal Suryanto, Sicheng Zhang, Muzammal Naseer.
+"KaliBench: A Fine-Grained Benchmark for Cybersecurity Tool Use on Kali Linux with
+Runtime-Free Verifiable Rewards" (arXiv:2610.02206).
+https://github.com/RISys-Lab/KaliBench
+
+Changes made: filtered to single-command entries without shell syntax, verified ACCURATE,
+excluding blocked/never-learnable programs, normalized to Cyore's learned-tool format,
+and capped per tool.

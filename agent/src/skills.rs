@@ -1585,18 +1585,33 @@ fn program_in(dir: &std::path::Path, program: &str) -> Option<PathBuf> {
 
 /// The tool in "learn ssh", "learn the tool ssh", "learn tool ssh", "learn to use ssh", "learn
 /// how to use ssh": exactly one word after the lead-in, so "learn about facebook" (a research
-/// request) is not claimed. "learn about the tmux commands", "learn all tmux commands": the
-/// tool's commands, from its manual (add-self-learning).
+/// request) is not claimed. "learn about the tmux commands", "learn all tmux commands",
+/// "learn nmap all the commands" (and the common typo "comands"): the tool's commands
+/// (add-self-learning, add-tool-catalog-learning).
 fn learn_target(step: &str) -> Option<Learning> {
     let rest = after_prefix(step.trim(), "learn")?;
     let rest = rest.trim().trim_end_matches(['?', '!', '.']);
     let words: Vec<&str> = rest.split_whitespace().collect();
-    if let [lead @ .., name, "commands" | "subcommands"] = words.as_slice() {
+    if let [lead @ .., name, "commands" | "comands" | "subcommands"] = words.as_slice() {
         let lead_in = matches!(
             lead,
             [] | ["the"] | ["about"] | ["about", "the"] | ["all"] | ["all", "the"] | ["all", "of"]
         );
-        return (lead_in && plain_name(name)).then(|| Learning {
+        if lead_in && plain_name(name) {
+            return Some(Learning {
+                name: name.to_string(),
+                commands_only: true,
+            });
+        }
+    }
+    if let [name, tail @ .., "commands" | "comands" | "subcommands"] = words.as_slice()
+        && matches!(
+            tail,
+            [] | ["the"] | ["all"] | ["all", "the"] | ["all", "of"] | ["all", "of", "the"]
+        )
+        && plain_name(name)
+    {
+        return Some(Learning {
             name: name.to_string(),
             commands_only: true,
         });
@@ -1611,6 +1626,70 @@ fn learn_target(step: &str) -> Option<Learning> {
         name: name.to_string(),
         commands_only: false,
     })
+}
+
+/// Natural `teach` requests with no `=` that ask Cyore to learn a whole tool instead of defining
+/// one shortcut: e.g. "teach nmap all the comands", "teach nmap commands", "teach me nmap",
+/// "teach all the nmap commands" (add-tool-catalog-learning).
+pub(crate) fn teach_all_target(step: &str) -> Option<Learning> {
+    let rest = after_prefix(step.trim(), "teach")?;
+    if rest.contains('=') {
+        return None;
+    }
+    let rest = rest.trim().trim_end_matches(['?', '!', '.']);
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
+    let refs: Vec<&str> = lower.iter().map(String::as_str).collect();
+    // Optional audience word: "teach me ..." / "teach yourself ...".
+    let body = match refs.as_slice() {
+        ["me" | "us" | "yourself" | "myself", rest @ ..] => rest,
+        all => all,
+    };
+    // "teach [me] nmap all the commands|comands|subcommands"
+    if let [name, tail @ .., "commands" | "comands" | "subcommands"] = body
+        && matches!(
+            tail,
+            [] | ["the"] | ["all"] | ["all", "the"] | ["all", "of"] | ["all", "of", "the"]
+        )
+        && plain_name(name)
+        && dataset::learned::is_tool_name(name)
+    {
+        return Some(Learning {
+            name: name.to_string(),
+            commands_only: true,
+        });
+    }
+    // "teach [me] all [the] nmap commands|comands|subcommands"
+    if let [lead @ .., name, "commands" | "comands" | "subcommands"] = body
+        && matches!(
+            lead,
+            ["the"] | ["all"] | ["all", "the"] | ["all", "of"] | ["about"] | ["about", "the"]
+        )
+        && plain_name(name)
+        && dataset::learned::is_tool_name(name)
+    {
+        return Some(Learning {
+            name: name.to_string(),
+            commands_only: true,
+        });
+    }
+    // "teach [me] [how to use | the tool] nmap" (only when a person/self word is present so bare
+    // "teach something" still prints shortcut usage).
+    if refs.len() != body.len()
+        && let Some(name) = match body {
+            [name] => Some(*name),
+            ["tool", name] | ["the", "tool", name] | ["how", "to", "use", name] => Some(*name),
+            _ => None,
+        }
+        && plain_name(name)
+        && dataset::learned::is_tool_name(name)
+    {
+        return Some(Learning {
+            name: name.to_string(),
+            commands_only: false,
+        });
+    }
+    None
 }
 
 /// "do you know tmux", "can you use tmux", "have you learned tmux", "do you know how to use
@@ -1650,7 +1729,7 @@ fn plain_name(name: &str) -> bool {
 
 /// What `learn …` asks for.
 #[derive(Debug, PartialEq)]
-struct Learning {
+pub(crate) struct Learning {
     name: String,
     /// "learn the tmux commands": read its manual only, no Wikipedia report first.
     commands_only: bool,
@@ -1936,12 +2015,13 @@ impl Tool for LearnTool {
     }
     fn claims(&self, step: &str) -> bool {
         learn_target(step).is_some()
+            || teach_all_target(step).is_some()
             || self.asked_about(step).is_some()
             || is_word(step, &["learned", "learned tools"])
             || after_prefix(step.trim(), "unlearn").is_some()
     }
     fn decide(&self, step: &str, _: &Memory) -> Decision {
-        if let Some(learning) = learn_target(step) {
+        if let Some(learning) = learn_target(step).or_else(|| teach_all_target(step)) {
             return self.learn(&learning.name, learning.commands_only);
         }
         if let Some(name) = self.asked_about(step) {
@@ -2056,6 +2136,36 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn test_teach_all_target() {
+        for (step, name, commands_only) in [
+            ("teach nmap all the comands", "nmap", true),
+            ("teach nmap all the commands", "nmap", true),
+            ("teach nmap commands", "nmap", true),
+            ("teach all the nmap commands", "nmap", true),
+            ("teach me nmap", "nmap", false),
+            ("teach me nmap all the comands", "nmap", true),
+            ("teach me how to use sqlmap", "sqlmap", false),
+        ] {
+            assert_eq!(
+                teach_all_target(step),
+                Some(Learning {
+                    name: name.to_string(),
+                    commands_only,
+                }),
+                "{step}"
+            );
+        }
+        for nope in [
+            "teach nmap version = nmap -V",
+            "teach deploy site = git push",
+            "teach something",
+            "teach me how to cook pasta",
+        ] {
+            assert_eq!(teach_all_target(nope), None, "{nope}");
+        }
+    }
+
     fn store() -> SharedSkills {
         Rc::new(RefCell::new(SkillStore::load(None, false).0))
     }
@@ -2071,6 +2181,7 @@ mod tests {
             ("learn about the tmux commands", "tmux", true),
             ("learn the tmux commands", "tmux", true),
             ("learn all tmux commands.", "tmux", true),
+            ("learn nmap all the comands", "nmap", true),
             ("learn tmux subcommands", "tmux", true),
         ] {
             let expected = Learning {

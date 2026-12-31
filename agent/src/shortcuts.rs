@@ -509,8 +509,12 @@ impl Tool for TeachTool {
     }
     fn claims(&self, step: &str) -> bool {
         let step = step.trim();
-        // "teach me tmux" asks Cyore to learn tmux, not for a shortcut (fix-tablet-session):
-        // with no `=`, it is left to the learn tools.
+        // "teach me tmux" and "teach nmap all the comands" ask Cyore to learn a tool, not for a
+        // shortcut (fix-tablet-session, add-tool-catalog-learning): with no `=`, leave them to
+        // the learn tools.
+        if crate::skills::teach_all_target(step).is_some() {
+            return false;
+        }
         if let Some(rest) = after_prefix(step, "teach")
             && !rest.contains('=')
             && let ["me" | "us" | "yourself" | "myself", _, ..] =

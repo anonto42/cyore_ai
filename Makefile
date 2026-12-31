@@ -16,7 +16,7 @@ ARGS ?=
 # becomes training data, so `make release` builds a model that knows them. SKILLS= turns it off.
 SKILLS ?= $(wildcard $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cyore/skills.txt)
 
-.PHONY: brain-eval chat-eval scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import knowledge-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat intent-eval-human human-add agent agent-run release cross-arm64
+.PHONY: brain-eval chat-eval scenarios test-install install help build run dev test bench lint fmt fmt-check clean check spec size docker-build docker-run mnist-data mnist commands-data router-train router-eval router-quantize router-seeds router-routed gpt-data llm-data refusals-import phrasings-import tool-catalog-import knowledge-import gpt-train gpt-resume gpt-eval gpt-quantize gpt-chat intent-eval-human human-add agent agent-run release cross-arm64
 
 help:
 	@printf '%s\n' 'Cyore commands (CRATE=$(CRATE); override with CRATE=<member>):'
@@ -48,6 +48,7 @@ help:
 	@printf '%s\n' '  make refusals-import Rewrite dataset/external/refusals.txt from the downloaded mecha-org dataset'
 	@printf '%s\n' '  make knowledge-import Rewrite agent/knowledge/*.md (OWASP, MITRE ATT&CK, NIST CSF) from the downloads'
 	@printf '%s\n' '  make phrasings-import Rewrite dataset/external/phrasings.txt from the downloaded request/command datasets'
+	@printf '%s\n' '  make tool-catalog-import Rewrite dataset/external/tool-catalog.txt from local Kali/CLI datasets'
 	@printf '%s\n' '  make llm-data        Training data for other models: ARGS="export --format openai" | "check FILE..." | "split FILE" | "convert FILE --to gemini"'
 	@printf '%s\n' '  make intent-eval-human Score the GPT on dataset/human_test.txt (totals only)'
 	@printf '%s\n' '  make human-add      Add your own requests to dataset/human_test.txt, guided'
@@ -195,6 +196,11 @@ knowledge-import:
 # data/external/bash-6k/ and data/external/aelhalili-bash/. ARGS=--report shows what was left out.
 phrasings-import:
 	@$(CARGO) run --release -q -p dataset --bin phrasings-import -- $(ARGS)
+
+# Built-in tool command catalog for auto-learning tools without a local man page
+# (add-tool-catalog-learning), from data/external/{kali-toolkit,kalibench,sakib-kali-command}.
+tool-catalog-import:
+	@$(CARGO) run --release -q -p dataset --bin tool-catalog-import -- $(ARGS)
 
 gpt-train:
 	@$(CARGO) run --release -q -p intent $(GPT_FEATURES) -- train-gpt $(ARGS)
